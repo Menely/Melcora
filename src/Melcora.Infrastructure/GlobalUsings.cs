@@ -1,0 +1,11 @@
+global using Melcora.Infrastructure.Audio;
+global using Melcora.Infrastructure.Video;
+global using Melcora.Infrastructure.Images;
+global using Melcora.Infrastructure.Documents;
+global using Melcora.Infrastructure.Streaming;
+global using Melcora.Infrastructure.Media;
+global using Melcora.Infrastructure.Platform;
+global using Melcora.Infrastructure.Process;
+global using Melcora.Infrastructure.Process.Logging;
+global using Melcora.Infrastructure.Security;
+global using Melcora.Infrastructure.Common;

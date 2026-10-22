@@ -481,3 +481,7 @@ compiler_stderr.txt
 # Локальные файлы настроек пользователя
 settings.json
 auth_data.json
+
+# Исходники страницы журнала не являются файлами логов.
+!src/Melcora.App/Features/Logs/
+!src/Melcora.App/Features/Logs/**

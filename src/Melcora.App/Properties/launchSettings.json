@@ -1,0 +1,11 @@
+{
+  "profiles": {
+    "Melcora.App (Package)": {
+      "commandName": "MsixPackage"
+    },
+    "Melcora.App (Unpackaged)": {
+      "commandName": "Project"
+    }
+  }
+}
+

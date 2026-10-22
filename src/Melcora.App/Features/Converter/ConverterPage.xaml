@@ -1,0 +1,531 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="Melcora.App.Features.Converter.ConverterPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    xmlns:controls="using:CommunityToolkit.WinUI.Controls"
+    xmlns:converter="using:Melcora.App.Features.Converter.Components"
+    xmlns:general="using:Melcora.App.Features.Converter"
+    mc:Ignorable="d"
+    Background="Transparent">
+
+    <Page.Transitions>
+        <TransitionCollection>
+            <EntranceThemeTransition IsStaggeringEnabled="False" />
+        </TransitionCollection>
+    </Page.Transitions>
+
+    <Grid Padding="28,24">
+        <Grid.ColumnDefinitions>
+            <!-- Левая колонка для рабочей зоны -->
+            <ColumnDefinition Width="65*" />
+            <!-- Разделитель -->
+            <ColumnDefinition Width="32" />
+            <!-- Правая колонка для настроек -->
+            <ColumnDefinition Width="35*" />
+        </Grid.ColumnDefinitions>
+
+        <!-- ==================== ЛЕВАЯ КОЛОНКА ==================== -->
+        <Grid Grid.Column="0">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <!-- Заголовок страницы и навигация логов -->
+            <Grid Grid.Row="0" Margin="0,0,0,16">
+                <TextBlock
+                    Text="Конвертер"
+                    FontSize="{StaticResource AppFontSizeLarge}"
+                    FontWeight="Bold"
+                    Foreground="{ThemeResource PrimaryTextBrush}"
+                    VerticalAlignment="Center" />
+                
+                <controls:Segmented
+                    x:Name="LeftPaneSegmented"
+                    HorizontalAlignment="Right"
+                    VerticalAlignment="Center"
+                    SelectedIndex="0"
+                    SelectionChanged="LeftPaneSegmented_SelectionChanged">
+                    <controls:SegmentedItem ToolTipService.ToolTip="Файлы">
+                        <controls:SegmentedItem.Icon>
+                            <FontIcon Glyph="&#xEC50;" />
+                        </controls:SegmentedItem.Icon>
+                    </controls:SegmentedItem>
+                    <controls:SegmentedItem ToolTipService.ToolTip="Журнал логов">
+                        <controls:SegmentedItem.Icon>
+                            <FontIcon Glyph="&#xE756;" />
+                        </controls:SegmentedItem.Icon>
+                    </controls:SegmentedItem>
+                </controls:Segmented>
+            </Grid>
+
+            <!-- Зона загрузки файлов (Drag & Drop) и список файлов -->
+            <Grid Grid.Row="1" Margin="0,0,0,24" AllowDrop="True" DragOver="DropZone_DragOver" Drop="DropZone_Drop" DragEnter="DropZone_DragEnter" DragLeave="DropZone_DragLeave">
+                <Grid.ChildrenTransitions>
+                    <TransitionCollection>
+                        <EntranceThemeTransition IsStaggeringEnabled="False" />
+                    </TransitionCollection>
+                </Grid.ChildrenTransitions>
+                <converter:FileDropZoneControl 
+                    x:Name="DropZoneControl" />
+                
+                <ListView 
+                    x:Name="FilesListView"
+                    ItemsSource="{x:Bind ViewModel.Files, Mode=OneWay}"
+                    Visibility="Collapsed"
+                    Background="{ThemeResource ApplicationPageBackgroundThemeBrush}"
+                    BorderBrush="{StaticResource SurfaceStrokeColorDefaultBrush}"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    SelectionMode="Multiple"
+                    ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                    ScrollViewer.HorizontalScrollMode="Enabled"
+                    SelectionChanged="FilesListView_SelectionChanged">
+                    <ListView.ContextFlyout>
+                        <MenuFlyout>
+                            <MenuFlyoutItem x:Name="RemoveSelectedMenuItem" Text="Удалить выбранные" Click="RemoveSelected_Click" Visibility="Collapsed" />
+                            <MenuFlyoutItem Text="Выделить всё" Click="SelectAll_Click" />
+                            <MenuFlyoutItem Text="Снять выделение" Click="ClearSelection_Click" />
+                            <MenuFlyoutSeparator />
+                            <MenuFlyoutItem Text="Очистить список" Command="{x:Bind ViewModel.ClearFilesCommand}" />
+                        </MenuFlyout>
+                    </ListView.ContextFlyout>
+                    <ListView.ItemTemplate>
+                        <DataTemplate x:DataType="general:ConversionFileItem">
+                            <Grid Padding="12,8">
+                                <Grid.ContextFlyout>
+                                    <MenuFlyout Opening="FileItemMenuFlyout_Opening">
+                                        <MenuFlyoutItem Text="Конвертировать" Click="ConvertSingleFile_Click" />
+                                        <MenuFlyoutItem Text="Открыть" Click="OpenFileLocation_Click" />
+                                        <MenuFlyoutItem Text="🔍 Анализ MediaInfo" Click="OpenMediaInfo_Click" />
+                                        <MenuFlyoutSeparator />
+                                        <MenuFlyoutItem Text="Снять выделение" Click="ToggleSelectionFileItem_Click" />
+                                        <MenuFlyoutItem Text="Удалить файл" Click="RemoveFileItem_Click" />
+                                    </MenuFlyout>
+                                </Grid.ContextFlyout>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="{Binding Index}" Foreground="{ThemeResource SecondaryTextBrush}" VerticalAlignment="Center" Margin="0,0,12,0" />
+                                
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Spacing="4">
+                                    <FontIcon Glyph="{x:Bind FileIconGlyph}" Foreground="#6366F1" FontSize="14" />
+                                    <TextBlock Text="{x:Bind FileName}" FontWeight="SemiBold" TextTrimming="None" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Grid>
+                        </DataTemplate>
+                    </ListView.ItemTemplate>
+                </ListView>
+
+                <!-- Панель логов -->
+                <!-- Панель логов -->
+                <ScrollViewer
+                    x:Name="LogsScrollViewer"
+                    Visibility="Collapsed"
+                    Background="{ThemeResource ApplicationPageBackgroundThemeBrush}"
+                    BorderBrush="{StaticResource SurfaceStrokeColorDefaultBrush}"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Padding="8"
+                    HorizontalScrollBarVisibility="Auto"
+                    VerticalScrollBarVisibility="Auto">
+                    <RichTextBlock
+x:Name="LogsRichText"
+                            Foreground="{ThemeResource PrimaryTextBrush}"
+                            IsTextSelectionEnabled="True"
+                            TextWrapping="NoWrap" />
+                </ScrollViewer>
+
+            </Grid>
+
+            <!-- Блок сохранения, прогресса и запуска -->
+            <Grid
+                Grid.Row="2"
+                Height="148"
+                VerticalAlignment="Bottom">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                
+                <!-- Папка назначения -->
+                <StackPanel Grid.Row="0" Spacing="8">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        
+                        <!-- Заголовок -->
+                        <TextBlock
+                            Grid.Column="0"
+                            Text="Папка назначения:"
+                            FontSize="{StaticResource AppFontSizeLarge}"
+                            FontWeight="SemiBold"
+                            Foreground="{ThemeResource PrimaryTextBrush}"
+                            VerticalAlignment="Center"
+                            Margin="0,0,16,0" />
+                    </Grid>
+                    
+                    <!-- Выбор пути -->
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBox
+                            Grid.Column="0"
+                            Text="{x:Bind ViewModel.TargetDirectory, Mode=OneWay}"
+                            PlaceholderText="Выберите папку для сохранения результатов..."
+                            IsReadOnly="True"
+                            VerticalAlignment="Center"
+                            Margin="0,0,12,0" />
+                        <Button
+                            Grid.Column="1"
+                            Content="Обзор..."
+                            VerticalAlignment="Center"
+                            Click="BrowseButton_Click" />
+                    </Grid>
+                </StackPanel>
+
+                <!-- Прогресс бар и индикаторы -->
+                <Grid Grid.Row="1" VerticalAlignment="Center">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    
+                    <ProgressBar 
+                        Grid.Column="0"
+                        x:Name="ProgressPanel"
+                        Value="{x:Bind ViewModel.ProgressValue, Mode=OneWay}"
+                        Minimum="0" Maximum="100"
+                        Height="8"
+                        CornerRadius="4"
+                        VerticalAlignment="Center"
+                        Margin="0,0,16,0"
+                        Foreground="#8B5CF6" />
+
+                    <TextBlock 
+                        Grid.Column="1"
+                        Text="{x:Bind ViewModel.OverallProgressText, Mode=OneWay}" 
+                        x:Name="ProgressStatusText"
+                        FontSize="{StaticResource AppFontSizeLarge}"
+                        Foreground="{ThemeResource PrimaryTextBrush}"
+                        VerticalAlignment="Center"
+                        Margin="0,0,12,0"/>
+                        
+                    <TextBlock 
+                        Grid.Column="2"
+                        Text="" 
+                        x:Name="ProgressPercentageText"
+                        FontSize="{StaticResource AppFontSizeLarge}"
+                        FontWeight="SemiBold"
+                        Foreground="{ThemeResource PrimaryTextBrush}"
+                        VerticalAlignment="Center"/>
+                </Grid>
+                <!-- Панель кнопок -->
+                <Grid Grid.Row="2" ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    
+                    <Button
+                        Grid.Column="0"
+                        Height="42"
+                        Content="Выбрать отслеживаемую папку"
+                        Style="{StaticResource DefaultButtonStyle}" />
+                    
+                    <Button
+                        Grid.Column="1"
+                        Height="42"
+                        Content="Открыть папку"
+                        Style="{StaticResource DefaultButtonStyle}"
+                        IsEnabled="False" />
+
+                    <!-- Кнопка запуска -->
+                    <Button
+                        Grid.Column="2"
+                        Content="Начать конвертацию"
+                        Command="{x:Bind ViewModel.StartConversionCommand}"
+                        Style="{StaticResource PrimaryAction}"
+                        HorizontalAlignment="Stretch"
+                        Height="42"
+                        FontSize="{StaticResource AppFontSize}"
+                        Visibility="{x:Bind ViewModel.StartButtonVisibility, Mode=OneWay}" />
+
+                    <!-- Кнопка отмены -->
+                    <Button
+                        Grid.Column="2"
+                        Content="Отмена"
+                        Command="{x:Bind ViewModel.CancelConversionCommand}"
+                        Style="{StaticResource DangerAction}"
+                        HorizontalAlignment="Stretch"
+                        Height="42"
+                        FontSize="{StaticResource AppFontSize}"
+                        Visibility="{x:Bind ViewModel.CancelButtonVisibility, Mode=OneWay}" />
+                </Grid>
+            </Grid>
+        </Grid>
+
+        <!-- ==================== ПРАВАЯ КОЛОНКА ==================== -->
+        <Grid Grid.Column="2">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+            
+            <!-- Селектор категорий (над настройками, только иконки, по центру) -->
+            <controls:Segmented
+                x:Name="CategorySegmented"
+                Grid.Row="0"
+                HorizontalAlignment="Center"
+                SelectedIndex="{x:Bind ViewModel.CategoryIndex, Mode=TwoWay}"
+                Margin="0,0,0,16"
+                SelectionChanged="CategorySegmented_SelectionChanged">
+                <controls:SegmentedItem ToolTipService.ToolTip="Видео" IsEnabled="{x:Bind ViewModel.IsVideoCategoryEnabled, Mode=OneWay}">
+                    <controls:SegmentedItem.Icon>
+                        <FontIcon Glyph="&#xE714;" />
+                    </controls:SegmentedItem.Icon>
+                </controls:SegmentedItem>
+                <controls:SegmentedItem ToolTipService.ToolTip="Аудио" IsEnabled="{x:Bind ViewModel.IsAudioCategoryEnabled, Mode=OneWay}">
+                    <controls:SegmentedItem.Icon>
+                        <FontIcon Glyph="&#xE8D6;" />
+                    </controls:SegmentedItem.Icon>
+                </controls:SegmentedItem>
+                <controls:SegmentedItem ToolTipService.ToolTip="Документы" IsEnabled="{x:Bind ViewModel.IsDocumentCategoryEnabled, Mode=OneWay}">
+                    <controls:SegmentedItem.Icon>
+                        <FontIcon Glyph="&#xE8A5;" />
+                    </controls:SegmentedItem.Icon>
+                </controls:SegmentedItem>
+                <controls:SegmentedItem ToolTipService.ToolTip="Фото" IsEnabled="{x:Bind ViewModel.IsPhotoCategoryEnabled, Mode=OneWay}">
+                    <controls:SegmentedItem.Icon>
+                        <FontIcon Glyph="&#xE8B9;" />
+                    </controls:SegmentedItem.Icon>
+                </controls:SegmentedItem>
+            </controls:Segmented>
+
+            <!-- Область прокрутки для всех блоков настроек -->
+            <ScrollViewer
+                Grid.Row="1"
+                VerticalScrollBarVisibility="Auto"
+                Padding="0,0,12,0">
+                <StackPanel Spacing="16">
+                    
+                    <!-- Заголовок настроек -->
+                    <Grid>
+                        <TextBlock
+                            Text="Настройки"
+                            FontSize="{StaticResource AppFontSizeLarge}"
+                            FontWeight="Bold"
+                            VerticalAlignment="Center"
+                            Foreground="{ThemeResource PrimaryTextBrush}" />
+                        <Button
+                            HorizontalAlignment="Right"
+                            Background="Transparent"
+                            BorderThickness="0"
+                            Padding="8,4">
+                            <StackPanel 
+                                Orientation="Horizontal" 
+                                Spacing="6">
+                                <FontIcon 
+                                    Glyph="&#xE9CE;" 
+                                    FontSize="14" />
+                                <TextBlock 
+                                    Text="Сбросить" 
+                                    FontSize="12" />
+                            </StackPanel>
+                        </Button>
+                    </Grid>
+
+                    <!-- Блок 2: Динамические параметры инструмента (Видео/Аудио/Документы) -->
+                    <Border
+                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Padding="16">
+                        <Grid>
+                            <Grid.ChildrenTransitions>
+                                <TransitionCollection>
+                                    <EntranceThemeTransition IsStaggeringEnabled="False" />
+                                </TransitionCollection>
+                            </Grid.ChildrenTransitions>
+                            <converter:VideoSettingsControl x:Name="VideoSettingsPanel" Visibility="Visible" />
+                            <converter:AudioSettingsControl x:Name="AudioSettingsPanel" Visibility="Collapsed" />
+                            <converter:PhotoSettingsControl x:Name="PhotoSettingsPanel" Visibility="Collapsed" />
+                            <converter:DocumentSettingsControl x:Name="DocumentSettingsPanel" Visibility="Collapsed" />
+                        </Grid>
+                    </Border>
+
+                    <!-- Блок 3: Дополнительные опции -->
+                    <Border
+                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Padding="16">
+                        <StackPanel Spacing="12">
+                            <TextBlock
+                                Text="Дополнительно"
+                                FontSize="{StaticResource AppFontSize}"
+                                FontWeight="SemiBold"
+                                Foreground="{ThemeResource PrimaryTextBrush}" />
+
+                            <StackPanel Spacing="2">
+                                <StackPanel.ChildrenTransitions>
+                                    <TransitionCollection>
+                                        <EntranceThemeTransition IsStaggeringEnabled="False" />
+                                        <RepositionThemeTransition />
+                                    </TransitionCollection>
+                                </StackPanel.ChildrenTransitions>
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock
+                                        Grid.Column="0"
+                                        Text="Удалить исходный файл"
+                                        VerticalAlignment="Center"
+                                        Foreground="{ThemeResource PrimaryTextBrush}"
+                                        FontSize="{StaticResource AppFontSize}"
+                                        TextWrapping="NoWrap"
+                                        TextTrimming="CharacterEllipsis" />
+                                    <ToggleSwitch
+                                        Grid.Column="1"
+                                        HorizontalAlignment="Right"
+                                        VerticalAlignment="Center"
+                                        MinWidth="0"
+                                        MinHeight="0"
+                                        Margin="0,-6,0,-6"
+                                        IsOn="False"
+                                        OnContent=""
+                                        OffContent="" />
+                                </Grid>
+
+                                <Grid x:Name="M4aContainerPanel" ColumnSpacing="12" Visibility="Collapsed">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock
+                                        Grid.Column="0"
+                                        Text="Упаковать в контейнер m4a"
+                                        VerticalAlignment="Center"
+                                        Foreground="{ThemeResource PrimaryTextBrush}"
+                                        FontSize="{StaticResource AppFontSize}"
+                                        TextWrapping="NoWrap"
+                                        TextTrimming="CharacterEllipsis" />
+                                    <ToggleSwitch
+                                        x:Name="M4aContainerToggle"
+                                        Grid.Column="1"
+                                        HorizontalAlignment="Right"
+                                        VerticalAlignment="Center"
+                                        MinWidth="0"
+                                        MinHeight="0"
+                                        Margin="0,-6,0,-6"
+                                        IsOn="True"
+                                        OnContent=""
+                                        OffContent="" />
+                                </Grid>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+                    
+                    </StackPanel>
+        </ScrollViewer>
+
+            <!-- Блок 4: Сводная информация (Статичная карточка в самом низу) -->
+            <Border
+                Grid.Row="2"
+                Margin="0,0,12,0"
+                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                BorderThickness="1"
+                CornerRadius="8"
+                Padding="20,16"
+                Height="148"
+                VerticalAlignment="Bottom">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+                    <!-- Верхняя строка: Название текущего файла -->
+                    <Grid Grid.Row="0" Margin="0,0,0,12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock 
+                            Grid.Column="0"
+                            Text="{x:Bind ViewModel.CurrentFileTitle, Mode=OneWay}" 
+                            FontSize="{StaticResource AppFontSize}" 
+                            Foreground="{ThemeResource PrimaryTextBrush}" 
+                            FontWeight="SemiBold" 
+                            TextTrimming="CharacterEllipsis" />
+                        <TextBlock 
+                            Grid.Column="1"
+                            Text="{x:Bind ViewModel.CurrentFileProgressText, Mode=OneWay}" 
+                            FontSize="{StaticResource AppFontSize}" 
+                            Foreground="{ThemeResource PrimaryTextBrush}" 
+                            FontWeight="SemiBold" 
+                            Margin="12,0,0,0" />
+                    </Grid>
+
+                    <Grid Grid.Row="1">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="60*" />
+                            <ColumnDefinition Width="40*" />
+                        </Grid.ColumnDefinitions>
+
+                        <!-- Левая колонка: Основная информация -->
+                        <StackPanel Grid.Column="0" Spacing="8">
+                            <TextBlock FontSize="{StaticResource AppFontSize}" Foreground="{ThemeResource SecondaryTextBrush}">
+                                <Run Text="Файлов:" />
+                                <Run Text=" " />
+                                <Run x:Name="TotalFilesRun" Text="{x:Bind ViewModel.TotalFilesText, Mode=OneWay}" Foreground="{ThemeResource PrimaryTextBrush}" FontWeight="SemiBold"/>
+                            </TextBlock>
+                            <TextBlock FontSize="{StaticResource AppFontSize}" Foreground="{ThemeResource SecondaryTextBrush}">
+                                <Run Text="Размер:" />
+                                <Run Text=" " />
+                                <Run x:Name="TotalSizeRun" Text="{x:Bind ViewModel.TotalSizeText, Mode=OneWay}" Foreground="{ThemeResource PrimaryTextBrush}" FontWeight="SemiBold"/>
+                            </TextBlock>
+                            <TextBlock FontSize="{StaticResource AppFontSize}" Foreground="{ThemeResource SecondaryTextBrush}">
+                                <Run Text="Время:" />
+                                <Run Text=" " />
+                                <Run x:Name="EstimatedTimeRun" Text="{x:Bind ViewModel.EstimatedTimeText, Mode=OneWay}" Foreground="{ThemeResource PrimaryTextBrush}" FontWeight="SemiBold"/>
+                            </TextBlock>
+                        </StackPanel>
+
+                        <!-- Правая колонка: Результаты -->
+                        <StackPanel Grid.Column="1" Spacing="8" HorizontalAlignment="Right">
+                            <TextBlock FontSize="{StaticResource AppFontSize}" Foreground="{ThemeResource SecondaryTextBrush}" HorizontalAlignment="Right">
+                                <Run Text="Успешно:" />
+                                <Run Text=" " />
+                                <Run x:Name="SuccessCountRun" Text="{x:Bind ViewModel.SuccessCount, Mode=OneWay}" Foreground="{ThemeResource PrimaryTextBrush}" FontWeight="SemiBold"/>
+                            </TextBlock>
+                            <TextBlock FontSize="{StaticResource AppFontSize}" Foreground="{ThemeResource SecondaryTextBrush}" HorizontalAlignment="Right">
+                                <Run Text="Ошибок:" />
+                                <Run Text=" " />
+                                <Run x:Name="ErrorCountRun" Text="{x:Bind ViewModel.ErrorCount, Mode=OneWay}" Foreground="{ThemeResource PrimaryTextBrush}" FontWeight="SemiBold"/>
+                            </TextBlock>
+                        </StackPanel>
+                    </Grid>
+                </Grid>
+            </Border>
+        </Grid>
+
+    </Grid>
+</Page>

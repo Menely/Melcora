@@ -1,0 +1,318 @@
+<ResourceDictionary
+    x:Class="Melcora.App.Styles.Colors"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <!-- ===================================================================
+         ПАЛИТРА ЦВЕТОВ И ТЕМАТИЧЕСКИХ РЕСУРСОВ ПРИЛОЖЕНИЯ
+         Поддержка тёмной, светлой и высококонтрастной тем.
+
+         Кисти разделены по темам (ThemeDictionaries), поэтому потребители
+         должны обращаться к ним через {ThemeResource}: значение {StaticResource}
+         вычисляется один раз при загрузке XAML и не обновляется при смене темы.
+         =================================================================== -->
+    <ResourceDictionary.ThemeDictionaries>
+
+        <!-- Тёмная тема -->
+        <ResourceDictionary
+            x:Key="Dark">
+            <!-- Основной фон приложения: прозрачный, фон формирует системный backdrop -->
+            <Color
+                x:Key="AppBackgroundColor">#00000000</Color>
+            <SolidColorBrush
+                x:Key="AppBackgroundBrush"
+                Color="{StaticResource AppBackgroundColor}" />
+
+            <!-- Фон боковой панели (сайдбар) -->
+            <Color
+                x:Key="SidebarBackgroundColor">#00000000</Color>
+            <SolidColorBrush
+                x:Key="SidebarBackgroundBrush"
+                Color="{StaticResource SidebarBackgroundColor}" />
+
+            <!-- Фон карточек и панелей -->
+            <Color
+                x:Key="CardBackgroundColor">#0DFFFFFF</Color>
+            <SolidColorBrush
+                x:Key="CardBackgroundBrush"
+                Color="{StaticResource CardBackgroundColor}" />
+
+            <!-- Граница карточек -->
+            <Color
+                x:Key="CardBorderColor">#15FFFFFF</Color>
+            <SolidColorBrush
+                x:Key="CardBorderBrush"
+                Color="{StaticResource CardBorderColor}" />
+
+            <!-- Фон при наведении на элементы -->
+            <Color
+                x:Key="HoverBackgroundColor">#14FFFFFF</Color>
+            <SolidColorBrush
+                x:Key="HoverBackgroundBrush"
+                Color="{StaticResource HoverBackgroundColor}" />
+
+            <!-- Основной текст (белый в тёмной теме) -->
+            <SolidColorBrush
+                x:Key="PrimaryTextBrush"
+                Color="#FFFFFF" />
+
+            <!-- Вторичный приглушенный текст -->
+            <SolidColorBrush
+                x:Key="SecondaryTextBrush"
+                Color="#A0A5B5" />
+
+            <!-- Третичный слабый текст -->
+            <SolidColorBrush
+                x:Key="TertiaryTextBrush"
+                Color="#6B7080" />
+
+            <!-- Стилизация вкладок TabView -->
+            <SolidColorBrush
+                x:Key="TabViewItemHeaderBackgroundSelected"
+                Color="#1AFFFFFF" />
+            <SolidColorBrush
+                x:Key="TabViewItemHeaderBackground"
+                Color="#04FFFFFF" />
+            <SolidColorBrush
+                x:Key="TabViewItemHeaderBackgroundPointerOver"
+                Color="#0DFFFFFF" />
+            <SolidColorBrush
+                x:Key="TabViewItemHeaderForegroundSelected"
+                Color="#FFFFFF" />
+            <SolidColorBrush
+                x:Key="TabViewItemHeaderForeground"
+                Color="#A0A5B5" />
+            <SolidColorBrush
+                x:Key="TabViewItemHeaderForegroundPointerOver"
+                Color="#FFFFFF" />
+        </ResourceDictionary>
+
+        <!-- Светлая тема -->
+        <ResourceDictionary
+            x:Key="Light">
+            <!-- Фон остаётся прозрачным: за окном виден системный материал Mica/Acrylic -->
+            <Color
+                x:Key="AppBackgroundColor">#00000000</Color>
+            <SolidColorBrush
+                x:Key="AppBackgroundBrush"
+                Color="{StaticResource AppBackgroundColor}" />
+
+            <Color
+                x:Key="SidebarBackgroundColor">#00000000</Color>
+            <SolidColorBrush
+                x:Key="SidebarBackgroundBrush"
+                Color="{StaticResource SidebarBackgroundColor}" />
+
+            <!-- Полупрозрачная тёмная подложка карточек поверх светлого фона -->
+            <Color
+                x:Key="CardBackgroundColor">#0A000000</Color>
+            <SolidColorBrush
+                x:Key="CardBackgroundBrush"
+                Color="{StaticResource CardBackgroundColor}" />
+
+            <Color
+                x:Key="CardBorderColor">#1F000000</Color>
+            <SolidColorBrush
+                x:Key="CardBorderBrush"
+                Color="{StaticResource CardBorderColor}" />
+
+            <Color
+                x:Key="HoverBackgroundColor">#0A000000</Color>
+            <SolidColorBrush
+                x:Key="HoverBackgroundBrush"
+                Color="{StaticResource HoverBackgroundColor}" />
+
+            <!-- Основной текст (тёмный в светлой теме) -->
+            <SolidColorBrush
+                x:Key="PrimaryTextBrush"
+                Color="#1F2328" />
+
+            <!-- Вторичный текст -->
+            <SolidColorBrush
+                x:Key="SecondaryTextBrush"
+                Color="#59636E" />
+
+            <!-- Третичный текст -->
+            <SolidColorBrush
+                x:Key="TertiaryTextBrush"
+                Color="#8C959F" />
+
+            <!-- Стилизация вкладок TabView -->
+            <SolidColorBrush
+                x:Key="TabViewItemHeaderBackgroundSelected"
+                Color="#FFFFFFFF" />
+            <SolidColorBrush
+                x:Key="TabViewItemHeaderBackground"
+                Color="#00000000" />
+            <SolidColorBrush
+                x:Key="TabViewItemHeaderBackgroundPointerOver"
+                Color="#FFEBF0F5" />
+            <SolidColorBrush
+                x:Key="TabViewItemHeaderForegroundSelected"
+                Color="#1F2328" />
+            <SolidColorBrush
+                x:Key="TabViewItemHeaderForeground"
+                Color="#59636E" />
+            <SolidColorBrush
+                x:Key="TabViewItemHeaderForegroundPointerOver"
+                Color="#1F2328" />
+        </ResourceDictionary>
+
+        <!-- Высокая контрастность (High Contrast) -->
+        <ResourceDictionary
+            x:Key="HighContrast">
+            <SolidColorBrush
+                x:Key="AppBackgroundBrush"
+                Color="{ThemeResource SystemColorWindowColor}" />
+            <SolidColorBrush
+                x:Key="SidebarBackgroundBrush"
+                Color="{ThemeResource SystemColorWindowColor}" />
+            <SolidColorBrush
+                x:Key="CardBackgroundBrush"
+                Color="{ThemeResource SystemColorWindowColor}" />
+            <SolidColorBrush
+                x:Key="CardBorderBrush"
+                Color="{ThemeResource SystemColorWindowTextColor}" />
+            <SolidColorBrush
+                x:Key="HoverBackgroundBrush"
+                Color="{ThemeResource SystemColorHighlightColor}" />
+            <SolidColorBrush
+                x:Key="PrimaryTextBrush"
+                Color="{ThemeResource SystemColorWindowTextColor}" />
+            <SolidColorBrush
+                x:Key="SecondaryTextBrush"
+                Color="{ThemeResource SystemColorGrayTextColor}" />
+            <SolidColorBrush
+                x:Key="TertiaryTextBrush"
+                Color="{ThemeResource SystemColorGrayTextColor}" />
+            <SolidColorBrush
+                x:Key="TabViewItemHeaderBackgroundSelected"
+                Color="{ThemeResource SystemColorHighlightColor}" />
+            <SolidColorBrush
+                x:Key="TabViewItemHeaderBackground"
+                Color="{ThemeResource SystemColorWindowColor}" />
+            <SolidColorBrush
+                x:Key="TabViewItemHeaderBackgroundPointerOver"
+                Color="{ThemeResource SystemColorHighlightColor}" />
+            <SolidColorBrush
+                x:Key="TabViewItemHeaderForegroundSelected"
+                Color="{ThemeResource SystemColorHighlightTextColor}" />
+            <SolidColorBrush
+                x:Key="TabViewItemHeaderForeground"
+                Color="{ThemeResource SystemColorWindowTextColor}" />
+            <SolidColorBrush
+                x:Key="TabViewItemHeaderForegroundPointerOver"
+                Color="{ThemeResource SystemColorWindowTextColor}" />
+        </ResourceDictionary>
+
+    </ResourceDictionary.ThemeDictionaries>
+
+    <!-- ===================================================================
+         ГРАДИЕНТЫ ДЛЯ КАРТОЧЕК (не зависят от темы)
+         =================================================================== -->
+    <LinearGradientBrush
+        x:Key="GeneralGradient"
+        StartPoint="0,0"
+        EndPoint="1,1">
+        <GradientStop
+            Color="#8A2387"
+            Offset="0.0" />
+        <GradientStop
+            Color="#E94057"
+            Offset="0.5" />
+        <GradientStop
+            Color="#F27121"
+            Offset="1.0" />
+    </LinearGradientBrush>
+
+    <LinearGradientBrush
+        x:Key="VideoGradient"
+        StartPoint="0,0"
+        EndPoint="1,1">
+        <GradientStop
+            Color="#8E2DE2"
+            Offset="0.0" />
+        <GradientStop
+            Color="#4A00E0"
+            Offset="1.0" />
+    </LinearGradientBrush>
+
+    <LinearGradientBrush
+        x:Key="AudioGradient"
+        StartPoint="0,0"
+        EndPoint="1,1">
+        <GradientStop
+            Color="#00B4D8"
+            Offset="0.0" />
+        <GradientStop
+            Color="#0077B6"
+            Offset="1.0" />
+    </LinearGradientBrush>
+
+    <LinearGradientBrush
+        x:Key="MetadataGradient"
+        StartPoint="0,0"
+        EndPoint="1,1">
+        <GradientStop
+            Color="#FF512F"
+            Offset="0.0" />
+        <GradientStop
+            Color="#DD2476"
+            Offset="1.0" />
+    </LinearGradientBrush>
+
+    <LinearGradientBrush
+        x:Key="ImagesGradient"
+        StartPoint="0,0"
+        EndPoint="1,1">
+        <GradientStop
+            Color="#11998E"
+            Offset="0.0" />
+        <GradientStop
+            Color="#38EF7D"
+            Offset="1.0" />
+    </LinearGradientBrush>
+
+    <LinearGradientBrush
+        x:Key="DocumentsGradient"
+        StartPoint="0,0"
+        EndPoint="1,1">
+        <GradientStop
+            Color="#F2994A"
+            Offset="0.0" />
+        <GradientStop
+            Color="#F2C94C"
+            Offset="1.0" />
+    </LinearGradientBrush>
+
+    <!-- ===================================================================
+         АКЦЕНТНЫЕ ЦВЕТА (не зависят от темы)
+         =================================================================== -->
+    <!-- Базовые цвета для иконок категорий инструментов -->
+    <SolidColorBrush
+        x:Key="AudioAccentBrush"
+        Color="#00B4D8" />
+    <SolidColorBrush
+        x:Key="VideoAccentBrush"
+        Color="#6366F1" />
+    <SolidColorBrush
+        x:Key="MetadataAccentBrush"
+        Color="#F5576C" />
+    <SolidColorBrush
+        x:Key="ImagesAccentBrush"
+        Color="#38EF7D" />
+    <SolidColorBrush
+        x:Key="DocumentsAccentBrush"
+        Color="#F2994A" />
+
+    <!-- Корпоративный акцентный цвет (фиолетовый) -->
+    <SolidColorBrush
+        x:Key="GeneralAccentBrush"
+        Color="#512BD4" />
+
+    <!-- Текст поверх акцентной заливки -->
+    <SolidColorBrush
+        x:Key="AccentForegroundBrush"
+        Color="#FFFFFF" />
+
+</ResourceDictionary>

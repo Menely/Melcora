@@ -1,0 +1,153 @@
+<Page
+    x:Class="Melcora.App.Features.Settings.SettingsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    xmlns:controls="using:CommunityToolkit.WinUI.Controls"
+    mc:Ignorable="d"
+    Background="{ThemeResource AppBackgroundBrush}">
+
+    <Page.Transitions>
+        <TransitionCollection>
+            <EntranceThemeTransition IsStaggeringEnabled="False" />
+        </TransitionCollection>
+    </Page.Transitions>
+
+    <ScrollViewer
+        Padding="28,24,28,28"
+        VerticalScrollBarVisibility="Auto">
+        <StackPanel
+            Spacing="24"
+            MaxWidth="800">
+
+            <!-- Заголовок -->
+            <TextBlock
+                Text="Настройки"
+                FontSize="{StaticResource AppFontSizeHero}"
+                FontWeight="Bold"
+                Foreground="{ThemeResource PrimaryTextBrush}" />
+
+            <InfoBar
+                IsOpen="{x:Bind ViewModel.IsFeedbackVisible, Mode=TwoWay}"
+                Severity="{x:Bind ViewModel.FeedbackSeverity, Mode=OneWay}"
+                Title="{x:Bind ViewModel.FeedbackTitle, Mode=OneWay}"
+                Message="{x:Bind ViewModel.FeedbackMessage, Mode=OneWay}"
+                IsClosable="True" />
+
+            <!-- ===== РАЗДЕЛ: ПОРТАТИВНОСТЬ ===== -->
+            <TextBlock
+                Text="Портативность и хранение"
+                FontSize="16"
+                FontWeight="SemiBold"
+                Foreground="{ThemeResource PrimaryTextBrush}" />
+
+            <controls:SettingsCard
+                Header="Временная директория"
+                Description="Путь к папке для промежуточных файлов обработки">
+                <controls:SettingsCard.HeaderIcon>
+                    <FontIcon Glyph="&#xE8B7;" />
+                </controls:SettingsCard.HeaderIcon>
+                <StackPanel
+                    Orientation="Horizontal"
+                    Spacing="8">
+                    <TextBlock
+                        Text="{x:Bind ViewModel.TempDirectoryPath, Mode=OneWay}"
+                        VerticalAlignment="Center"
+                        Foreground="{ThemeResource SecondaryTextBrush}" />
+                    <Button Content="Выбрать..." />
+                </StackPanel>
+            </controls:SettingsCard>
+
+            <controls:SettingsCard
+                Header="Очистить кэш и логи"
+                Description="Удаляет временные файлы конвертации и очищает файлы журналов">
+                <controls:SettingsCard.HeaderIcon>
+                    <FontIcon Glyph="&#xE74D;" />
+                </controls:SettingsCard.HeaderIcon>
+                <Button
+                    Content="Очистить..."
+                    Command="{x:Bind ViewModel.ClearCacheCommand}" />
+            </controls:SettingsCard>
+
+            <!-- ===== РАЗДЕЛ: ВНЕШНИЙ ВИД ===== -->
+            <TextBlock
+                Text="Внешний вид"
+                FontSize="16"
+                FontWeight="SemiBold"
+                Foreground="{ThemeResource PrimaryTextBrush}"
+                Margin="0,8,0,0" />
+
+            <controls:SettingsCard
+                Header="Тема оформления"
+                Description="Выберите цветовую схему приложения">
+                <controls:SettingsCard.HeaderIcon>
+                    <FontIcon Glyph="&#xE771;" />
+                </controls:SettingsCard.HeaderIcon>
+                <ComboBox
+                    SelectedIndex="{x:Bind ViewModel.SelectedThemeIndex, Mode=TwoWay}"
+                    Width="220">
+                    <ComboBoxItem Content="Светлая" />
+                    <ComboBoxItem Content="Тёмная" />
+                    <ComboBoxItem Content="Системная (по умолчанию)" />
+                </ComboBox>
+            </controls:SettingsCard>
+
+            <controls:SettingsCard
+                Header="Эффект материала окна"
+                Description="Выберите эффект размытия для фона приложения">
+                <controls:SettingsCard.HeaderIcon>
+                    <FontIcon Glyph="&#xE7F6;" />
+                </controls:SettingsCard.HeaderIcon>
+                <ComboBox
+                    SelectedIndex="{x:Bind ViewModel.SelectedBackdropIndex, Mode=TwoWay}"
+                    Width="220">
+                    <ComboBoxItem Content="Mica Alt (Windows 11)" />
+                    <ComboBoxItem Content="Mica (Base)" />
+                    <ComboBoxItem Content="Acrylic (Акрил)" />
+                    <ComboBoxItem Content="Без эффектов (Однотонный)" />
+                </ComboBox>
+            </controls:SettingsCard>
+
+            <!-- ===== РАЗДЕЛ: О ПРОГРАММЕ ===== -->
+            <TextBlock
+                Text="О программе"
+                FontSize="16"
+                FontWeight="SemiBold"
+                Foreground="{ThemeResource PrimaryTextBrush}"
+                Margin="0,8,0,0" />
+
+            <controls:SettingsExpander
+                Header="О программе"
+                Description="Универсальный медиа-комбайн для Windows">
+                <controls:SettingsExpander.HeaderIcon>
+                    <FontIcon Glyph="&#xE950;" />
+                </controls:SettingsExpander.HeaderIcon>
+                <TextBlock
+                    Text="{x:Bind ViewModel.AppVersion}"
+                    Foreground="{ThemeResource SecondaryTextBrush}" />
+                <controls:SettingsExpander.Items>
+                    <controls:SettingsCard
+                        Header="Название программы"
+                        Description="Выводится в заголовке окна и на главной странице">
+                        <TextBox
+                            Width="220"
+                            Text="{x:Bind ViewModel.AppName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                            PlaceholderText="Melcora" />
+                    </controls:SettingsCard>
+                    <controls:SettingsCard
+                        Header="Платформа"
+                        Description="WinUI 3 / .NET 10 / Windows App SDK 2.2">
+                        <TextBlock
+                            Text="Unpackaged"
+                            Foreground="{ThemeResource TertiaryTextBrush}" />
+                    </controls:SettingsCard>
+                    <controls:SettingsCard
+                        Header="Лицензия"
+                        Description="MIT License" />
+                </controls:SettingsExpander.Items>
+            </controls:SettingsExpander>
+
+        </StackPanel>
+    </ScrollViewer>
+</Page>

@@ -1,0 +1,103 @@
+<Page
+    x:Class="Melcora.App.Features.Metadata.MetadataClearPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    mc:Ignorable="d"
+    Background="Transparent">
+
+    <Page.Transitions>
+        <TransitionCollection>
+            <EntranceThemeTransition IsStaggeringEnabled="False" />
+        </TransitionCollection>
+    </Page.Transitions>
+
+    <Grid Padding="28,24">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="2*" />
+            <ColumnDefinition Width="1*" />
+        </Grid.ColumnDefinitions>
+
+        <StackPanel
+            Grid.Column="0"
+            Spacing="16"
+            Margin="0,0,16,0">
+            <StackPanel
+                Orientation="Horizontal"
+                Spacing="12">
+                <Border
+                    Width="40"
+                    Height="40"
+                    CornerRadius="10"
+                    Background="#1AEC4899">
+                    <FontIcon
+                        Glyph="&#xE894;"
+                        Foreground="#EC4899"
+                        FontSize="18" />
+                </Border>
+                <StackPanel
+                    VerticalAlignment="Center"
+                    Spacing="2">
+                    <TextBlock
+                        Text="Очистка метаданных"
+                        FontSize="{StaticResource AppFontSizeLarge}"
+                        FontWeight="Bold"
+                        Foreground="{ThemeResource PrimaryTextBrush}" />
+                    <TextBlock
+                        Text="Удаление всех тегов и метаинформации"
+                        FontSize="{StaticResource AppFontSizeSmall}"
+                        Foreground="{ThemeResource SecondaryTextBrush}" />
+                </StackPanel>
+            </StackPanel>
+            <Border
+                Style="{StaticResource StatusCard}"
+                MinHeight="200">
+                <StackPanel
+                    VerticalAlignment="Center"
+                    HorizontalAlignment="Center"
+                    Spacing="8">
+                    <FontIcon
+                        Glyph="&#xE946;"
+                        FontSize="32"
+                        Foreground="{ThemeResource TertiaryTextBrush}" />
+                    <TextBlock
+                        Text="Настройки инструмента будут добавлены позже"
+                        FontSize="{StaticResource AppFontSize}"
+                        Foreground="{ThemeResource SecondaryTextBrush}"
+                        HorizontalAlignment="Center" />
+                </StackPanel>
+            </Border>
+        </StackPanel>
+
+        <StackPanel
+            Grid.Column="1"
+            Spacing="12">
+            <Button
+                Content="Начать обработку"
+                Style="{StaticResource PrimaryAction}"
+                HorizontalAlignment="Stretch"
+                IsEnabled="False" />
+            <Border
+                Style="{StaticResource StatusCard}"
+                MinHeight="300">
+                <StackPanel Spacing="8">
+                    <TextBlock
+                        Text="Журнал выполнения"
+                        FontSize="{StaticResource AppFontSize}"
+                        FontWeight="SemiBold"
+                        Foreground="{ThemeResource PrimaryTextBrush}" />
+                    <TextBox
+                        IsReadOnly="True"
+                        AcceptsReturn="True"
+                        TextWrapping="Wrap"
+                        MinHeight="240"
+                        PlaceholderText="Ожидание запуска..."
+                        Background="#0DFFFFFF"
+                        BorderThickness="0"
+                        CornerRadius="4" />
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </Grid>
+</Page>
