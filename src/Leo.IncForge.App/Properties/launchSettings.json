@@ -1,0 +1,11 @@
+{
+  "profiles": {
+    "Leo.IncForge.App (Package)": {
+      "commandName": "MsixPackage"
+    },
+    "Leo.IncForge.App (Unpackaged)": {
+      "commandName": "Project"
+    }
+  }
+}
+

@@ -1,0 +1,339 @@
+<Window
+    x:Class="Leo.IncForge.App.Shell.MediaInfoWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    xmlns:models="using:Leo.IncForge.Core.Models"
+    mc:Ignorable="d"
+    Title="MediaInfo Анализ">
+
+    <Grid
+        Background="Transparent">
+        <Grid.RowDefinitions>
+            <!-- Кастомная панель заголовка -->
+            <RowDefinition
+                Height="48" />
+            <!-- Основное содержимое -->
+            <RowDefinition
+                Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- ===== TITLE BAR ===== -->
+        <Grid
+            x:Name="AppTitleBar"
+            Grid.Row="0"
+            Height="48"
+            Background="Transparent">
+            <StackPanel
+                Orientation="Horizontal"
+                Spacing="10"
+                VerticalAlignment="Center"
+                Margin="16,0,0,0">
+                <FontIcon
+                    Glyph="&#xE8C6;"
+                    FontSize="18"
+                    Foreground="{StaticResource VideoAccentBrush}" />
+                <TextBlock
+                    Text="{x:Bind AppTitle, Mode=OneTime}"
+                    FontSize="13"
+                    FontWeight="SemiBold"
+                    Foreground="{ThemeResource PrimaryTextBrush}"
+                    VerticalAlignment="Center" />
+            </StackPanel>
+        </Grid>
+
+        <!-- ===== КОНТЕНТ ===== -->
+        <Grid
+            Grid.Row="1"
+            Padding="24,16">
+
+            <!-- Индикатор загрузки -->
+            <StackPanel
+                x:Name="LoadingPanel"
+                VerticalAlignment="Center"
+                HorizontalAlignment="Center"
+                Spacing="16">
+                <ProgressRing
+                    IsActive="True"
+                    Width="48"
+                    Height="48" />
+                <TextBlock
+                    x:Name="StatusTextBlock"
+                    Text="Анализ медиапотоков..."
+                    FontSize="14"
+                    Foreground="{ThemeResource SecondaryTextBrush}"
+                    HorizontalAlignment="Center" />
+            </StackPanel>
+
+            <!-- Аналитический интерфейс -->
+            <Grid
+                x:Name="MainContentGrid"
+                Visibility="Collapsed">
+                <Grid.RowDefinitions>
+                    <RowDefinition
+                        Height="Auto" />
+                    <RowDefinition
+                        Height="*" />
+                </Grid.RowDefinitions>
+
+                <!-- Шапка с основной информацией и кнопкой экспорта -->
+                <Grid
+                    Grid.Row="0"
+                    Margin="0,0,0,16">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition
+                            Width="*" />
+                        <ColumnDefinition
+                            Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <StackPanel
+                        Grid.Column="0"
+                        Spacing="4">
+                        <TextBlock
+                            x:Name="FileNameTextBlock"
+                            Text="Имя файла.mkv"
+                            FontSize="18"
+                            FontWeight="Bold"
+                            Foreground="{ThemeResource PrimaryTextBrush}"
+                            TextTrimming="CharacterEllipsis" />
+                        <StackPanel
+                            Orientation="Horizontal"
+                            Spacing="16">
+                            <TextBlock
+                                x:Name="FileSizeTextBlock"
+                                Text="1.45 ГБ"
+                                FontSize="13"
+                                Foreground="{ThemeResource SecondaryTextBrush}" />
+                            <TextBlock
+                                x:Name="DurationTextBlock"
+                                Text="01:24:15"
+                                FontSize="13"
+                                Foreground="{ThemeResource SecondaryTextBrush}" />
+                            <TextBlock
+                                x:Name="OverallBitrateTextBlock"
+                                Text="4850 кб/с"
+                                FontSize="13"
+                                Foreground="{ThemeResource SecondaryTextBrush}" />
+                        </StackPanel>
+                    </StackPanel>
+
+                    <Button
+                        x:Name="CopyReportButton"
+                        Grid.Column="1"
+                        Content="📋 Скопировать отчёт"
+                        Click="CopyReportButton_Click"
+                        VerticalAlignment="Center"
+                        CornerRadius="6" />
+                </Grid>
+
+                <!-- Вкладки категорий анализа -->
+                <TabView
+                    Grid.Row="1"
+                    IsAddTabButtonVisible="False"
+                    CanReorderTabs="False">
+
+                    <!-- Вкладка 1: Видеопотоки -->
+                    <TabViewItem
+                        Header="🎬 Видео"
+                        IsClosable="False">
+                        <ScrollViewer
+                            Padding="8,16,8,8">
+                            <ItemsControl
+                                x:Name="VideoItemsControl">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate
+                                        x:DataType="models:MediaInfoVideoStream">
+                                        <Border
+                                            Style="{StaticResource StatusCard}"
+                                            Margin="0,0,0,12"
+                                            Padding="16">
+                                            <Grid>
+                                                <Grid.RowDefinitions>
+                                                    <RowDefinition
+                                                        Height="Auto" />
+                                                    <RowDefinition
+                                                        Height="Auto" />
+                                                </Grid.RowDefinitions>
+                                                <StackPanel
+                                                    Grid.Row="0"
+                                                    Orientation="Horizontal"
+                                                    Spacing="12"
+                                                    Margin="0,0,0,8">
+                                                    <Border
+                                                        Background="#26A955F7"
+                                                        CornerRadius="4"
+                                                        Padding="8,4">
+                                                        <TextBlock
+                                                            Text="{x:Bind Codec}"
+                                                            FontWeight="Bold"
+                                                            Foreground="#A955F7" />
+                                                    </Border>
+                                                    <TextBlock
+                                                        Text="{x:Bind Resolution}"
+                                                        FontSize="14"
+                                                        FontWeight="SemiBold"
+                                                        VerticalAlignment="Center" />
+                                                    <TextBlock
+                                                        Text="{x:Bind Fps}"
+                                                        FontSize="14"
+                                                        Foreground="{ThemeResource SecondaryTextBrush}"
+                                                        VerticalAlignment="Center" />
+                                                    <Border
+                                                        Background="#2610B981"
+                                                        CornerRadius="4"
+                                                        Padding="6,2"
+                                                        VerticalAlignment="Center">
+                                                        <TextBlock
+                                                            Text="{x:Bind DynamicRange}"
+                                                            FontSize="12"
+                                                            Foreground="#10B981"
+                                                            FontWeight="Bold" />
+                                                    </Border>
+                                                </StackPanel>
+
+                                                <TextBlock
+                                                    Grid.Row="1"
+                                                    Text="{x:Bind CodecLongName}"
+                                                    FontSize="12"
+                                                    Foreground="{ThemeResource SecondaryTextBrush}" />
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                    </TabViewItem>
+
+                    <!-- Вкладка 2: Аудиодорожки -->
+                    <TabViewItem
+                        Header="🎵 Аудио"
+                        IsClosable="False">
+                        <ScrollViewer
+                            Padding="8,16,8,8">
+                            <ItemsControl
+                                x:Name="AudioItemsControl">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate
+                                        x:DataType="models:MediaInfoAudioStream">
+                                        <Border
+                                            Style="{StaticResource StatusCard}"
+                                            Margin="0,0,0,12"
+                                            Padding="16">
+                                            <Grid>
+                                                <Grid.RowDefinitions>
+                                                    <RowDefinition
+                                                        Height="Auto" />
+                                                    <RowDefinition
+                                                        Height="Auto" />
+                                                </Grid.RowDefinitions>
+                                                <StackPanel
+                                                    Grid.Row="0"
+                                                    Orientation="Horizontal"
+                                                    Spacing="12"
+                                                    Margin="0,0,0,8">
+                                                    <Border
+                                                        Background="#263B82F6"
+                                                        CornerRadius="4"
+                                                        Padding="8,4">
+                                                        <TextBlock
+                                                            Text="{x:Bind Codec}"
+                                                            FontWeight="Bold"
+                                                            Foreground="#3B82F6" />
+                                                    </Border>
+                                                    <TextBlock
+                                                        Text="{x:Bind ChannelsFormatted}"
+                                                        FontSize="14"
+                                                        FontWeight="SemiBold"
+                                                        VerticalAlignment="Center" />
+                                                    <TextBlock
+                                                        Text="{x:Bind SampleRateFormatted}"
+                                                        FontSize="14"
+                                                        Foreground="{ThemeResource SecondaryTextBrush}"
+                                                        VerticalAlignment="Center" />
+                                                    <TextBlock
+                                                        Text="{x:Bind Language}"
+                                                        FontSize="12"
+                                                        Foreground="{ThemeResource TertiaryTextBrush}"
+                                                        VerticalAlignment="Center" />
+                                                </StackPanel>
+
+                                                <TextBlock
+                                                    Grid.Row="1"
+                                                    Text="{x:Bind Title}"
+                                                    FontSize="12"
+                                                    Foreground="{ThemeResource SecondaryTextBrush}" />
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                    </TabViewItem>
+
+                    <!-- Вкладка 3: Субтитры -->
+                    <TabViewItem
+                        Header="💬 Субтитры"
+                        IsClosable="False">
+                        <ScrollViewer
+                            Padding="8,16,8,8">
+                            <ItemsControl
+                                x:Name="SubtitleItemsControl">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate
+                                        x:DataType="models:MediaInfoSubtitleStream">
+                                        <Border
+                                            Style="{StaticResource StatusCard}"
+                                            Margin="0,0,0,12"
+                                            Padding="16">
+                                            <StackPanel
+                                                Orientation="Horizontal"
+                                                Spacing="12">
+                                                <Border
+                                                    Background="#26F59E0B"
+                                                    CornerRadius="4"
+                                                    Padding="8,4">
+                                                    <TextBlock
+                                                        Text="{x:Bind Codec}"
+                                                        FontWeight="Bold"
+                                                        Foreground="#F59E0B" />
+                                                </Border>
+                                                <TextBlock
+                                                    Text="{x:Bind Language}"
+                                                    FontSize="14"
+                                                    FontWeight="SemiBold"
+                                                    VerticalAlignment="Center" />
+                                                <TextBlock
+                                                    Text="{x:Bind Title}"
+                                                    FontSize="13"
+                                                    Foreground="{ThemeResource SecondaryTextBrush}"
+                                                    VerticalAlignment="Center" />
+                                            </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                    </TabViewItem>
+
+                    <!-- Вкладка 4: Исходный JSON -->
+                    <TabViewItem
+                        Header="📝 Raw JSON"
+                        IsClosable="False">
+                        <TextBox
+                            x:Name="RawJsonTextBox"
+                            IsReadOnly="True"
+                            AcceptsReturn="True"
+                            TextWrapping="NoWrap"
+                            FontFamily="Consolas"
+                            FontSize="12"
+                            Background="#0DFFFFFF"
+                            BorderThickness="0"
+                            Margin="0,12,0,0" />
+                    </TabViewItem>
+                </TabView>
+            </Grid>
+        </Grid>
+    </Grid>
+</Window>
