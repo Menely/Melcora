@@ -36,16 +36,6 @@ impl Drop for TempFileGuard {
     }
 }
 
-/// Переносит временный файл в итоговый путь с поддержкой переноса между разными дисками/ФС.
-pub(crate) fn commit_temp_file(source: &Path, destination: &Path) -> std::io::Result<()> {
-    if fs::rename(source, destination).is_ok() {
-        return Ok(());
-    }
-    fs::copy(source, destination)?;
-    let _ = fs::remove_file(source);
-    Ok(())
-}
-
 /// Строит уникальный путь выходного файла в `output_dir`, при `overwrite == false`
 /// добавляя числовой суффикс, чтобы не перезаписать уже существующий файл.
 #[must_use]
@@ -216,5 +206,26 @@ pub fn truncate_text(text: &str, max_chars: usize) -> String {
     match text.char_indices().nth(max_chars) {
         Some((byte_idx, _)) => format!("{}… (вывод обрезан)", &text[..byte_idx]),
         None => text.to_owned(),
+    }
+}
+
+/// Проверяет существование непустого обычного файла результата.
+pub fn is_nonempty_file(path: &Path) -> bool {
+    fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() > 0)
+}
+
+pub use super::result::OutputReservation;
+
+#[cfg(test)]
+mod regression_tests {
+    use super::*;
+    #[test]
+    fn commit_rejects_empty_result() -> std::io::Result<()> {
+        let dir = tempfile::TempDir::new()?;
+        let source = dir.path().join("empty.tmp");
+        fs::write(&source, [])?;
+        let reserved = OutputReservation::acquire(dir.path().join("out.bin"), true)?;
+        assert!(reserved.commit(&source).is_err());
+        Ok(())
     }
 }

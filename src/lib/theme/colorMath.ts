@@ -28,6 +28,8 @@ export interface ThemeSurfaceRoles {
   elevatedBg: string;
   hoverBg: string;
   inputBg: string;
+  queueCardBg: string;
+  queueCardHoverBg: string;
   overlayBg: string;
   cardHighlight: string;
   lightHoverTint: string;
@@ -257,12 +259,14 @@ export function buildThemeSurfaceRoles(
     const cardStubBg = mixColor(palette.panel, cardBg, 0.38);
     const hoverBg = palette.hover ?? mixOklabHex(cardBg, accent, 0.075);
     const elevatedBg = mixColor(palette.panel, cardBg, 0.72);
+    const queueCardBg = mixColor(palette.panel, palette.input, 0.42);
+    const queueCardHoverBg = mixOklabHex(mixColor(palette.panel, palette.input, 0.16), accent, 0.085);
     const overlayBg = palette.overlay;
     const borderBase = mixOklabHex(palette.textPrimary, accent, 0.10);
     const lightHoverTint = mixOklabHex(cardBg, accent, 0.09);
 
-    const restingBgs = [palette.canvas, palette.panel, cardBg, cardStubBg, palette.input];
-    const backgrounds = [...restingBgs, elevatedBg, hoverBg];
+    const restingBgs = [palette.canvas, palette.panel, cardBg, cardStubBg, queueCardBg, palette.input];
+    const backgrounds = [...restingBgs, elevatedBg, hoverBg, queueCardHoverBg];
 
     return {
       baseBg: palette.canvas,
@@ -273,6 +277,8 @@ export function buildThemeSurfaceRoles(
       elevatedBg,
       hoverBg,
       inputBg: palette.input,
+      queueCardBg,
+      queueCardHoverBg,
       overlayBg,
       cardHighlight: cardBg,
       lightHoverTint,
@@ -292,12 +298,23 @@ export function buildThemeSurfaceRoles(
   const cardBg = mixColor(palette.panel, palette.highlight, isOled ? 0.115 : 0.12);
   const hoverBg = mixColor(palette.panel, palette.highlight, isOled ? 0.18 : 0.19);
   const elevatedBg = mixColor(palette.panel, palette.highlight, isOled ? 0.13 : 0.145);
+  const queueCardBg = mixColor(palette.input, palette.panel, isOled ? 0.18 : 0.25);
+  const queueCardHoverBg = mixOklabHex(mixColor(palette.panel, palette.input, 0.35), accent, 0.085);
   const borderBase = mixOklabHex(palette.highlight, accent, 0.08);
 
   // Симулируем осветление карты поверх светлой Mica/Acrylic, чтобы текст всегда оставался чётким.
   const worstMicaCard = mixColor(cardBg, palette.highlight, isOled ? 0.05 : 0.14);
-  const restingBgs = [palette.canvas, palette.panel, vibrancyPanelBg, cardStubBg, cardBg, worstMicaCard, palette.input];
-  const backgrounds = [...restingBgs, elevatedBg, hoverBg];
+  const restingBgs = [
+    palette.canvas,
+    palette.panel,
+    vibrancyPanelBg,
+    cardStubBg,
+    cardBg,
+    worstMicaCard,
+    queueCardBg,
+    palette.input,
+  ];
+  const backgrounds = [...restingBgs, elevatedBg, hoverBg, queueCardHoverBg];
 
   const primary = readableColor(palette.textPrimary, [...restingBgs, elevatedBg], 9.2);
   const secondary = readableColor(palette.textSecondary, restingBgs, 6.4);
@@ -312,6 +329,8 @@ export function buildThemeSurfaceRoles(
     elevatedBg,
     hoverBg,
     inputBg: palette.input,
+    queueCardBg,
+    queueCardHoverBg,
     overlayBg: palette.overlay,
     cardHighlight: palette.highlight,
     lightHoverTint: hoverBg,

@@ -1,8 +1,8 @@
 //! Конвертация изображений через `ImageMagick` (`magick`).
 
 use crate::portable::output_path::{
-    TempFileGuard, build_output_path_with_suffix, build_temp_output_path, commit_temp_file,
-    ensure_directory, ensure_not_same_as_input, ensure_rooted, truncate_text,
+    TempFileGuard, build_output_path_with_suffix, build_temp_output_path, ensure_directory,
+    ensure_not_same_as_input, ensure_rooted, truncate_text,
 };
 use crate::{
     ConversionJob, ConversionProgress, ConversionResult, EncoderCategory, MediaEncoder,
@@ -154,6 +154,11 @@ impl MediaEncoder for ImageMagickEncoder {
         }
 
         let output_path = Self::build_output_path(&job);
+        let reservation = crate::portable::output_path::OutputReservation::acquire(
+            output_path,
+            crate::should_overwrite_existing(&job.encoder_settings),
+        )?;
+        let output_path = reservation.path().to_path_buf();
         let temp_path = build_temp_output_path(&output_path);
         let mut temp_guard = TempFileGuard::new(temp_path.clone());
         let args = Self::build_arguments(&job, &temp_path);
@@ -223,7 +228,7 @@ impl MediaEncoder for ImageMagickEncoder {
             ));
         }
 
-        if !temp_path.is_file() {
+        if !crate::portable::output_path::is_nonempty_file(&temp_path) {
             return Ok(ConversionResult::failure(
                 job.id,
                 format!(
@@ -234,7 +239,7 @@ impl MediaEncoder for ImageMagickEncoder {
             ));
         }
 
-        if let Err(err) = commit_temp_file(&temp_path, &output_path) {
+        if let Err(err) = reservation.commit(&temp_path) {
             error!(error = %err, path = %output_path.display(), "Не удалось сохранить изображение");
             return Ok(ConversionResult::failure(
                 job.id,

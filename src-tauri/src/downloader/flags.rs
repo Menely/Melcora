@@ -7,9 +7,78 @@ use crate::write_netrc;
 use std::path::Path;
 use tracing::warn;
 
+/// Аргументы с владением временными файлами на всё время операции.
+pub struct PreparedFlags {
+    /// Дополнительные аргументы yt-dlp в совместимом строковом представлении.
+    pub flags: String,
+    _netrc: Option<super::netrc::NetrcGuard>,
+}
+
+/// Подготавливает авторизацию, удаляемую вместе с результатом этой функции.
+pub fn prepare_extra_flags(
+    temp_dir: &Path,
+    auth_store: &AuthStore,
+    is_auth_enabled: bool,
+    use_browser_cookies: bool,
+    selected_browser_index: i32,
+) -> crate::Result<PreparedFlags> {
+    let mut parts = Vec::new();
+    let netrc = if is_auth_enabled {
+        let preset = auth_store.selected_preset().ok_or_else(|| crate::MelcoraError::InvalidInput(
+            "Выбранный пароль авторизации недоступен. Восстановите мастер-ключ или введите пароль заново.".to_owned()
+        ))?;
+        let guard =
+            super::netrc::NetrcGuard::new(temp_dir, &preset.url, &preset.login, &preset.password)?;
+        parts.push(netrc_flag(guard.path()));
+        Some(guard)
+    } else {
+        None
+    };
+    if use_browser_cookies {
+        parts.push(format!(
+            "--cookies-from-browser {}",
+            resolve_browser_name(selected_browser_index)
+        ));
+    }
+    Ok(PreparedFlags {
+        flags: parts.join(" "),
+        _netrc: netrc,
+    })
+}
+
+/// Формирует флаги скачивания с автоматическим удалением учётных данных.
+pub fn prepare_download_flags(
+    temp_dir: &Path,
+    auth_store: &AuthStore,
+    options: &DownloadFlagsOptions<'_>,
+) -> crate::Result<PreparedFlags> {
+    let mut prepared = prepare_extra_flags(
+        temp_dir,
+        auth_store,
+        options.is_auth_enabled,
+        options.use_browser_cookies,
+        options.selected_browser_index,
+    )?;
+    let mut plain_options = options.clone();
+    plain_options.is_auth_enabled = false;
+    plain_options.use_browser_cookies = false;
+    let plain = build_download_flags(temp_dir, auth_store, &plain_options);
+    prepared.flags = format!("{plain} {}", prepared.flags);
+    Ok(prepared)
+}
+
 const BROWSER_NAMES: &[&str] = &[
     "chrome", "edge", "firefox", "opera", "safari", "vivaldi", "brave",
 ];
+
+fn netrc_flag(path: &Path) -> String {
+    let encoded = path
+        .to_string_lossy()
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('\'', "\\'");
+    format!("--netrc-location \"{encoded}\"")
+}
 
 /// Параметры формирования дополнительных флагов скачивания `yt-dlp`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -136,12 +205,12 @@ pub fn build_extra_flags(
         if valid {
             match write_netrc(data_dir, &preset.url, &preset.login, &preset.password) {
                 Ok(netrc_path) => {
-                    parts.push(format!("--netrc-location \"{}\"", netrc_path.display()));
+                    parts.push(netrc_flag(&netrc_path));
                 }
                 Err(err) => {
                     warn!(
                         "Не удалось подготовить файл учётных данных для {}: {err}",
-                        preset.url
+                        crate::process::buffer::redact_url(&preset.url)
                     );
                 }
             }

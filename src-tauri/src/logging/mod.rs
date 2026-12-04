@@ -9,7 +9,7 @@ pub use bridge::{install_tracing_bridge, tool_span, with_tool_log_context};
 pub const DEFAULT_LOG_SOURCE: &str = "System";
 
 use chrono::Local;
-use crossbeam_channel::{Receiver, Sender, TryRecvError, TrySendError, bounded};
+use crossbeam_channel::{Receiver, Sender, TrySendError, bounded};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufWriter, Write};
@@ -92,12 +92,11 @@ pub type LogSubscriber = Arc<dyn Fn(&LogEntry) + Send + Sync>;
 
 enum WriterCommand {
     Line(String),
-    Shutdown,
 }
 
 /// Асинхронный сервис журналирования с фоновым потоком записи и пакетным сбросом буфера.
 pub struct FileLogService {
-    sender: Sender<WriterCommand>,
+    sender: Option<Sender<WriterCommand>>,
     subscribers: Mutex<Vec<LogSubscriber>>,
     writer_thread: Option<JoinHandle<()>>,
 }
@@ -121,7 +120,7 @@ impl FileLogService {
             .ok();
 
         Self {
-            sender,
+            sender: Some(sender),
             subscribers: Mutex::new(Vec::new()),
             writer_thread,
         }
@@ -179,7 +178,9 @@ impl FileLogService {
 }
 
 impl LogSink for FileLogService {
-    fn publish(&self, entry: LogEntry) {
+    fn publish(&self, mut entry: LogEntry) {
+        entry.message = crate::process::buffer::redact_urls(&entry.message);
+        entry.exception_info = crate::process::buffer::redact_urls(&entry.exception_info);
         self.notify_subscribers(&entry);
 
         let mut line = format!(
@@ -192,7 +193,9 @@ impl LogSink for FileLogService {
         }
 
         // При переполнении очереди запись отбрасывается без блокировки потоков чтения процессов.
-        if let Err(TrySendError::Full(_)) = self.sender.try_send(WriterCommand::Line(line)) {}
+        if let Some(sender) = &self.sender
+            && let Err(TrySendError::Full(_)) = sender.try_send(WriterCommand::Line(line))
+        {}
     }
 }
 
@@ -201,7 +204,7 @@ impl Drop for FileLogService {
         if let Ok(mut subs) = self.subscribers.lock() {
             subs.clear();
         }
-        let _ = self.sender.try_send(WriterCommand::Shutdown);
+        drop(self.sender.take());
         if let Some(handle) = self.writer_thread.take() {
             let _ = handle.join();
         }
@@ -246,44 +249,15 @@ fn writer_loop(logs_dir: &Path, receiver: &Receiver<WriterCommand>) {
     let mut active = open_log_writer(logs_dir, &log_path);
 
     while let Ok(first) = receiver.recv() {
-        let mut should_shutdown = false;
-        handle_command(
-            first,
-            logs_dir,
-            &log_path,
-            &mut active,
-            &mut should_shutdown,
-        );
-        if should_shutdown {
-            break;
+        handle_command(first, logs_dir, &log_path, &mut active);
+        // Вычитываем накопленную пачку; закрытый канал сначала отдаёт принятые записи.
+        while let Ok(command) = receiver.try_recv() {
+            handle_command(command, logs_dir, &log_path, &mut active);
         }
-
-        // Вычитываем накопную пачку без лишних системных вызовов flush().
-        loop {
-            match receiver.try_recv() {
-                Ok(cmd) => {
-                    handle_command(cmd, logs_dir, &log_path, &mut active, &mut should_shutdown);
-                    if should_shutdown {
-                        break;
-                    }
-                }
-                Err(TryRecvError::Empty) => break,
-                Err(TryRecvError::Disconnected) => {
-                    should_shutdown = true;
-                    break;
-                }
-            }
-        }
-
         if let Some(ref mut state) = active {
             let _ = state.writer.flush();
         }
-
-        if should_shutdown {
-            break;
-        }
     }
-
     if let Some(ref mut state) = active {
         let _ = state.writer.flush();
     }
@@ -294,7 +268,6 @@ fn handle_command(
     logs_dir: &Path,
     log_path: &Path,
     active: &mut Option<ActiveWriter>,
-    should_shutdown: &mut bool,
 ) {
     match cmd {
         WriterCommand::Line(line) => {
@@ -315,7 +288,6 @@ fn handle_command(
                 }
             }
         }
-        WriterCommand::Shutdown => *should_shutdown = true,
     }
 }
 
@@ -370,4 +342,39 @@ fn purge_old_backups(dir: &Path, prefix: &str, max_backups: usize) -> std::io::R
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod regression_tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn full_queue_shutdown_completes_after_all_accepted_lines()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::TempDir::new()?;
+        let (sender, receiver) = bounded(1);
+        sender.send(WriterCommand::Line("сохранено".to_owned()))?;
+        let (release, start) = std::sync::mpsc::channel();
+        let path = dir.path().to_path_buf();
+        let worker = thread::spawn(move || {
+            let _ = start.recv();
+            writer_loop(&path, &receiver);
+        });
+        let service = FileLogService {
+            sender: Some(sender),
+            subscribers: Mutex::new(Vec::new()),
+            writer_thread: Some(worker),
+        };
+        let (finished, done) = std::sync::mpsc::channel();
+        thread::spawn(move || {
+            drop(service);
+            let _ = finished.send(());
+        });
+        thread::sleep(Duration::from_millis(50));
+        release.send(())?;
+        assert!(done.recv_timeout(Duration::from_secs(2)).is_ok());
+        assert!(fs::read_to_string(dir.path().join("app.log"))?.contains("сохранено"));
+        Ok(())
+    }
 }

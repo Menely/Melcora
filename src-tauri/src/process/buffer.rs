@@ -152,7 +152,9 @@ fn is_sensitive_flag(flag: &str) -> bool {
         .any(|sensitive| sensitive.eq_ignore_ascii_case(flag))
 }
 
-fn redact_url(arg: &str) -> String {
+/// Удаляет userinfo, query и fragment URL перед журналированием.
+#[must_use]
+pub fn redact_url(arg: &str) -> String {
     let lower_prefix = arg.as_bytes().get(..8).unwrap_or_default();
     let is_http = arg
         .as_bytes()
@@ -170,6 +172,23 @@ fn redact_url(arg: &str) -> String {
 
     let host = parsed.host_str().unwrap_or("");
     format!("{}://{}{}", parsed.scheme(), host, parsed.path())
+}
+
+/// Маскирует URL внутри произвольной диагностики внешнего инструмента.
+#[must_use]
+pub fn redact_urls(text: &str) -> String {
+    use std::sync::OnceLock;
+    static URL_PATTERN: OnceLock<Option<regex::Regex>> = OnceLock::new();
+    let Some(pattern) =
+        URL_PATTERN.get_or_init(|| regex::Regex::new(r#"(?i)https?://[^\s<>\"']+"#).ok())
+    else {
+        return "[Диагностика скрыта: маскирование URL недоступно]".to_owned();
+    };
+    pattern
+        .replace_all(text, |captures: &regex::Captures<'_>| {
+            redact_url(&captures[0])
+        })
+        .into_owned()
 }
 
 fn floor_char_boundary(s: &str, mut index: usize) -> usize {

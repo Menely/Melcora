@@ -3,6 +3,11 @@ export interface AppSettings {
   AppName: string;
   SelectedThemeIndex: number;
   SelectedBackdropIndex: number;
+  BackdropIntensity?: number;
+  BackdropAtmosphere?: number;
+  BackdropImagePath?: string;
+  BackdropImageBlur?: number;
+  BackdropImageOpacity?: number;
   VideoFormatIndex: number;
   VideoAudioCopyIndex: number;
   VideoAudioFormatIndex: number;
@@ -35,6 +40,7 @@ export interface AppSettings {
   ConverterActiveCategory: number;
   ConverterLeftPane: string;
   ConverterTargetDirectory: string;
+  ConverterSaveAlongsideOriginal?: boolean;
   ConverterSharedConcurrencyEnabled: boolean;
   ConverterSharedConcurrency: number;
   ConverterConcurrencyVideo: number;
@@ -62,6 +68,7 @@ export interface AppSettings {
   CreateSubfolder: boolean;
   ExtractorLeftPane: string;
   ExtractorOutputDirectory: string;
+  ExtractorSaveAlongsideOriginal?: boolean;
   WindowWidth: number;
   WindowHeight: number;
   WindowX: number;
@@ -172,6 +179,9 @@ export interface ConversionOptions {
   ConcurrencyAudio?: number;
   ConcurrencyDocument?: number;
   ConcurrencyImage?: number;
+  SaveAlongsideOriginal?: boolean;
+  CategoryTargetDirectories?: Partial<Record<FileCategory, string>>;
+  FileTargetDirectories?: Record<string, string>;
 }
 
 export interface ConversionProgress {

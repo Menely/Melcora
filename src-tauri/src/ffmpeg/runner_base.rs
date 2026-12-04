@@ -3,8 +3,8 @@
 
 use crate::ffmpeg::parser::{extract_meaningful_error, parse_progress};
 use crate::portable::output_path::{
-    TempFileGuard, build_temp_output_path, commit_temp_file, ensure_directory,
-    ensure_not_same_as_input, ensure_rooted, truncate_text,
+    TempFileGuard, build_temp_output_path, ensure_directory, ensure_not_same_as_input,
+    ensure_rooted, truncate_text,
 };
 use crate::{
     ConversionJob, ConversionProgress, ConversionResult, MelcoraError, ProcessRequest,
@@ -64,6 +64,11 @@ where
     };
 
     let output_path = ensure_not_same_as_input(&job.input_file_path, build_output_path(&job));
+    let reservation = crate::portable::output_path::OutputReservation::acquire(
+        output_path,
+        crate::should_overwrite_existing(&job.encoder_settings),
+    )?;
+    let output_path = reservation.path().to_path_buf();
     let temp_path = build_temp_output_path(&output_path);
     let args = build_arguments(&job, &temp_path);
 
@@ -163,7 +168,7 @@ where
         ));
     }
 
-    if !temp_path.is_file() {
+    if !crate::portable::output_path::is_nonempty_file(&temp_path) {
         return Ok(ConversionResult::failure(
             job.id,
             format!(
@@ -174,7 +179,7 @@ where
         ));
     }
 
-    if let Err(err) = commit_temp_file(&temp_path, &output_path) {
+    if let Err(err) = reservation.commit(&temp_path) {
         error!(error = %err, path = %output_path.display(), "Не удалось перенести результат");
         return Ok(ConversionResult::failure(
             job.id,
@@ -188,7 +193,7 @@ where
     Ok(ConversionResult::success(job.id, output_path, elapsed))
 }
 
-async fn probe_duration(
+pub(crate) async fn probe_duration(
     tool_locator: &dyn ToolLocator,
     process_runner: &dyn ProcessRunner,
     input_file: &Path,
@@ -213,7 +218,7 @@ async fn probe_duration(
     req.timeout = Some(PROBE_TIMEOUT);
 
     match process_runner
-        .run(req, cancellation_token.clone(), None)
+        .run_structured(req, cancellation_token.clone())
         .await
     {
         Ok(res) if res.is_success() => {
@@ -262,7 +267,7 @@ pub(crate) async fn probe_primary_video_codec(
     req.timeout = Some(PROBE_TIMEOUT);
 
     match process_runner
-        .run(req, cancellation_token.clone(), None)
+        .run_structured(req, cancellation_token.clone())
         .await
     {
         Ok(res) if res.is_success() => {

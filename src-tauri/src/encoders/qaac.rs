@@ -3,8 +3,8 @@
 use crate::ffmpeg::audio::is_valid_bitrate;
 use crate::ffmpeg::runner_base::run_ffmpeg_job;
 use crate::portable::output_path::{
-    TempFileGuard, build_output_path_with_suffix, build_temp_output_path, commit_temp_file,
-    ensure_directory, ensure_not_same_as_input, ensure_rooted, truncate_text,
+    TempFileGuard, build_output_path_with_suffix, build_temp_output_path, ensure_directory,
+    ensure_not_same_as_input, ensure_rooted, truncate_text,
 };
 use crate::{
     ConversionJob, ConversionProgress, ConversionResult, EncoderCategory, MediaEncoder,
@@ -189,6 +189,11 @@ impl MediaEncoder for QaacEncoder {
                 overwrite,
             ),
         );
+        let reservation = crate::portable::output_path::OutputReservation::acquire(
+            output_path,
+            crate::should_overwrite_existing(&job.encoder_settings),
+        )?;
+        let output_path = reservation.path().to_path_buf();
         let temp_output_path = build_temp_output_path(&output_path);
         let mut temp_output_guard = TempFileGuard::new(temp_output_path.clone());
 
@@ -287,7 +292,7 @@ impl MediaEncoder for QaacEncoder {
             ));
         }
 
-        if !temp_output_path.is_file() {
+        if !crate::portable::output_path::is_nonempty_file(&temp_output_path) {
             return Ok(ConversionResult::failure(
                 job.id,
                 format!(
@@ -298,7 +303,7 @@ impl MediaEncoder for QaacEncoder {
             ));
         }
 
-        if let Err(err) = commit_temp_file(&temp_output_path, &output_path) {
+        if let Err(err) = reservation.commit(&temp_output_path) {
             error!(error = %err, path = %output_path.display(), "Не удалось сохранить результат QAAC");
             return Ok(ConversionResult::failure(
                 job.id,

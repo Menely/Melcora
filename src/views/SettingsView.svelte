@@ -1,8 +1,9 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import BrandMark from "../components/BrandMark.svelte";
+  import CustomSelect, { type SelectOption } from "../components/CustomSelect.svelte";
   import SvgIcon from "../components/SvgIcon.svelte";
-  import { api } from "../lib/ipc";
+  import { api, pickFilesDialog } from "../lib/ipc";
   import { animateList } from "../lib/motion";
   import { slidingPill } from "../lib/slidingPill";
   import { buildThemeSurfaceRoles, normalizeHex, onColor } from "../lib/theme/colorMath";
@@ -10,6 +11,7 @@
     DEFAULT_ACCENT_COLOR,
     DEFAULT_APP_THEME,
     MAX_CUSTOM_COLORS,
+    applyAppearanceTheme,
     loadCustomColors,
     saveCustomColors,
   } from "../lib/theme/manager";
@@ -46,9 +48,27 @@
     onSettingsSaved?: (s: AppSettings, active: boolean) => void;
   } = $props();
 
+  const MACOS_BACKDROP_OPTIONS: SelectOption[] = [
+    { value: 0, label: "Подложка (UnderWindow)" },
+    { value: 1, label: "Sidebar" },
+    { value: 2, label: "Матовое стекло (HUD)" },
+    { value: 4, label: "Popover" },
+    { value: 5, label: "Насыщенное (FullScreenUI)" },
+    { value: 6, label: "Liquid Glass (macOS 26+)" },
+    { value: 3, label: "Без эффекта" },
+  ];
+
+  const ATMOSPHERE_OPTIONS = ["Нет", "Аврора", "Зерно", "Аврора + зерно"] as const;
+
   let draftAppName = $state("");
   let themeIndex = $state(2);
-  let backdropIndex = $state(0);
+  let backdropIndex = $state(2);
+  let backdropIntensity = $state(50);
+  let backdropAtmosphere = $state(0);
+  let backdropImagePath = $state("");
+  let backdropImageBlur = $state(18);
+  let backdropImageOpacity = $state(35);
+  let isApplyingBackdropImage = $state(false);
   let rememberWindowSize = $state(false);
   let statusMsg = $state("");
 
@@ -111,6 +131,11 @@
     draftAppName = settings.AppName;
     themeIndex = settings.SelectedThemeIndex;
     backdropIndex = settings.SelectedBackdropIndex;
+    backdropIntensity = settings.BackdropIntensity ?? 50;
+    backdropAtmosphere = settings.BackdropAtmosphere ?? 0;
+    backdropImagePath = settings.BackdropImagePath ?? "";
+    backdropImageBlur = settings.BackdropImageBlur ?? 18;
+    backdropImageOpacity = settings.BackdropImageOpacity ?? 35;
     rememberWindowSize = settings.RememberWindowSize;
   });
 
@@ -130,6 +155,11 @@
       AppName: draftAppName.trim() || "Melcora",
       SelectedThemeIndex: themeIndex,
       SelectedBackdropIndex: backdropIndex,
+      BackdropIntensity: backdropIntensity,
+      BackdropAtmosphere: backdropAtmosphere,
+      BackdropImagePath: backdropImagePath,
+      BackdropImageBlur: backdropImageBlur,
+      BackdropImageOpacity: backdropImageOpacity,
       RememberWindowSize: rememberWindowSize,
     };
     try {
@@ -146,10 +176,83 @@
     await saveAppearanceAndName();
   }
 
-  async function previewAppearance(nextTheme: number, nextBackdrop: number) {
+  let hasActiveWindowMaterial = $derived(
+    osFamily === "windows" || osFamily === "macos" ? backdropIndex !== 3 : backdropIndex === 2,
+  );
+
+  function livePreviewDomIntensity(
+    nextIntensity = backdropIntensity,
+    nextAtmosphere = backdropAtmosphere,
+    nextImageBlur = backdropImageBlur,
+    nextImageOpacity = backdropImageOpacity,
+  ) {
+    const isWindowsOs = osFamily === "windows";
+    const hasVibrancy = backdropActive && hasActiveWindowMaterial;
+    const hasCustomImage = Boolean(backdropImagePath.trim());
+    const isAcrylic = hasVibrancy && (isWindowsOs || backdropIndex === 2);
+    applyAppearanceTheme(appThemeId, accentColor, {
+      isLight: isLightMode,
+      hasVibrancy,
+      hasCustomImage,
+      isAcrylic,
+      backdropIntensity: nextIntensity,
+      backdropAtmosphere: nextAtmosphere,
+      backdropImageBlur: nextImageBlur,
+      backdropImageOpacity: nextImageOpacity,
+    });
+  }
+
+  async function handleChooseBackdropImage() {
+    if (isApplyingBackdropImage) return;
+    const picked = await pickFilesDialog(
+      [
+        {
+          name: "Изображения (PNG, JPG, WebP, AVIF, GIF, BMP)",
+          extensions: ["png", "jpg", "jpeg", "webp", "avif", "gif", "bmp"],
+        },
+      ],
+      false,
+    );
+    if (picked.length === 0) return;
+    isApplyingBackdropImage = true;
+    try {
+      const [saved] = await api.setBackdropImage(picked[0]);
+      backdropImagePath = saved.BackdropImagePath ?? "";
+      onSettingsSaved(saved, backdropActive);
+      statusMsg = "Фоновое изображение установлено";
+    } catch (err) {
+      statusMsg = `Ошибка загрузки обоев: ${String(err)}`;
+    } finally {
+      isApplyingBackdropImage = false;
+    }
+  }
+
+  async function handleClearBackdropImage() {
+    if (isApplyingBackdropImage) return;
+    isApplyingBackdropImage = true;
+    try {
+      const saved = await api.clearBackdropImage();
+      backdropImagePath = "";
+      onSettingsSaved(saved, backdropActive);
+      statusMsg = "Фоновое изображение убрано";
+    } catch (err) {
+      statusMsg = `Ошибка удаления обоев: ${String(err)}`;
+    } finally {
+      isApplyingBackdropImage = false;
+    }
+  }
+
+  async function previewAppearance(
+    nextTheme: number,
+    nextBackdrop: number,
+    nextIntensity = backdropIntensity,
+    nextAtmosphere = backdropAtmosphere,
+  ) {
     themeIndex = nextTheme;
     backdropIndex = nextBackdrop;
-    await api.applyAppearance(themeIndex, backdropIndex);
+    backdropIntensity = nextIntensity;
+    backdropAtmosphere = nextAtmosphere;
+    await api.applyAppearance(themeIndex, backdropIndex, backdropIntensity);
     await saveAppearanceAndName();
   }
 
@@ -256,49 +359,59 @@
           <div class="row-title">Эффект материала окна</div>
           <div class="row-sub">
             {#if osFamily === "windows"}
-              Mica Alt, Mica или Acrylic (window-vibrancy)
+              Acrylic, Glass Blur (прозрачное стекло DWM) или сплошной фон
             {:else if osFamily === "macos"}
-              Подложка, Sidebar, матовое стекло (NSVisualEffectView) или сплошной фон
+              Материалы NSVisualEffectView, Liquid Glass (macOS 26+) или сплошной фон
             {:else}
-              Сплошной фон (по умолчанию) или прозрачное стекло для размытия композитором
+              Сплошной фон или прозрачный буфер для размытия композитором (KDE/Hyprland/Picom)
             {/if}
           </div>
         </div>
         {#if osFamily === "windows"}
-          <div class="segmented" use:slidingPill={backdropIndex}>
-            {#each ["Mica Alt", "Mica", "Acrylic", "Без эффекта"] as label, idx (idx)}
-              <button
-                type="button"
-                class="seg-btn accent-active"
-                class:active={backdropIndex === idx}
-                onclick={() => previewAppearance(themeIndex, idx)}
-              >
-                {label}
-              </button>
-            {/each}
+          {@const winBackdropSlot = backdropIndex === 3 ? 3 : backdropIndex === 4 ? 4 : 2}
+          <div class="segmented" use:slidingPill={winBackdropSlot}>
+            <button
+              type="button"
+              class="seg-btn accent-active"
+              class:active={winBackdropSlot === 2}
+              onclick={() => previewAppearance(themeIndex, 2)}
+            >
+              Acrylic
+            </button>
+            <button
+              type="button"
+              class="seg-btn accent-active"
+              class:active={winBackdropSlot === 4}
+              onclick={() => previewAppearance(themeIndex, 4)}
+            >
+              Glass Blur
+            </button>
+            <button
+              type="button"
+              class="seg-btn accent-active"
+              class:active={winBackdropSlot === 3}
+              onclick={() => previewAppearance(themeIndex, 3)}
+            >
+              Без эффекта
+            </button>
           </div>
         {:else if osFamily === "macos"}
-          <div class="segmented" use:slidingPill={backdropIndex}>
-            {#each ["Подложка", "Vibrancy", "Матовое стекло", "Без эффекта"] as label, idx (idx)}
-              <button
-                type="button"
-                class="seg-btn accent-active"
-                class:active={backdropIndex === idx}
-                onclick={() => previewAppearance(themeIndex, idx)}
-              >
-                {label}
-              </button>
-            {/each}
-          </div>
+          <CustomSelect
+            ariaLabel="Материал окна macOS"
+            options={MACOS_BACKDROP_OPTIONS}
+            value={backdropIndex}
+            width="224px"
+            onchange={(nextVal) => previewAppearance(themeIndex, nextVal)}
+          />
         {:else}
-          <div class="segmented" use:slidingPill={backdropIndex}>
+          <div class="segmented" use:slidingPill={backdropIndex === 2 ? 2 : 3}>
             <button
               type="button"
               class="seg-btn accent-active"
               class:active={backdropIndex === 2}
               onclick={() => previewAppearance(themeIndex, 2)}
             >
-              Прозрачный фон
+              Прозрачный буфер
             </button>
             <button
               type="button"
@@ -311,6 +424,146 @@
           </div>
         {/if}
       </div>
+
+      {#if hasActiveWindowMaterial}
+        <div class="row-control">
+          <div>
+            <label class="row-title" for="backdrop-intensity-range">Интенсивность эффекта</label>
+            <div class="row-sub">Плотность тонирования поверх прозрачности, Blur или Acrylic</div>
+          </div>
+          <div class="intensity-control">
+            <input
+              id="backdrop-intensity-range"
+              type="range"
+              class="intensity-range"
+              min={10}
+              max={95}
+              step={5}
+              value={backdropIntensity}
+              oninput={(e) => {
+                backdropIntensity = Number(e.currentTarget.value);
+                livePreviewDomIntensity(backdropIntensity);
+              }}
+              onchange={() => previewAppearance(themeIndex, backdropIndex, backdropIntensity)}
+            />
+            <span class="intensity-val tabular">{backdropIntensity}%</span>
+          </div>
+        </div>
+      {/if}
+
+      <div class="row-control">
+        <div>
+          <div class="row-title">Атмосфера фона</div>
+          <div class="row-sub">
+            Свечение «Аврора» и тактильная микротекстура зерна (работают на Windows, Linux и macOS)
+          </div>
+        </div>
+        <div class="segmented" use:slidingPill={backdropAtmosphere}>
+          {#each ATMOSPHERE_OPTIONS as label, idx (idx)}
+            <button
+              type="button"
+              class="seg-btn accent-active"
+              class:active={backdropAtmosphere === idx}
+              onclick={() => previewAppearance(themeIndex, backdropIndex, backdropIntensity, idx)}
+            >
+              {label}
+            </button>
+          {/each}
+        </div>
+      </div>
+
+      <div class="row-control">
+        <div class="min-w-0">
+          <div class="row-title">Пользовательские обои</div>
+          <div class="row-sub">
+            {#if backdropImagePath.trim()}
+              Активно портативное изображение ({backdropImagePath}) — работает на всех ОС
+            {:else}
+              Размытое фоновое изображение внутри окна (PNG, JPG, WebP, AVIF, GIF, BMP до 25 МБ)
+            {/if}
+          </div>
+        </div>
+        <div class="inline-form">
+          <button
+            type="button"
+            class="btn"
+            disabled={isApplyingBackdropImage}
+            onclick={handleChooseBackdropImage}
+          >
+            {backdropImagePath.trim() ? "Заменить обои..." : "Выбрать изображение..."}
+          </button>
+          {#if backdropImagePath.trim()}
+            <button
+              type="button"
+              class="btn btn-danger"
+              disabled={isApplyingBackdropImage}
+              onclick={handleClearBackdropImage}
+            >
+              Убрать
+            </button>
+          {/if}
+        </div>
+      </div>
+
+      {#if backdropImagePath.trim()}
+        <div class="row-control">
+          <div>
+            <label class="row-title" for="backdrop-img-blur-range">Размытие обоев</label>
+            <div class="row-sub">Радиус мягкого размытия фоновой картинки (0 — чёткое изображение)</div>
+          </div>
+          <div class="intensity-control">
+            <input
+              id="backdrop-img-blur-range"
+              type="range"
+              class="intensity-range"
+              min={0}
+              max={64}
+              step={1}
+              value={backdropImageBlur}
+              oninput={(e) => {
+                backdropImageBlur = Number(e.currentTarget.value);
+                livePreviewDomIntensity(
+                  backdropIntensity,
+                  backdropAtmosphere,
+                  backdropImageBlur,
+                  backdropImageOpacity,
+                );
+              }}
+              onchange={() => void saveAppearanceAndName()}
+            />
+            <span class="intensity-val tabular">{backdropImageBlur} px</span>
+          </div>
+        </div>
+
+        <div class="row-control">
+          <div>
+            <label class="row-title" for="backdrop-img-opacity-range">Прозрачность обоев</label>
+            <div class="row-sub">Видимость пользовательского изображения под панелями интерфейса</div>
+          </div>
+          <div class="intensity-control">
+            <input
+              id="backdrop-img-opacity-range"
+              type="range"
+              class="intensity-range"
+              min={5}
+              max={100}
+              step={5}
+              value={backdropImageOpacity}
+              oninput={(e) => {
+                backdropImageOpacity = Number(e.currentTarget.value);
+                livePreviewDomIntensity(
+                  backdropIntensity,
+                  backdropAtmosphere,
+                  backdropImageBlur,
+                  backdropImageOpacity,
+                );
+              }}
+              onchange={() => void saveAppearanceAndName()}
+            />
+            <span class="intensity-val tabular">{backdropImageOpacity}%</span>
+          </div>
+        </div>
+      {/if}
 
       {#if osFamily !== "windows" && osFamily !== "macos" && backdropIndex === 2}
         <div class="backdrop-note">
@@ -776,6 +1029,27 @@
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     font-size: 11px;
     color: var(--text-primary);
+  }
+
+  .intensity-control {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .intensity-range {
+    width: 150px;
+    height: 4px;
+    accent-color: var(--accent);
+    cursor: pointer;
+  }
+
+  .intensity-val {
+    min-width: 38px;
+    text-align: right;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-secondary);
   }
 
   .inline-form {

@@ -20,7 +20,7 @@ const PHOTO_QUALITIES: &[&str] = &["100", "90", "80", "70", "50"];
 const PNG_COMPRESSIONS: &[&str] = &["3", "6", "9"];
 
 /// Категория исходного файла по его расширению.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub enum FileCategory {
     /// Видеоконтейнеры (`mp4`, `mkv`, `avi`, `mov`, `webm`, `flv`).
@@ -195,6 +195,15 @@ pub struct ConversionOptions {
     /// Максимальное число одновременно обрабатываемых изображений (`0` — авто).
     #[serde(default)]
     pub concurrency_image: i32,
+    /// Сохранять ли результаты в папку исходного файла (если не переопределено выше).
+    #[serde(default)]
+    pub save_alongside_original: bool,
+    /// Индивидуальные папки сохранения по категориям файлов.
+    #[serde(default)]
+    pub category_target_directories: BTreeMap<FileCategory, PathBuf>,
+    /// Индивидуальные папки сохранения по путям отдельных файлов.
+    #[serde(default)]
+    pub file_target_directories: BTreeMap<String, PathBuf>,
 }
 
 const fn default_png_compression_index() -> i32 {
@@ -280,6 +289,9 @@ impl ConversionOptions {
             concurrency_audio: resolve_conc(settings.converter_concurrency_audio),
             concurrency_document: resolve_conc(settings.converter_concurrency_document),
             concurrency_image: resolve_conc(settings.converter_concurrency_image),
+            save_alongside_original: settings.converter_save_alongside_original,
+            category_target_directories: BTreeMap::new(),
+            file_target_directories: BTreeMap::new(),
         }
     }
 }
@@ -401,8 +413,19 @@ pub fn build_conversion_plan(files: &[PathBuf], options: &ConversionOptions) -> 
     };
     let png_compression = resolve_choice(PNG_COMPRESSIONS, options.png_compression_index, "6");
 
+    let mut normalized_file_targets = BTreeMap::new();
+    for (raw_key, target_dir) in &options.file_target_directories {
+        if has_non_empty_path(target_dir) {
+            normalized_file_targets.insert(normalize_file_key(raw_key), target_dir.clone());
+        }
+    }
+
     let job_ctx = PlanJobContext {
         target_directory: &options.target_directory,
+        save_alongside_original: options.save_alongside_original,
+        category_target_directories: &options.category_target_directories,
+        raw_file_target_directories: &options.file_target_directories,
+        normalized_file_targets: &normalized_file_targets,
         video_audio_mode,
         video_audio_format,
         video_subtitle_mode,
@@ -432,8 +455,74 @@ pub fn build_conversion_plan(files: &[PathBuf], options: &ConversionOptions) -> 
     plan
 }
 
+fn has_non_empty_path(path: &Path) -> bool {
+    path.to_str()
+        .map(str::trim)
+        .map_or(!path.as_os_str().is_empty(), |s| !s.is_empty())
+}
+
+fn normalize_file_key(raw: &str) -> String {
+    let trimmed = raw.trim();
+    #[cfg(windows)]
+    {
+        trimmed.replace('/', "\\").to_ascii_lowercase()
+    }
+    #[cfg(target_os = "macos")]
+    {
+        trimmed.replace('\\', "/").to_ascii_lowercase()
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        trimmed.replace('\\', "/")
+    }
+}
+
+fn resolve_file_output_directory(
+    file_path: &Path,
+    category: FileCategory,
+    ctx: &PlanJobContext<'_>,
+) -> PathBuf {
+    let raw_key = file_path.to_string_lossy();
+    if let Some(dir) = ctx
+        .raw_file_target_directories
+        .get(raw_key.as_ref())
+        .filter(|d| has_non_empty_path(d))
+    {
+        return dir.clone();
+    }
+
+    let norm_key = normalize_file_key(&raw_key);
+    if let Some(dir) = ctx
+        .normalized_file_targets
+        .get(&norm_key)
+        .filter(|d| has_non_empty_path(d))
+    {
+        return dir.clone();
+    }
+
+    if let Some(dir) = ctx
+        .category_target_directories
+        .get(&category)
+        .filter(|d| has_non_empty_path(d))
+    {
+        return dir.clone();
+    }
+
+    if ctx.save_alongside_original
+        && let Some(parent) = file_path.parent().filter(|p| !p.as_os_str().is_empty())
+    {
+        return parent.to_path_buf();
+    }
+
+    ctx.target_directory.to_path_buf()
+}
+
 struct PlanJobContext<'a> {
     target_directory: &'a Path,
+    save_alongside_original: bool,
+    category_target_directories: &'a BTreeMap<FileCategory, PathBuf>,
+    raw_file_target_directories: &'a BTreeMap<String, PathBuf>,
+    normalized_file_targets: &'a BTreeMap<String, PathBuf>,
     video_audio_mode: &'a str,
     video_audio_format: &'a str,
     video_subtitle_mode: &'a str,
@@ -453,8 +542,10 @@ struct PlanJobContext<'a> {
 
 fn append_job_for_file(plan: &mut ConversionPlan, file_path: &Path, ctx: &PlanJobContext<'_>) {
     let mut settings = BTreeMap::new();
+    let category = classify_category(file_path);
+    let output_dir = resolve_file_output_directory(file_path, category, ctx);
 
-    match classify_category(file_path) {
+    match category {
         FileCategory::Video => {
             settings.insert(
                 "overwriteExisting".to_string(),
@@ -485,7 +576,7 @@ fn append_job_for_file(plan: &mut ConversionPlan, file_path: &Path, ctx: &PlanJo
             );
             plan.video_jobs.push(ConversionJob::create(
                 file_path,
-                ctx.target_directory,
+                output_dir,
                 &plan.selected_video_format,
                 Some(settings),
             ));
@@ -503,7 +594,7 @@ fn append_job_for_file(plan: &mut ConversionPlan, file_path: &Path, ctx: &PlanJo
             }
             plan.document_jobs.push(ConversionJob::create(
                 file_path,
-                ctx.target_directory,
+                output_dir,
                 &plan.selected_document_format,
                 Some(settings),
             ));
@@ -530,7 +621,7 @@ fn append_job_for_file(plan: &mut ConversionPlan, file_path: &Path, ctx: &PlanJo
             );
             plan.image_jobs.push(ConversionJob::create(
                 file_path,
-                ctx.target_directory,
+                output_dir,
                 &plan.selected_photo_format,
                 Some(settings),
             ));
@@ -559,7 +650,7 @@ fn append_job_for_file(plan: &mut ConversionPlan, file_path: &Path, ctx: &PlanJo
             settings.insert("compression".to_string(), plan.flac_compression.clone());
             plan.audio_jobs.push(ConversionJob::create(
                 file_path,
-                ctx.target_directory,
+                output_dir,
                 &plan.selected_audio_format,
                 Some(settings),
             ));

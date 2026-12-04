@@ -4,7 +4,7 @@
   import Sidebar from "./components/Sidebar.svelte";
   import TitleBar, { type OpenTab } from "./components/TitleBar.svelte";
   import ToolStubView from "./components/ToolStubView.svelte";
-  import { api, currentWindowLabel, events, subscribeSafe } from "./lib/ipc";
+  import { api, acceptSettingsSnapshot, currentWindowLabel, events, subscribeSafe } from "./lib/ipc";
   import {
     ACCENT_COLOR_STORAGE_KEY,
     APP_THEME_STORAGE_KEY,
@@ -37,7 +37,15 @@
   let accentColor = $state<string>(initialAccentColor);
   let currentIsLight = $state(false);
   let currentHasVibrancy = $state(true);
+  let currentHasCustomImage = $state(false);
   let currentIsAcrylic = $state(false);
+  let currentBackdropIntensity = $state(50);
+  let currentBackdropAtmosphere = $state(0);
+  let currentBackdropImageBlur = $state(18);
+  let currentBackdropImageOpacity = $state(35);
+  let backdropImageUrl = $state<string | null>(null);
+  let backdropObjectUrl: string | null = null;
+  let backdropLoadToken = 0;
   let tabs = $state<OpenTab[]>([
     { id: "Home", tag: "Home", title: "Главная", isClosable: false },
   ]);
@@ -78,6 +86,51 @@
     }
   }
 
+  function setBackdropDataUrl(dataUrl: string | null) {
+    if (backdropObjectUrl) {
+      URL.revokeObjectURL(backdropObjectUrl);
+      backdropObjectUrl = null;
+    }
+    if (!dataUrl) {
+      backdropImageUrl = null;
+      return;
+    }
+    const commaIdx = dataUrl.indexOf(",");
+    if (commaIdx > 5 && dataUrl.startsWith("data:")) {
+      try {
+        const meta = dataUrl.slice(5, commaIdx);
+        const mime = meta.split(";")[0] || "image/png";
+        const binary = window.atob(dataUrl.slice(commaIdx + 1));
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i += 1) {
+          bytes[i] = binary.charCodeAt(i);
+        }
+        const blobUrl = URL.createObjectURL(new Blob([bytes], { type: mime }));
+        backdropObjectUrl = blobUrl;
+        backdropImageUrl = blobUrl;
+        return;
+      } catch {
+        // Откат на прямой data-URL при нестандартном заголовке.
+      }
+    }
+    backdropImageUrl = dataUrl;
+  }
+
+  async function refreshBackdropImage() {
+    const token = ++backdropLoadToken;
+    try {
+      const dataUrl = await api.getBackdropImageData();
+      if (token !== backdropLoadToken) return;
+      setBackdropDataUrl(dataUrl);
+      if (bootstrap) {
+        applyDomAppearance(bootstrap.settings, bootstrap.backdropActive);
+      }
+    } catch {
+      if (token !== backdropLoadToken) return;
+      setBackdropDataUrl(null);
+    }
+  }
+
   function loadBootstrap() {
     bootError = null;
     api
@@ -85,6 +138,11 @@
       .then((state) => {
         bootstrap = state;
         applyDomAppearance(state.settings, state.backdropActive);
+        if (state.settings.BackdropImagePath?.trim()) {
+          void refreshBackdropImage();
+        } else {
+          setBackdropDataUrl(null);
+        }
         void revealWindowOnce();
       })
       .catch((err) => {
@@ -101,7 +159,12 @@
     applyAppearanceTheme(appThemeId, accentColor, {
       isLight: currentIsLight,
       hasVibrancy: currentHasVibrancy,
+      hasCustomImage: currentHasCustomImage,
       isAcrylic: currentIsAcrylic,
+      backdropIntensity: currentBackdropIntensity,
+      backdropAtmosphere: currentBackdropAtmosphere,
+      backdropImageBlur: currentBackdropImageBlur,
+      backdropImageOpacity: currentBackdropImageOpacity,
     });
   }
 
@@ -111,7 +174,12 @@
     applyAppearanceTheme(appThemeId, accentColor, {
       isLight: currentIsLight,
       hasVibrancy: currentHasVibrancy,
+      hasCustomImage: currentHasCustomImage,
       isAcrylic: currentIsAcrylic,
+      backdropIntensity: currentBackdropIntensity,
+      backdropAtmosphere: currentBackdropAtmosphere,
+      backdropImageBlur: currentBackdropImageBlur,
+      backdropImageOpacity: currentBackdropImageOpacity,
     });
   }
 
@@ -119,13 +187,37 @@
     const prefersDark = window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? true;
     const isLight =
       settings.SelectedThemeIndex === 0 || (settings.SelectedThemeIndex === 2 && !prefersDark);
+    const isWindowsOs =
+      bootstrap?.osFamily === "windows" ||
+      (!bootstrap?.osFamily && typeof navigator !== "undefined" && /\bWindows\b/i.test(navigator.userAgent));
     const hasVibrancy = activeBackdrop && settings.SelectedBackdropIndex !== 3;
-    const isAcrylic = hasVibrancy && settings.SelectedBackdropIndex === 2;
+    const hasCustomImage = Boolean(settings.BackdropImagePath?.trim());
+    const isAcrylic =
+      hasVibrancy &&
+      (isWindowsOs || settings.SelectedBackdropIndex === 2);
+    const intensity = settings.BackdropIntensity ?? 50;
+    const atmosphere = settings.BackdropAtmosphere ?? 0;
+    const imageBlur = settings.BackdropImageBlur ?? 18;
+    const imageOpacity = settings.BackdropImageOpacity ?? 35;
     currentIsLight = isLight;
     currentHasVibrancy = hasVibrancy;
+    currentHasCustomImage = hasCustomImage;
     currentIsAcrylic = isAcrylic;
-    saveBackdropPreference(hasVibrancy, isAcrylic);
-    applyAppearanceTheme(appThemeId, accentColor, { isLight, hasVibrancy, isAcrylic });
+    currentBackdropIntensity = intensity;
+    currentBackdropAtmosphere = atmosphere;
+    currentBackdropImageBlur = imageBlur;
+    currentBackdropImageOpacity = imageOpacity;
+    saveBackdropPreference(hasVibrancy, isAcrylic, intensity, atmosphere, imageBlur, imageOpacity);
+    applyAppearanceTheme(appThemeId, accentColor, {
+      isLight,
+      hasVibrancy,
+      hasCustomImage,
+      isAcrylic,
+      backdropIntensity: intensity,
+      backdropAtmosphere: atmosphere,
+      backdropImageBlur: imageBlur,
+      backdropImageOpacity: imageOpacity,
+    });
   }
 
   const initialIsLight =
@@ -134,10 +226,18 @@
   const isLinuxClient =
     typeof navigator !== "undefined" && /\bLinux\b/i.test(navigator.userAgent);
   const initialBackdrop = loadBackdropPreference(isLinuxClient);
+  currentBackdropIntensity = initialBackdrop.intensity;
+  currentBackdropAtmosphere = initialBackdrop.atmosphere;
+  currentBackdropImageBlur = initialBackdrop.imageBlur;
+  currentBackdropImageOpacity = initialBackdrop.imageOpacity;
   applyAppearanceTheme(initialAppTheme, initialAccentColor, {
     isLight: initialIsLight,
     hasVibrancy: initialBackdrop.hasVibrancy,
     isAcrylic: initialBackdrop.isAcrylic,
+    backdropIntensity: initialBackdrop.intensity,
+    backdropAtmosphere: initialBackdrop.atmosphere,
+    backdropImageBlur: initialBackdrop.imageBlur,
+    backdropImageOpacity: initialBackdrop.imageOpacity,
   });
 
   onMount(() => {
@@ -174,7 +274,12 @@
       applyAppearanceTheme(appThemeId, accentColor, {
         isLight: currentIsLight,
         hasVibrancy: currentHasVibrancy,
+        hasCustomImage: currentHasCustomImage,
         isAcrylic: currentIsAcrylic,
+        backdropIntensity: currentBackdropIntensity,
+        backdropAtmosphere: currentBackdropAtmosphere,
+        backdropImageBlur: currentBackdropImageBlur,
+        backdropImageOpacity: currentBackdropImageOpacity,
       });
     };
     window.addEventListener("storage", onStorageChange);
@@ -213,15 +318,31 @@
       }
     });
 
+    const unSettings = subscribeSafe(events.onSettingsChanged, (settings) => {
+      acceptSettingsSnapshot(settings);
+      syncUpdatedSettings(settings);
+      if (bootstrap) applyDomAppearance(settings, bootstrap.backdropActive);
+    });
+
+    const unBackdropImage = subscribeSafe(events.onBackdropImageChanged, () => {
+      void refreshBackdropImage();
+    });
+
     return () => {
       mediaQuery?.removeEventListener("change", onSchemeChange);
       window.removeEventListener("storage", onStorageChange);
       if (logsFlushTimer !== null) {
         window.clearTimeout(logsFlushTimer);
       }
+      if (backdropObjectUrl) {
+        URL.revokeObjectURL(backdropObjectUrl);
+        backdropObjectUrl = null;
+      }
       unLog();
       unDrop();
       unReattach();
+      unBackdropImage();
+      unSettings();
     };
   });
 
@@ -247,8 +368,9 @@
     }
   }
 
+  const bootstrapReady = $derived(bootstrap !== null);
   $effect(() => {
-    if (!bootstrap) return;
+    if (!bootstrapReady) return;
     if (activeTab?.tag === "Home" || activeTab?.tag === "Analytics") {
       void refreshStatistics();
     }
@@ -358,6 +480,12 @@
 
 {#if bootstrap}
   <div class="app-shell" class:ready={windowRevealed} class:tab-motion={tabMotionEnabled}>
+    {#if backdropImageUrl}
+      <div class="app-wallpaper" aria-hidden="true">
+        <div class="app-wallpaper-img" style:background-image={`url("${backdropImageUrl}")`}></div>
+      </div>
+    {/if}
+    <div class="app-atmosphere" aria-hidden="true"></div>
     <TitleBar
       appName={bootstrap.settings.AppName}
       {tabs}
@@ -467,12 +595,19 @@
 
 <style>
   .app-shell {
+    position: relative;
+    isolation: isolate;
     width: 100%;
     height: 100%;
     display: flex;
     flex-direction: column;
     overflow: hidden;
     background: var(--backdrop-tint);
+  }
+
+  .app-shell > :global(:not(.app-atmosphere):not(.app-wallpaper)) {
+    position: relative;
+    z-index: 1;
   }
 
   .workspace-body {

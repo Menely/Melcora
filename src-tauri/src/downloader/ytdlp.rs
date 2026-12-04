@@ -5,7 +5,8 @@ use crate::downloader::parser::{
     extract_meaningful_error, is_valid_audio_format, parse_metadata, split_arguments,
     try_parse_progress,
 };
-use crate::portable::output_path::truncate_text;
+use crate::portable::output_path::{ensure_rooted, is_nonempty_file, truncate_text};
+use crate::process::buffer::redact_urls;
 use crate::{
     AppPaths, DownloadProgress, DownloadRequest, MediaDownloader, MelcoraError, ProcessRequest,
     ProcessRunner, ProgressCallback, Result, ToolLocator, VideoMetadata,
@@ -78,6 +79,11 @@ impl YtdlpDownloader {
             "-o".to_owned(),
             output_template,
             "--no-playlist".to_owned(),
+            "--print".to_owned(),
+            "after_move:melcora-result:%(filepath)j".to_owned(),
+            "--no-simulate".to_owned(),
+            "--progress".to_owned(),
+            "--newline".to_owned(),
             "--no-warnings".to_owned(),
             "--retries".to_owned(),
             "10".to_owned(),
@@ -154,11 +160,12 @@ impl YtdlpDownloader {
 impl MediaDownloader for YtdlpDownloader {
     async fn download(
         &self,
-        request: DownloadRequest,
+        mut request: DownloadRequest,
         on_progress: ProgressCallback<DownloadProgress>,
         cancellation_token: CancellationToken,
     ) -> Result<()> {
         validate_url(&request.url)?;
+        request.output_directory = PathBuf::from(ensure_rooted(&request.output_directory));
         info!(
             "Начало загрузки через yt-dlp (формат: {}) в папку «{}»",
             request.format_selector,
@@ -188,8 +195,20 @@ impl MediaDownloader for YtdlpDownloader {
             now.checked_sub(Duration::from_secs(1)).unwrap_or(now),
             -1.0_f64,
         )));
+        let completed_files = Arc::new(Mutex::new(Vec::<PathBuf>::new()));
+        let callback_files = Arc::clone(&completed_files);
         let output_cb = Arc::new(move |line: &str| {
-            if let Some(parsed) = try_parse_progress(line) {
+            if let Some(path) = completed_path(line) {
+                let mut files = callback_files
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                if files.len() < 32 && !files.contains(&path) {
+                    files.push(path);
+                }
+                return;
+            }
+            if let Some(mut parsed) = try_parse_progress(line) {
+                parsed.status_line = redact_urls(&parsed.status_line);
                 if let Ok(mut guard) = last_emit.lock() {
                     let (prev_time, prev_pct) = *guard;
                     if parsed.percent < 99.9
@@ -218,12 +237,27 @@ impl MediaDownloader for YtdlpDownloader {
                 executable: "yt-dlp".to_owned(),
                 exit_code: Some(result.exit_code),
                 message: truncate_text(
-                    &extract_meaningful_error(&result.standard_error),
+                    &redact_urls(&extract_meaningful_error(&result.standard_error)),
                     MAX_ERROR_TEXT_CHARS,
                 ),
             });
         }
 
+        let mut files = completed_files
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        for path in result.standard_output.lines().filter_map(completed_path) {
+            if files.len() < 32 && !files.contains(&path) {
+                files.push(path);
+            }
+        }
+        if files.is_empty() || files.iter().any(|path| !is_nonempty_file(path)) {
+            error!("yt-dlp завершился без подтверждённого непустого выходного файла");
+            return Err(MelcoraError::OutputMissing {
+                tool: "yt-dlp".to_owned(),
+                expected_path: request.output_directory.clone(),
+            });
+        }
         info!("Загрузка медиафайла успешно завершена");
         Ok(())
     }
@@ -259,7 +293,7 @@ impl MediaDownloader for YtdlpDownloader {
 
         let result = self
             .process_runner
-            .run(proc_req, cancellation_token.clone(), None)
+            .run_structured(proc_req, cancellation_token.clone())
             .await?;
 
         if !result.is_success() || result.standard_output.trim().is_empty() {
@@ -269,7 +303,7 @@ impl MediaDownloader for YtdlpDownloader {
                 message: format!(
                     "Не удалось получить сведения о видео. {}",
                     truncate_text(
-                        &extract_meaningful_error(&result.standard_error),
+                        &redact_urls(&extract_meaningful_error(&result.standard_error)),
                         MAX_ERROR_TEXT_CHARS
                     )
                 ),
@@ -285,6 +319,13 @@ impl MediaDownloader for YtdlpDownloader {
 
         Ok(enrich_if_manifest_url(&self.http_client, url, metadata, &cancellation_token).await)
     }
+}
+
+fn completed_path(line: &str) -> Option<PathBuf> {
+    let encoded = line.trim().strip_prefix("melcora-result:")?;
+    serde_json::from_str::<String>(encoded)
+        .ok()
+        .map(PathBuf::from)
 }
 
 fn validate_url(raw: &str) -> Result<()> {

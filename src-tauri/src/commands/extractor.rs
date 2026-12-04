@@ -38,6 +38,8 @@ pub struct FilterRuleInput {
 /// Сканирует медиафайл через `ffprobe` и строит дерево потоков.
 #[tauri::command]
 pub async fn probe_extractor_file_cmd(
+    window: tauri::WebviewWindow,
+    operation_id: String,
     state: State<'_, AppState>,
     file_path: String,
 ) -> Result<ProbedExtractorFile, String> {
@@ -50,7 +52,11 @@ pub async fn probe_extractor_file_cmd(
             .to_owned();
         info!("Анализ потоков файла «{file_name}»");
 
-        let token = state.begin_or_reuse_operation("extractor-probe");
+        let operation = state.operations.try_register_operation(&format!(
+            "{}::extractor-probe:{operation_id}",
+            window.label()
+        ))?;
+        let token = operation.token();
         let streams = state
             .stream_extractor
             .inspect_streams(&path, token)
@@ -94,23 +100,40 @@ pub fn apply_extractor_filters_cmd(
 
 /// Запускает пакетное извлечение выбранных потоков.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn start_extraction_cmd(
     app: AppHandle,
+    window: tauri::WebviewWindow,
+    operation_id: String,
     state: State<'_, AppState>,
     nodes: Vec<ExtractorTreeNode>,
     output_directory: String,
     flags: ExtractionFlags,
+    save_alongside_original: Option<bool>,
 ) -> Result<Vec<ExtractionResult>, String> {
     crate::with_tool_log_context("Extractor", async move {
         let out_dir = PathBuf::from(&output_directory);
-        let jobs = build_extraction_jobs(&nodes, &out_dir, flags);
+        let alongside = save_alongside_original.unwrap_or(false);
+        let mut jobs = build_extraction_jobs(&nodes, &out_dir, flags);
+        if alongside {
+            for job in &mut jobs {
+                if let Some(parent) = job.input_file_path.parent()
+                    && !parent.as_os_str().is_empty()
+                {
+                    job.output_directory = parent.to_path_buf();
+                }
+            }
+        }
         if jobs.is_empty() {
             return Ok(Vec::new());
         }
 
         let total_jobs = jobs.len();
         let job_categories = collect_job_categories(&jobs);
-        let token = state.begin_operation("extractor");
+        let operation = state
+            .operations
+            .try_register_operation(&format!("{}::extractor:{operation_id}", window.label()))?;
+        let token = operation.token();
         crate::TaskbarProgress::set_progress_state(
             state.taskbar.as_ref(),
             TaskbarProgressState::Normal,
@@ -119,6 +142,7 @@ pub async fn start_extraction_cmd(
         info!("Старт извлечения потоков (файлов в очереди: {total_jobs})");
 
         let app_for_progress = app.clone();
+        let window_label = window.label().to_owned();
         let taskbar_for_progress = Arc::clone(&state.taskbar);
         let cb: crate::ProgressCallback<ExtractionProgress> = Arc::new(move |report| {
             let overall = ((report.completed_jobs as f64 * 100.0) + report.percent_complete)
@@ -127,12 +151,13 @@ pub async fn start_extraction_cmd(
                 taskbar_for_progress.as_ref(),
                 overall.clamp(0.0, 100.0),
             );
-            let _ = app_for_progress.emit("melcora://extraction-progress", report);
+            let _ =
+                app_for_progress.emit_to(&window_label, "melcora://extraction-progress", report);
         });
 
         let res = state.stream_extractor.extract(jobs, Some(cb), token).await;
 
-        state.finish_operation("extractor");
+        drop(operation);
         crate::TaskbarProgress::reset(state.taskbar.as_ref());
 
         match res {

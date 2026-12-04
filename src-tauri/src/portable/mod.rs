@@ -1,6 +1,9 @@
 //! Переносимые каталоги данных, атомарная запись файлов и помощники формирования путей.
 
+pub mod backdrop;
+pub(crate) mod commit;
 pub mod output_path;
+pub mod result;
 
 use crate::error::{MelcoraError, Result};
 use std::fs::{self, File, OpenOptions};
@@ -10,6 +13,9 @@ use std::process;
 use std::sync::atomic::{AtomicU64, Ordering};
 use tracing::{debug, error};
 
+pub use backdrop::{
+    load_portable_backdrop_data_url, remove_portable_backdrop_images, store_portable_backdrop_image,
+};
 pub use output_path::{
     are_same_path, build_output_path, build_output_path_with_suffix, build_temp_output_path,
     ensure_directory, ensure_not_same_as_input, ensure_rooted, sanitize_filename_suffix,

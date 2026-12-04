@@ -57,13 +57,12 @@ mod imp {
         Attach(isize),
         SetValue(u64, u64),
         SetState(TaskbarProgressState),
-        Shutdown,
     }
 
     /// Сервис управления прогрессом панели задач Windows через `ITaskbarList3`.
     #[derive(Debug)]
     pub struct SystemTaskbarProgress {
-        sender: SyncSender<TaskbarCommand>,
+        sender: Option<SyncSender<TaskbarCommand>>,
         worker: Option<JoinHandle<()>>,
     }
 
@@ -77,12 +76,17 @@ mod imp {
                 .spawn(move || run_com_worker(receiver))
                 .ok();
 
-            Self { sender, worker }
+            Self {
+                sender: Some(sender),
+                worker,
+            }
         }
 
         /// Привязывает индикатор прогресса к дескриптору окна Windows (`HWND`).
         pub fn attach_window(&self, hwnd_raw: isize) {
-            let _ = self.sender.try_send(TaskbarCommand::Attach(hwnd_raw));
+            if let Some(sender) = &self.sender {
+                let _ = sender.try_send(TaskbarCommand::Attach(hwnd_raw));
+            }
         }
     }
 
@@ -94,9 +98,9 @@ mod imp {
 
     impl TaskbarProgress for SystemTaskbarProgress {
         fn set_progress_value(&self, current: u64, total: u64) {
-            let _ = self
-                .sender
-                .try_send(TaskbarCommand::SetValue(current, total));
+            if let Some(sender) = &self.sender {
+                let _ = sender.try_send(TaskbarCommand::SetValue(current, total));
+            }
         }
 
         fn set_progress_percent(&self, percent: f64) {
@@ -109,7 +113,9 @@ mod imp {
         }
 
         fn set_progress_state(&self, state: TaskbarProgressState) {
-            let _ = self.sender.try_send(TaskbarCommand::SetState(state));
+            if let Some(sender) = &self.sender {
+                let _ = sender.try_send(TaskbarCommand::SetState(state));
+            }
         }
 
         fn reset(&self) {
@@ -119,7 +125,7 @@ mod imp {
 
     impl Drop for SystemTaskbarProgress {
         fn drop(&mut self) {
-            let _ = self.sender.try_send(TaskbarCommand::Shutdown);
+            drop(self.sender.take());
             if let Some(handle) = self.worker.take() {
                 let _ = handle.join();
             }
@@ -181,7 +187,6 @@ mod imp {
                         }
                     }
                 }
-                TaskbarCommand::Shutdown => break,
             }
         }
 
@@ -215,6 +220,36 @@ mod imp {
             TaskbarProgressState::Normal => TBPF_NORMAL,
             TaskbarProgressState::Error => TBPF_ERROR,
             TaskbarProgressState::Paused => TBPF_PAUSED,
+        }
+    }
+
+    #[cfg(test)]
+    mod regression_tests {
+        use super::*;
+        use std::time::Duration;
+
+        #[test]
+        fn full_queue_shutdown_closes_channel_before_join() -> Result<(), Box<dyn std::error::Error>>
+        {
+            let (sender, receiver) = mpsc::sync_channel(1);
+            sender.send(TaskbarCommand::SetState(TaskbarProgressState::Normal))?;
+            let (release, start) = mpsc::channel();
+            let worker = thread::spawn(move || {
+                let _ = start.recv();
+                while receiver.recv().is_ok() {}
+            });
+            let service = SystemTaskbarProgress {
+                sender: Some(sender),
+                worker: Some(worker),
+            };
+            let (finished, done) = mpsc::channel();
+            thread::spawn(move || {
+                drop(service);
+                let _ = finished.send(());
+            });
+            release.send(())?;
+            assert!(done.recv_timeout(Duration::from_secs(2)).is_ok());
+            Ok(())
         }
     }
 }

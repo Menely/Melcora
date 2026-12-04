@@ -165,6 +165,11 @@ impl MediaEncoder for LibreOfficeEncoder {
             ),
         );
 
+        let reservation = crate::portable::output_path::OutputReservation::acquire(
+            final_path,
+            crate::should_overwrite_existing(&job.encoder_settings),
+        )?;
+        let final_path = reservation.path().to_path_buf();
         let staging_dir = self
             .app_paths
             .temp_directory()
@@ -244,7 +249,7 @@ impl MediaEncoder for LibreOfficeEncoder {
             ));
         };
 
-        if let Err(err) = move_staged_file(&staged_file, &final_path) {
+        if let Err(err) = reservation.commit(&staged_file) {
             error!(
                 error = %err,
                 from = %staged_file.display(),
@@ -305,21 +310,11 @@ fn find_staged_output(
     None
 }
 
-fn move_staged_file(source: &Path, destination: &Path) -> std::io::Result<()> {
-    if fs::rename(source, destination).is_ok() {
-        return Ok(());
-    }
-    // Если temp/ и каталог назначения находятся на разных дисках/ФС, копируем и удаляем временный файл.
-    fs::copy(source, destination)?;
-    let _ = fs::remove_file(source);
-    Ok(())
-}
-
 fn is_fresh_file(path: &Path, operation_start: SystemTime) -> bool {
     let Ok(meta) = fs::metadata(path) else {
         return false;
     };
-    if !meta.is_file() {
+    if !meta.is_file() || meta.len() == 0 {
         return false;
     }
 

@@ -226,7 +226,7 @@ fn auth_store_decrypts_csharp_fixture_and_roundtrips_netrc_flags() {
     };
 
     let paths = TestAppPaths::create_arc(dir.path());
-    let auth_json = fs::read(fixtures_dir().join("auth_data.json"));
+    let auth_json = fs::read(fixtures_dir().join("auth_presets_sample.json"));
     let auth_key = fs::read(fixtures_dir().join("auth_data_key.txt"));
     assert!(auth_json.is_ok() && auth_key.is_ok());
     if let (Ok(json), Ok(key)) = (auth_json, auth_key) {
@@ -739,4 +739,74 @@ fn downloader_groups_formats_and_prioritizes_russian_tracks() {
     let _ = BTreeMap::<String, String>::new();
     metadata.subtitles.clear();
     assert!(group_formats(&metadata).subtitle_groups.is_empty());
+}
+
+#[test]
+fn conversion_plan_resolves_file_category_and_alongside_original_directories() {
+    use melcora_lib::FileCategory;
+
+    let dir = TempDir::new().ok();
+    assert!(dir.is_some());
+    let Some(dir) = dir else {
+        return;
+    };
+
+    let dir_a = dir.path().join("src_a");
+    let dir_b = dir.path().join("src_b");
+    let global_out = dir.path().join("global_out");
+    let cat_audio_out = dir.path().join("audio_out");
+    let file_override_out = dir.path().join("custom_file_out");
+    for d in [&dir_a, &dir_b] {
+        assert!(fs::create_dir_all(d).is_ok());
+    }
+
+    let video_a = dir_a.join("clip.mkv");
+    let audio_a = dir_a.join("track_a.wav");
+    let audio_b = dir_b.join("track_b.flac");
+    let image_b = dir_b.join("shot.png");
+    for f in [&video_a, &audio_a, &audio_b, &image_b] {
+        assert!(fs::write(f, b"stub").is_ok());
+    }
+
+    let mut options = ConversionOptions::from_settings(&global_out, &AppSettings::default());
+    options.save_alongside_original = true;
+    options
+        .category_target_directories
+        .insert(FileCategory::Audio, cat_audio_out.clone());
+    options.file_target_directories.insert(
+        audio_b.to_string_lossy().to_string(),
+        file_override_out.clone(),
+    );
+    // Пустые значения не должны перекрывать общие правила
+    options
+        .category_target_directories
+        .insert(FileCategory::Image, PathBuf::from("   "));
+
+    let plan = build_conversion_plan(
+        &[
+            video_a.clone(),
+            audio_a.clone(),
+            audio_b.clone(),
+            image_b.clone(),
+        ],
+        &options,
+    );
+
+    assert_eq!(plan.video_jobs.len(), 1);
+    assert_eq!(plan.video_jobs[0].output_directory, dir_a);
+
+    assert_eq!(plan.image_jobs.len(), 1);
+    assert_eq!(plan.image_jobs[0].output_directory, dir_b);
+
+    assert_eq!(plan.audio_jobs.len(), 2);
+    assert_eq!(plan.audio_jobs[0].output_directory, cat_audio_out);
+    assert_eq!(plan.audio_jobs[1].output_directory, file_override_out);
+
+    // При отключённом save_alongside_original файлы без переопределений идут в global_out
+    options.save_alongside_original = false;
+    options.category_target_directories.clear();
+    options.file_target_directories.clear();
+    let fallback_plan = build_conversion_plan(&[video_a, audio_b], &options);
+    assert_eq!(fallback_plan.video_jobs[0].output_directory, global_out);
+    assert_eq!(fallback_plan.audio_jobs[0].output_directory, global_out);
 }

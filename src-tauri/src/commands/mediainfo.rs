@@ -4,7 +4,7 @@ use crate::MediaInfoDetails;
 use crate::state::AppState;
 use std::path::PathBuf;
 use tauri::State;
-use tokio_util::sync::CancellationToken;
+
 use tracing::error;
 
 /// Анализирует медиафайл через `ffprobe` и возвращает структурированный отчёт и JSON.
@@ -15,7 +15,10 @@ pub async fn analyze_media_info_cmd(
 ) -> Result<MediaInfoDetails, String> {
     crate::with_tool_log_context("MediaInfo", async move {
         let path = PathBuf::from(&file_path);
-        let token = CancellationToken::new();
+        let operation = state
+            .operations
+            .try_register_operation(&format!("mediainfo:{}", uuid::Uuid::new_v4()))?;
+        let token = operation.token();
 
         state
             .media_probe

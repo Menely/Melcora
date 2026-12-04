@@ -275,7 +275,7 @@
   }
 
   .sidebar-card-bottom {
-    height: auto;
+    height: var(--bottom-card-height);
     padding: 6px 9px;
     gap: 3px;
     justify-content: center;

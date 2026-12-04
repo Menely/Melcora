@@ -1,6 +1,8 @@
 <script lang="ts">
+  import { mergeSettingsDraft } from "../lib/settingsDraft";
   import { onMount } from "svelte";
   import ConverterPlanCard, {
+    type CategoryPathLine,
     type CategorySummaryItem,
   } from "../components/ConverterPlanCard.svelte";
   import ConverterSettingsPanel from "../components/ConverterSettingsPanel.svelte";
@@ -92,7 +94,12 @@
   let sharedSuffixEnabled = $state(false);
   let useSuffixShared = $state(false);
   let suffixShared = $state("_conv");
+  let saveAlongsideOriginal = $state(false);
+  let categoryOutputDirs = $state<Partial<Record<FileCategory, string>>>({});
+  let fileOutputDirs = $state<Record<string, string>>({});
+  let selectedFilePaths = $state<string[]>([]);
   let syncedSettings = false;
+  let previousSettings: AppSettings | null = null;
   let lastSavedSig = "";
   let autoSaveTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -167,6 +174,7 @@
       ConverterActiveCategory: activeCategory,
       ConverterLeftPane: leftPane,
       ConverterTargetDirectory: targetDirectory.trim(),
+      ConverterSaveAlongsideOriginal: saveAlongsideOriginal,
       ConverterSharedConcurrencyEnabled: sharedConcurrencyEnabled,
       ConverterSharedConcurrency: sharedConcurrency,
       ConverterConcurrencyVideo: concurrencyVideo,
@@ -180,48 +188,56 @@
   }
 
   $effect(() => {
-    if (!syncedSettings) {
-      videoFormatIndex = settings.VideoFormatIndex;
-      videoAudioCopyIndex = settings.VideoAudioCopyIndex;
-      videoAudioFormatIndex = settings.VideoAudioFormatIndex ?? 0;
-      videoSubtitleModeIndex = settings.VideoSubtitleModeIndex ?? 0;
-      videoSubtitleFormatIndex = settings.VideoSubtitleFormatIndex ?? 0;
-      audioFormatIndex = settings.AudioFormatIndex;
+    if (settings !== previousSettings) {
+      const effectiveSettings = mergeSettingsDraft(previousSettings, settings, buildConverterSettings());
+      if (autoSaveTimer !== null) {
+        clearTimeout(autoSaveTimer);
+        autoSaveTimer = null;
+      }
+      previousSettings = settings;
+
+      videoFormatIndex = effectiveSettings.VideoFormatIndex;
+      videoAudioCopyIndex = effectiveSettings.VideoAudioCopyIndex;
+      videoAudioFormatIndex = effectiveSettings.VideoAudioFormatIndex ?? 0;
+      videoSubtitleModeIndex = effectiveSettings.VideoSubtitleModeIndex ?? 0;
+      videoSubtitleFormatIndex = effectiveSettings.VideoSubtitleFormatIndex ?? 0;
+      audioFormatIndex = effectiveSettings.AudioFormatIndex;
       audioAacEncoderIndex =
-        osFamily === "windows" ? (settings.AudioAacEncoderIndex ?? (hasQaac ? 1 : 0)) : 0;
-      qaacQualityIndex = settings.QaacQualityIndex;
-      documentFormatIndex = settings.DocumentFormatIndex;
-      photoFormatIndex = settings.PhotoFormatIndex;
-      photoQualityIndex = settings.PhotoQualityIndex;
-      pngCompressionIndex = settings.PngCompressionIndex ?? 1;
-      wavBitDepthIndex = settings.WavBitDepthIndex ?? 1;
-      flacCompressionIndex = settings.FlacCompressionIndex ?? 2;
-      bitrateIndex = settings.BitrateIndex ?? 2;
-      isWebpLossless = settings.IsWebpLossless;
+        osFamily === "windows" ? (effectiveSettings.AudioAacEncoderIndex ?? (hasQaac ? 1 : 0)) : 0;
+      qaacQualityIndex = effectiveSettings.QaacQualityIndex;
+      documentFormatIndex = effectiveSettings.DocumentFormatIndex;
+      photoFormatIndex = effectiveSettings.PhotoFormatIndex;
+      photoQualityIndex = effectiveSettings.PhotoQualityIndex;
+      pngCompressionIndex = effectiveSettings.PngCompressionIndex ?? 1;
+      wavBitDepthIndex = effectiveSettings.WavBitDepthIndex ?? 1;
+      flacCompressionIndex = effectiveSettings.FlacCompressionIndex ?? 2;
+      bitrateIndex = effectiveSettings.BitrateIndex ?? 2;
+      isWebpLossless = effectiveSettings.IsWebpLossless;
       // Приписка по умолчанию строго выключена, даже при миграции со старых настроек
-      useSuffixVideo = settings.UseSuffixVideo ?? false;
-      suffixVideo = settings.SuffixVideo?.trim() ? settings.SuffixVideo : "_conv";
-      useSuffixAudio = settings.UseSuffixAudio ?? false;
-      suffixAudio = settings.SuffixAudio?.trim() ? settings.SuffixAudio : "_conv";
-      useSuffixDocument = settings.UseSuffixDocument ?? false;
-      suffixDocument = settings.SuffixDocument?.trim() ? settings.SuffixDocument : "_conv";
-      useSuffixImage = settings.UseSuffixImage ?? false;
-      suffixImage = settings.SuffixImage?.trim() ? settings.SuffixImage : "_conv";
-      sharedConcurrencyEnabled = settings.ConverterSharedConcurrencyEnabled ?? false;
-      sharedConcurrency = settings.ConverterSharedConcurrency ?? 0;
-      concurrencyVideo = settings.ConverterConcurrencyVideo ?? 0;
-      concurrencyAudio = settings.ConverterConcurrencyAudio ?? 0;
-      concurrencyDocument = settings.ConverterConcurrencyDocument ?? 0;
-      concurrencyImage = settings.ConverterConcurrencyImage ?? 0;
-      sharedSuffixEnabled = settings.ConverterSharedSuffixEnabled ?? false;
-      useSuffixShared = settings.UseSuffixShared ?? false;
-      suffixShared = settings.SuffixShared?.trim() ? settings.SuffixShared : "_conv";
-      activeCategory = Math.min(4, Math.max(0, settings.ConverterActiveCategory ?? 0));
-      leftPane = settings.ConverterLeftPane === "logs" ? "logs" : "files";
-      targetDirectory = settings.ConverterTargetDirectory ?? "";
+      useSuffixVideo = effectiveSettings.UseSuffixVideo ?? false;
+      suffixVideo = effectiveSettings.SuffixVideo?.trim() ? effectiveSettings.SuffixVideo : "_conv";
+      useSuffixAudio = effectiveSettings.UseSuffixAudio ?? false;
+      suffixAudio = effectiveSettings.SuffixAudio?.trim() ? effectiveSettings.SuffixAudio : "_conv";
+      useSuffixDocument = effectiveSettings.UseSuffixDocument ?? false;
+      suffixDocument = effectiveSettings.SuffixDocument?.trim() ? effectiveSettings.SuffixDocument : "_conv";
+      useSuffixImage = effectiveSettings.UseSuffixImage ?? false;
+      suffixImage = effectiveSettings.SuffixImage?.trim() ? effectiveSettings.SuffixImage : "_conv";
+      sharedConcurrencyEnabled = effectiveSettings.ConverterSharedConcurrencyEnabled ?? false;
+      sharedConcurrency = effectiveSettings.ConverterSharedConcurrency ?? 0;
+      concurrencyVideo = effectiveSettings.ConverterConcurrencyVideo ?? 0;
+      concurrencyAudio = effectiveSettings.ConverterConcurrencyAudio ?? 0;
+      concurrencyDocument = effectiveSettings.ConverterConcurrencyDocument ?? 0;
+      concurrencyImage = effectiveSettings.ConverterConcurrencyImage ?? 0;
+      sharedSuffixEnabled = effectiveSettings.ConverterSharedSuffixEnabled ?? false;
+      useSuffixShared = effectiveSettings.UseSuffixShared ?? false;
+      suffixShared = effectiveSettings.SuffixShared?.trim() ? effectiveSettings.SuffixShared : "_conv";
+      activeCategory = Math.min(4, Math.max(0, effectiveSettings.ConverterActiveCategory ?? 0));
+      leftPane = effectiveSettings.ConverterLeftPane === "logs" ? "logs" : "files";
+      targetDirectory = effectiveSettings.ConverterTargetDirectory ?? "";
       targetDirectoryManual = false;
+      saveAlongsideOriginal = effectiveSettings.ConverterSaveAlongsideOriginal ?? false;
       syncedSettings = true;
-      lastSavedSig = JSON.stringify(buildConverterSettings());
+      lastSavedSig = JSON.stringify(settings);
     }
   });
 
@@ -234,7 +250,7 @@
     autoSaveTimer = setTimeout(() => {
       autoSaveTimer = null;
       lastSavedSig = sig;
-      api.saveSettings(next).then(([saved]) => onSettingsChanged(saved)).catch(() => {});
+      api.saveSettings(next).then(([saved]) => onSettingsChanged(saved)).catch((err) => { statusText = `Не удалось сохранить настройки: ${String(err)}`; lastSavedSig = ""; });
     }, 250);
   });
 
@@ -248,6 +264,7 @@
 
   onMount(() => {
     const unProg = subscribeSafe(events.onConversionProgress, (report: ConversionProgress) => {
+      if (!isConverting) return;
       const prevJobPct = activeJobProgress.get(report.JobId) ?? 0;
       const nextJobPct = Math.max(prevJobPct, report.PercentComplete);
       activeJobProgress.set(report.JobId, nextJobPct);
@@ -267,8 +284,9 @@
 
       progressPercent = overall;
       currentFileTitle = isPaused ? "На паузе" : report.FileName || "Обработка...";
-      currentFilePercent = `${overall.toFixed(0)}%`;
-      statusText = `${report.CompletedJobs} / ${report.TotalJobs} (${overall.toFixed(0)}%)`;
+      currentFilePercent = `${Math.round(nextJobPct)}%`;
+      const filePart = report.FileName ? ` (${report.FileName})` : "";
+      statusText = `${report.CompletedJobs} / ${report.TotalJobs} · Задание: ${Math.round(nextJobPct)}%${filePart}`;
 
       if (report.InputFilePath) {
         const key = normalizePathKey(report.InputFilePath, osFamily);
@@ -299,15 +317,35 @@
 
   let presentCategories = $derived(new Set(files.map((f) => f.category)));
 
-  let queueSummary = $derived.by<CategorySummaryItem[]>(() => {
-    if (files.length === 0) return [];
+  function resolveEffectiveOutputDir(file: ScannedFileEntry): string {
+    const fileKey = normalizePathKey(file.path, osFamily);
+    const fileDir = fileOutputDirs[fileKey]?.trim();
+    if (fileDir) return fileDir;
+
+    const catDir = categoryOutputDirs[file.category]?.trim();
+    if (catDir) return catDir;
+
+    if (saveAlongsideOriginal) {
+      return parentDirectoryOf(file.path) || targetDirectory.trim();
+    }
+    return targetDirectory.trim();
+  }
+
+  let planOutputState = $derived.by<{
+    items: CategorySummaryItem[];
+    showPaths: boolean;
+  }>(() => {
+    if (files.length === 0) return { items: [], showPaths: false };
     const order: FileCategory[] = [];
-    const counts = new Map<FileCategory, number>();
+    const grouped = new Map<FileCategory, ScannedFileEntry[]>();
     for (const f of files) {
-      if (!counts.has(f.category)) {
+      let bucket = grouped.get(f.category);
+      if (!bucket) {
+        bucket = [];
+        grouped.set(f.category, bucket);
         order.push(f.category);
       }
-      counts.set(f.category, (counts.get(f.category) ?? 0) + 1);
+      bucket.push(f);
     }
 
     const formatForCategory = (cat: FileCategory): string => {
@@ -324,22 +362,99 @@
     };
 
     const items: CategorySummaryItem[] = [];
+    const globalUniqueDirs = new Set<string>();
+    const baseDirNorm = targetDirectory.trim()
+      ? normalizePathKey(targetDirectory.trim(), osFamily)
+      : "";
+    let hasPerCategoryMixed = false;
+    let hasOverrideDifferentFromBase = false;
+
     for (const key of order) {
       const cat = CATEGORIES.find((c) => c.key === key);
-      const cnt = counts.get(key) ?? 0;
-      if (cat && cnt > 0) {
-        items.push({
-          idx: cat.idx,
-          key: cat.key,
-          label: cat.label,
-          icon: cat.icon,
-          count: cnt,
-          targetFormat: formatForCategory(cat.key),
-        });
+      const catFiles = grouped.get(key) ?? [];
+      if (!cat || catFiles.length === 0) continue;
+
+      const uniqueDirCounts = new Map<string, { path: string; count: number }>();
+      for (const file of catFiles) {
+        const resolved = resolveEffectiveOutputDir(file);
+        if (resolved) {
+          const norm = normalizePathKey(resolved, osFamily);
+          const entry = uniqueDirCounts.get(norm);
+          if (entry) {
+            entry.count += 1;
+          } else {
+            uniqueDirCounts.set(norm, { path: resolved, count: 1 });
+          }
+          globalUniqueDirs.add(norm);
+
+          const fileKey = normalizePathKey(file.path, osFamily);
+          const hasExplicitCustom =
+            Boolean(fileOutputDirs[fileKey]?.trim()) || Boolean(categoryOutputDirs[cat.key]?.trim());
+          if (hasExplicitCustom && (!baseDirNorm || norm !== baseDirNorm)) {
+            hasOverrideDifferentFromBase = true;
+          }
+        }
       }
+
+      const customCatDir = categoryOutputDirs[cat.key]?.trim();
+      const dirStats = Array.from(uniqueDirCounts.values());
+      if (dirStats.length > 1) {
+        hasPerCategoryMixed = true;
+      }
+
+      const outputPathLines: CategoryPathLine[] = dirStats.map((entry) => ({
+        path: entry.path,
+        count: entry.count,
+        showCount: dirStats.length > 1,
+      }));
+      const dirs = dirStats.map((d) => d.path);
+      let outputPathLabel: string | null = null;
+      let outputPathTitle: string | null = null;
+      let openablePath: string | null = null;
+      if (dirs.length === 1) {
+        outputPathLabel = dirs[0];
+        outputPathTitle = dirs[0];
+        openablePath = dirs[0];
+      } else if (dirs.length > 1) {
+        outputPathLabel =
+          saveAlongsideOriginal && !customCatDir
+            ? `Папки оригиналов (${dirs.length})`
+            : `Несколько папок (${dirs.length})`;
+        outputPathTitle = dirs.join("\n");
+        openablePath = dirs[0] ?? null;
+      }
+
+      items.push({
+        idx: cat.idx,
+        key: cat.key,
+        label: cat.label,
+        icon: cat.icon,
+        count: catFiles.length,
+        targetFormat: formatForCategory(cat.key),
+        outputPathLines,
+        outputPathLabel,
+        outputPathTitle,
+        hasCustomPath: Boolean(customCatDir),
+        openablePath,
+      });
     }
-    return items;
+
+    const showPaths =
+      hasPerCategoryMixed || globalUniqueDirs.size > 1 || hasOverrideDifferentFromBase;
+    return { items, showPaths };
   });
+
+  let queueSummary = $derived(planOutputState.items);
+  let showPlanOutputPaths = $derived(planOutputState.showPaths);
+
+  let canStartConversion = $derived(
+    files.length > 0 && files.every((file) => Boolean(resolveEffectiveOutputDir(file))),
+  );
+  let openableBottomFolder = $derived(
+    saveAlongsideOriginal
+      ? (files[0] ? parentDirectoryOf(files[0].path) : "") || targetDirectory.trim()
+      : targetDirectory.trim(),
+  );
 
   let totalBytes = $derived(files.reduce((sum, item) => sum + item.sizeBytes, 0));
   let formattedTotalSize = $derived.by(() => {
@@ -477,36 +592,103 @@
     sharedSuffixEnabled = false;
     useSuffixShared = false;
     suffixShared = "_conv";
+    saveAlongsideOriginal = false;
+  }
+
+  async function setCategoryOutputDir(category: FileCategory) {
+    if (isConverting) return;
+    const folder = await pickDirectoryDialog();
+    if (folder) {
+      categoryOutputDirs = { ...categoryOutputDirs, [category]: folder };
+    }
+  }
+
+  function clearCategoryOutputDir(category: FileCategory) {
+    if (isConverting || !(category in categoryOutputDirs)) return;
+    const next = { ...categoryOutputDirs };
+    delete next[category];
+    categoryOutputDirs = next;
+  }
+
+  async function setFilesOutputDir(paths: string[]) {
+    if (isConverting || paths.length === 0) return;
+    const folder = await pickDirectoryDialog();
+    if (!folder) return;
+    const next = { ...fileOutputDirs };
+    for (const path of paths) {
+      next[normalizePathKey(path, osFamily)] = folder;
+    }
+    fileOutputDirs = next;
+  }
+
+  function clearFilesOutputDir(paths: string[]) {
+    if (isConverting || paths.length === 0) return;
+    const next = { ...fileOutputDirs };
+    let changed = false;
+    for (const path of paths) {
+      const key = normalizePathKey(path, osFamily);
+      if (key in next) {
+        delete next[key];
+        changed = true;
+      }
+    }
+    if (changed) {
+      fileOutputDirs = next;
+    }
+  }
+
+  function removeQueuePaths(paths: string[]) {
+    if (isConverting || paths.length === 0) return;
+    const removedKeys = new Set(paths.map((p) => normalizePathKey(p, osFamily)));
+    files = files.filter((f) => !removedKeys.has(normalizePathKey(f.path, osFamily)));
+    selectedFilePaths = selectedFilePaths.filter(
+      (p) => !removedKeys.has(normalizePathKey(p, osFamily)),
+    );
+
+    const nextStatuses: Record<string, FileQueueStatus> = {};
+    for (const [k, v] of Object.entries(fileStatuses)) {
+      if (!removedKeys.has(k)) nextStatuses[k] = v;
+    }
+    fileStatuses = nextStatuses;
+
+    const nextFileDirs: Record<string, string> = {};
+    for (const [k, v] of Object.entries(fileOutputDirs)) {
+      if (!removedKeys.has(k)) nextFileDirs[k] = v;
+    }
+    fileOutputDirs = nextFileDirs;
+
+    if (files.length === 0) {
+      clearQueueState();
+      return;
+    }
+
+    // Чистим пути категорий, которых больше нет в очереди
+    const aliveCats = new Set(files.map((f) => f.category));
+    const nextCatDirs: Partial<Record<FileCategory, string>> = {};
+    for (const [k, v] of Object.entries(categoryOutputDirs) as [FileCategory, string][]) {
+      if (aliveCats.has(k)) nextCatDirs[k] = v;
+    }
+    categoryOutputDirs = nextCatDirs;
+
+    if (activeCategory < 4 && !aliveCats.has(CATEGORIES[activeCategory].key)) {
+      const matched = CATEGORIES.find((c) => c.key === files[0].category);
+      if (matched) selectCategory(matched.idx);
+    }
   }
 
   function removeCategory(category: FileCategory) {
     if (isConverting) return;
-    const removedKeys = new Set(
-      files.filter((f) => f.category === category).map((f) => normalizePathKey(f.path, osFamily)),
-    );
-    files = files.filter((f) => f.category !== category);
-    if (removedKeys.size > 0) {
-      const nextStatuses: Record<string, FileQueueStatus> = {};
-      for (const [k, v] of Object.entries(fileStatuses)) {
-        if (!removedKeys.has(k)) nextStatuses[k] = v;
-      }
-      fileStatuses = nextStatuses;
-    }
-    if (files.length === 0) {
-      clearQueueState();
-    } else if (
-      activeCategory < 4 &&
-      !files.some((f) => f.category === CATEGORIES[activeCategory].key)
-    ) {
-      const matched = CATEGORIES.find((c) => c.key === files[0].category);
-      if (matched) selectCategory(matched.idx);
-    }
+    const paths = files.filter((f) => f.category === category).map((f) => f.path);
+    removeQueuePaths(paths);
   }
 
   function clearQueueState() {
     files = [];
     results = [];
     fileStatuses = {};
+    categoryOutputDirs = {};
+    fileOutputDirs = {};
+    selectedFilePaths = [];
     scanError = "";
     targetDirectory = "";
     targetDirectoryManual = false;
@@ -556,7 +738,15 @@
   }
 
   async function runConversion(targetPaths: string[], isSingle = false) {
-    if (targetPaths.length === 0 || !targetDirectory.trim() || isConverting) return;
+    if (targetPaths.length === 0 || isConverting) return;
+    const targetEntries = targetPaths
+      .map((p) => files.find((f) => f.path === p))
+      .filter((item): item is ScannedFileEntry => Boolean(item));
+    const hasAllDirs =
+      targetEntries.length === targetPaths.length
+        ? targetEntries.every((item) => Boolean(resolveEffectiveOutputDir(item)))
+        : Boolean(saveAlongsideOriginal || targetDirectory.trim());
+    if (!hasAllDirs) return;
     await persistFormatPreferences();
 
     isConverting = true;
@@ -590,6 +780,21 @@
     const effConcFor = (individual: number) =>
       sharedConcurrencyEnabled ? sharedConcurrency : individual;
 
+    const categoryDirsPayload: Partial<Record<FileCategory, string>> = {};
+    for (const [cat, dir] of Object.entries(categoryOutputDirs) as [FileCategory, string][]) {
+      const trimmed = dir?.trim();
+      if (trimmed) categoryDirsPayload[cat] = trimmed;
+    }
+
+    const fileDirsPayload: Record<string, string> = {};
+    for (const p of targetPaths) {
+      const key = normalizePathKey(p, osFamily);
+      const custom = fileOutputDirs[key]?.trim();
+      if (custom) {
+        fileDirsPayload[p] = custom;
+      }
+    }
+
     const options: ConversionOptions = {
       TargetDirectory: targetDirectory.trim(),
       VideoFormatIndex: videoFormatIndex,
@@ -620,6 +825,9 @@
       ConcurrencyAudio: effConcFor(concurrencyAudio),
       ConcurrencyDocument: effConcFor(concurrencyDocument),
       ConcurrencyImage: effConcFor(concurrencyImage),
+      SaveAlongsideOriginal: saveAlongsideOriginal,
+      CategoryTargetDirectories: categoryDirsPayload,
+      FileTargetDirectories: fileDirsPayload,
     };
 
     try {
@@ -658,7 +866,7 @@
       progressPercent = 100;
       currentFileTitle = errCnt > 0 ? "Завершено с ошибками" : "Готово";
       currentFilePercent = "100%";
-      statusText = `${list.length} / ${list.length} (100%)`;
+      statusText = errCnt > 0 ? `${list.length} / ${list.length} · Ошибок: ${errCnt}` : `${list.length} / ${list.length} · Готово`;
       etaText = formatEta((Date.now() - startedAtMs) / 1000);
     } catch (err) {
       const msg = String(err);
@@ -772,6 +980,8 @@
             <FileQueue
               {files}
               {fileStatuses}
+              {fileOutputDirs}
+              bind:selectedPaths={selectedFilePaths}
               {osFamily}
               disabled={isConverting}
               onPickFiles={pickFiles}
@@ -785,19 +995,17 @@
                   files = moveArrayItem(files, fromIdx, toIdx);
                 }
               }}
-              onRemove={(path) => {
-                const key = normalizePathKey(path, osFamily);
-                files = files.filter((f) => f.path !== path);
-                if (key in fileStatuses) {
-                  const next = { ...fileStatuses };
-                  delete next[key];
-                  fileStatuses = next;
-                }
-                if (files.length === 0) {
-                  clearQueueState();
-                }
-              }}
+              onRemove={(path) => removeQueuePaths([path])}
+              onRemoveMany={removeQueuePaths}
               onConvertSingle={(item) => runConversion([item.path], true)}
+              onConvertSelected={(items) =>
+                runConversion(
+                  items.map((item) => item.path),
+                  true,
+                )
+              }
+              onSetFilesOutputDir={setFilesOutputDir}
+              onClearFilesOutputDir={clearFilesOutputDir}
             />
           {:else}
             <ToolLogsPanel
@@ -817,8 +1025,9 @@
           id="converter-target-dir"
           ariaLabel="Папка для сохранения результатов"
           bind:value={targetDirectory}
+          displayValueOverride={saveAlongsideOriginal ? "Сохранение в папку каждого оригинала" : undefined}
           placeholder="Выберите папку для сохранения результатов..."
-          disabled={isConverting}
+          disabled={isConverting || saveAlongsideOriginal}
           active={isConverting}
           progress={progressPercent}
           {statusText}
@@ -826,14 +1035,21 @@
             targetDirectoryManual = Boolean(targetDirectory.trim());
           }}
         />
-        <button class="btn" disabled={isConverting} onclick={pickOutDir}>Обзор...</button>
+        <button
+          class="btn"
+          disabled={isConverting || saveAlongsideOriginal}
+          title={saveAlongsideOriginal ? "Отключите «Сохранять рядом с оригиналом» в общих настройках" : undefined}
+          onclick={pickOutDir}
+        >
+          Обзор...
+        </button>
       </div>
 
       <div class="actions-line">
         <button
           class="btn btn-lg"
-          disabled={!targetDirectory.trim()}
-          onclick={() => api.openPathInShell(targetDirectory.trim(), false)}
+          disabled={!openableBottomFolder}
+          onclick={() => openableBottomFolder && api.openPathInShell(openableBottomFolder, false)}
         >
           <SvgIcon name="Folder" size={14} />
           <span>Открыть папку</span>
@@ -863,7 +1079,7 @@
         {:else}
           <button
             class="btn btn-lg btn-primary action-main"
-            disabled={files.length === 0 || !targetDirectory.trim()}
+            disabled={!canStartConversion}
             onclick={() => runConversion(files.map((f) => f.path))}
           >
             Начать конвертацию
@@ -944,6 +1160,7 @@
           bind:suffixDocument
           bind:useSuffixImage
           bind:suffixImage
+          bind:saveAlongsideOriginal
         />
       </div>
 
@@ -951,9 +1168,12 @@
         <ConverterPlanCard
           {queueSummary}
           {activeCategory}
+          showOutputPaths={showPlanOutputPaths}
           disabled={isConverting}
           onSelectCategory={selectCategory}
           onRemoveCategory={removeCategory}
+          onSetCategoryOutputDir={setCategoryOutputDir}
+          onClearCategoryOutputDir={clearCategoryOutputDir}
         />
       {/if}
     </div>
@@ -1167,7 +1387,7 @@
     flex-direction: column;
     gap: var(--card-gap);
     overflow-y: auto;
-    padding-right: 1px;
+    overflow-x: hidden;
   }
 
   .settings-panel {

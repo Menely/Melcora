@@ -34,7 +34,7 @@ impl Default for AuthFileData {
 struct AuthState {
     presets: Vec<AuthPreset>,
     selected_index: i32,
-    undecryptable_names: HashSet<String>,
+    undecryptable_passwords: HashSet<String>,
 }
 
 /// Потокобезопасный менеджер пресетов авторизации с прозрачным шифрованием паролей.
@@ -42,6 +42,7 @@ pub struct AuthStore {
     auth_file_path: PathBuf,
     master_key_path: PathBuf,
     state: Mutex<AuthState>,
+    persistence: Mutex<()>,
 }
 
 impl std::fmt::Debug for AuthStore {
@@ -69,6 +70,7 @@ impl AuthStore {
             auth_file_path,
             master_key_path,
             state: Mutex::new(initial),
+            persistence: Mutex::new(()),
         }
     }
 
@@ -86,11 +88,22 @@ impl AuthStore {
     pub fn selected_preset(&self) -> Option<AuthPreset> {
         let guard = self.state.lock().ok()?;
         let idx = usize::try_from(guard.selected_index).ok()?;
-        guard.presets.get(idx).cloned()
+        let preset = guard.presets.get(idx)?;
+        if guard.undecryptable_passwords.contains(&preset.password)
+            && crypto::is_encrypted_blob(&preset.password)
+        {
+            return None;
+        }
+        Some(preset.clone())
     }
 
     /// Обновляет пресеты и индекс выбранного пресета в памяти.
     pub fn replace_all(&self, presets: Vec<AuthPreset>, selected_index: i32) {
+        let _persistence = self.persistence.lock().unwrap_or_else(|p| p.into_inner());
+        self.replace_in_memory(presets, selected_index);
+    }
+
+    fn replace_in_memory(&self, presets: Vec<AuthPreset>, selected_index: i32) {
         let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
         guard.presets = presets;
         guard.selected_index = selected_index;
@@ -98,13 +111,26 @@ impl AuthStore {
 
     /// Шифрует пароли и атомарно сохраняет `auth_data.json`, не повреждая
     /// нерасшифрованные `v2:` записи других машин/ключей.
+    /// Сериализует замену и сохранение пресетов как одну операцию.
+    pub fn replace_and_save(&self, presets: Vec<AuthPreset>, selected_index: i32) -> Result<()> {
+        let _persistence = self.persistence.lock().unwrap_or_else(|p| p.into_inner());
+        self.replace_in_memory(presets, selected_index);
+        self.save_locked()
+    }
+
+    /// Шифрует и сохраняет текущие пресеты, сериализуя запись между окнами.
     pub fn save(&self) -> Result<()> {
+        let _persistence = self.persistence.lock().unwrap_or_else(|p| p.into_inner());
+        self.save_locked()
+    }
+
+    fn save_locked(&self) -> Result<()> {
         let snapshot = {
             let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
             let mut encoded_presets = Vec::with_capacity(guard.presets.len());
 
             for preset in &guard.presets {
-                let password = if guard.undecryptable_names.contains(&preset.name)
+                let password = if guard.undecryptable_passwords.contains(&preset.password)
                     && crypto::is_encrypted_blob(&preset.password)
                 {
                     preset.password.clone()
@@ -124,12 +150,12 @@ impl AuthStore {
                 .presets
                 .iter()
                 .filter(|preset| {
-                    guard.undecryptable_names.contains(&preset.name)
+                    guard.undecryptable_passwords.contains(&preset.password)
                         && crypto::is_encrypted_blob(&preset.password)
                 })
-                .map(|preset| preset.name.clone())
+                .map(|preset| preset.password.clone())
                 .collect();
-            guard.undecryptable_names = still_encrypted;
+            guard.undecryptable_passwords = still_encrypted;
 
             AuthFileData {
                 auth_presets: encoded_presets,
@@ -175,7 +201,7 @@ fn load_auth_state(auth_file_path: &Path, master_key_path: &Path) -> AuthState {
         match crypto::decrypt(&preset.password, master_key_path) {
             Ok(plain) => preset.password = plain,
             Err(err) => {
-                undecryptable.insert(preset.name.clone());
+                undecryptable.insert(preset.password.clone());
                 warn!(
                     preset = %preset.name,
                     reason = %err,
@@ -188,6 +214,6 @@ fn load_auth_state(auth_file_path: &Path, master_key_path: &Path) -> AuthState {
     AuthState {
         presets: data.auth_presets,
         selected_index: data.selected_auth_preset_index,
-        undecryptable_names: undecryptable,
+        undecryptable_passwords: undecryptable,
     }
 }

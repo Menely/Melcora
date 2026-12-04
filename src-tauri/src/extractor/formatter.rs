@@ -61,12 +61,14 @@ pub fn format_track_label(stream: &MediaStreamInfo) -> String {
     };
     parts.push(format!("{type_name} #{}", stream.index));
 
-    if !stream.codec.is_empty() {
-        if stream.stream_type == "attachment" && !stream.filename.is_empty() {
+    if stream.stream_type == "attachment" {
+        if !stream.filename.is_empty() {
             parts.push(stream.filename.clone());
-        } else if stream.stream_type != "attachment" {
+        } else if !stream.codec.is_empty() {
             parts.push(stream.codec.to_uppercase());
         }
+    } else if !stream.codec.is_empty() {
+        parts.push(stream.codec.to_uppercase());
     }
 
     if !stream.language.is_empty()
@@ -117,4 +119,21 @@ pub fn format_file_size(bytes: u64) -> String {
     let formatted = format!("{len:.2}");
     let trimmed = formatted.trim_end_matches('0').trim_end_matches('.');
     format!("{trimmed} {}", UNITS[order])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn format_track_label_shows_attachment_filename_even_without_codec() {
+        let stream = MediaStreamInfo {
+            index: 12,
+            stream_type: "attachment".to_owned(),
+            codec: String::new(),
+            filename: "Roboto-Medium.ttf".to_owned(),
+            ..MediaStreamInfo::default()
+        };
+        assert_eq!(format_track_label(&stream), "Шрифт #12 • Roboto-Medium.ttf");
+    }
 }

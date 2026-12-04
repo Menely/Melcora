@@ -17,6 +17,7 @@
     indeterminate = false,
     progress = 0,
     statusText = "",
+    displayValueOverride,
     oninput,
   }: {
     /** Идентификатор input-элемента для связи с label. */
@@ -37,6 +38,8 @@
     progress?: number;
     /** Краткий статус выполнения, отображаемый поверх жидкости. */
     statusText?: string;
+    /** Временный заменяющий текст (например, режим «рядом с оригиналом»), не меняющий value. */
+    displayValueOverride?: string;
     /** Обработчик ручного ввода пути пользователем. */
     oninput?: () => void;
   } = $props();
@@ -108,13 +111,19 @@
   <input
     {id}
     class="field path-field-input"
-    bind:value
+    class:is-hidden={showOverlay}
+    value={displayValueOverride !== undefined ? displayValueOverride : value}
     {placeholder}
     aria-label={ariaLabel}
     disabled={disabled || showOverlay}
     tabindex={showOverlay ? -1 : 0}
     aria-hidden={showOverlay}
-    {oninput}
+    oninput={(e) => {
+      if (displayValueOverride === undefined) {
+        value = e.currentTarget.value;
+        oninput?.();
+      }
+    }}
   />
 
   {#if showOverlay}
@@ -151,6 +160,15 @@
   .path-field-input {
     width: 100%;
     height: 100%;
+    transition:
+      opacity 140ms var(--ease-standard),
+      border-color 140ms var(--ease-standard);
+  }
+
+  .path-field-input.is-hidden {
+    opacity: 0;
+    color: transparent;
+    border-color: transparent;
   }
 
   .path-liquid-overlay {
@@ -158,7 +176,7 @@
     inset: 0;
     border-radius: var(--radius-sm);
     background: var(--surface-input);
-    border: 1px solid var(--accent-border);
+    border: none;
     overflow: hidden;
     display: flex;
     align-items: center;

@@ -3,8 +3,8 @@
 use crate::state::AppState;
 use crate::{AuthPreset, DownloadProgress, DownloadRequest, TaskbarProgressState, VideoMetadata};
 use crate::{
-    DownloadFlagsOptions, GroupedMediaFormats, audio_format_arg, build_download_flags,
-    build_extra_flags, estimate_total_size_mb, format_download_progress, group_formats,
+    DownloadFlagsOptions, GroupedMediaFormats, audio_format_arg, estimate_total_size_mb,
+    format_download_progress, group_formats,
 };
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -68,6 +68,8 @@ pub struct AuthStateDto {
 /// Анализирует URL через `yt-dlp` и возвращает метаданные с готовыми группами форматов.
 #[tauri::command]
 pub async fn analyze_download_url_cmd(
+    window: tauri::WebviewWindow,
+    operation_id: String,
     state: State<'_, AppState>,
     url: String,
     is_auth_enabled: bool,
@@ -75,29 +77,37 @@ pub async fn analyze_download_url_cmd(
     selected_browser_index: i32,
 ) -> Result<AnalyzedDownloadPayload, String> {
     crate::with_tool_log_context("Downloader", async move {
-        let extra = build_extra_flags(
-            state.app_paths.data_directory(),
+        let operation = state.operations.try_register_operation(&format!(
+            "{}::downloader-analyze:{operation_id}",
+            window.label()
+        ))?;
+        let token = operation.token();
+        let prepared = crate::downloader::flags::prepare_extra_flags(
+            state.app_paths.temp_directory(),
             &state.auth_store,
             is_auth_enabled,
             use_browser_cookies,
             selected_browser_index,
-        );
+        )
+        .map_err(|error| error.to_string())?;
+        let extra = prepared.flags.clone();
         let extra_opt = (!extra.is_empty()).then_some(extra);
 
-        let token = state.begin_operation("downloader-analyze");
-        let timeout_token = token.clone();
-        let cancel_handle = tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_secs(35)).await;
-            timeout_token.cancel();
-        });
-
-        info!("Анализ ссылки: {url}");
-        let metadata_res = state
+        info!(
+            "Анализ ссылки: {}",
+            crate::process::buffer::redact_url(&url)
+        );
+        let fetch = state
             .downloader
-            .fetch_info(&url, extra_opt.as_deref(), token)
-            .await;
-        cancel_handle.abort();
-        state.finish_operation("downloader-analyze");
+            .fetch_info(&url, extra_opt.as_deref(), token.clone());
+        tokio::pin!(fetch);
+        let metadata_res = tokio::select! {
+            result = &mut fetch => result,
+            () = tokio::time::sleep(Duration::from_secs(35)) => {
+                token.cancel();
+                fetch.await
+            }
+        };
 
         match metadata_res {
             Ok(metadata) => {
@@ -111,7 +121,11 @@ pub async fn analyze_download_url_cmd(
                 Ok(AnalyzedDownloadPayload { metadata, grouped })
             }
             Err(err) => {
-                error!("Ошибка анализа ссылки ({url}): {err}");
+                error!(
+                    "Ошибка анализа ссылки ({}): {}",
+                    crate::process::buffer::redact_url(&url),
+                    crate::process::buffer::redact_urls(&err.to_string())
+                );
                 Err(err.to_string())
             }
         }
@@ -123,12 +137,18 @@ pub async fn analyze_download_url_cmd(
 #[tauri::command]
 pub async fn start_download_cmd(
     app: AppHandle,
+    window: tauri::WebviewWindow,
+    operation_id: String,
     state: State<'_, AppState>,
     request: DownloadCommandRequest,
 ) -> Result<(), String> {
     crate::with_tool_log_context("Downloader", async move {
-        let extra = build_download_flags(
-            state.app_paths.data_directory(),
+        let operation = state
+            .operations
+            .try_register_operation(&format!("{}::downloader:{operation_id}", window.label()))?;
+        let token = operation.token();
+        let prepared = crate::downloader::flags::prepare_download_flags(
+            state.app_paths.temp_directory(),
             &state.auth_store,
             &DownloadFlagsOptions {
                 download_type_index: request.download_type_index,
@@ -141,7 +161,9 @@ pub async fn start_download_cmd(
                 use_browser_cookies: request.use_browser_cookies,
                 selected_browser_index: request.selected_browser_index,
             },
-        );
+        )
+        .map_err(|error| error.to_string())?;
+        let extra = prepared.flags.clone();
 
         let audio_convert_format = if request.download_type_index == 1 {
             Some(audio_format_arg(request.audio_format_index).to_string())
@@ -157,22 +179,29 @@ pub async fn start_download_cmd(
             extra_flags: (!extra.is_empty()).then_some(extra),
         };
 
-        let token = state.begin_operation("downloader");
         crate::TaskbarProgress::set_progress_state(
             state.taskbar.as_ref(),
             TaskbarProgressState::Normal,
         );
 
-        info!("Старт загрузки: {}", request.url);
+        info!(
+            "Старт загрузки: {}",
+            crate::process::buffer::redact_url(&request.url)
+        );
 
         let app_for_progress = app.clone();
+        let progress_window = window.label().to_owned();
         let taskbar_for_progress = Arc::clone(&state.taskbar);
         let cb: crate::ProgressCallback<DownloadProgress> = Arc::new(move |report| {
             crate::TaskbarProgress::set_progress_percent(
                 taskbar_for_progress.as_ref(),
                 report.percent,
             );
-            let _ = app_for_progress.emit("melcora://download-progress", report);
+            if let Err(error) =
+                app_for_progress.emit_to(&progress_window, "melcora://download-progress", report)
+            {
+                tracing::warn!(error = %error, "Не удалось передать прогресс загрузки в окно");
+            }
         });
 
         let dl_category = match request.download_type_index {
@@ -183,7 +212,6 @@ pub async fn start_download_cmd(
         };
 
         let res = state.downloader.download(dl_req, cb, token).await;
-        state.finish_operation("downloader");
         crate::TaskbarProgress::reset(state.taskbar.as_ref());
 
         match res {
@@ -213,7 +241,11 @@ pub async fn start_download_cmd(
                         "Не удалось зафиксировать сбой загрузки в статистике: {stat_err}"
                     );
                 }
-                error!("Ошибка скачивания ({}): {err}", request.url);
+                error!(
+                    "Ошибка скачивания ({}): {}",
+                    crate::process::buffer::redact_url(&request.url),
+                    crate::process::buffer::redact_urls(&err.to_string())
+                );
                 Err(err.to_string())
             }
         }
@@ -233,17 +265,24 @@ pub fn get_auth_state_cmd(state: State<'_, AppState>) -> AuthStateDto {
 
 /// Сохраняет обновлённый список пресетов авторизации в зашифрованное хранилище `auth_data.json`.
 #[tauri::command]
-pub fn save_auth_state_cmd(
+pub async fn save_auth_state_cmd(
     state: State<'_, AppState>,
     payload: AuthStateDto,
 ) -> Result<(), String> {
-    state
-        .auth_store
-        .replace_all(payload.presets, payload.selected_index);
-    state.auth_store.save().map_err(|err| {
-        error!("Ошибка сохранения пресетов авторизации: {err}");
-        err.to_string()
+    let store = Arc::clone(&state.auth_store);
+    tokio::task::spawn_blocking(move || {
+        store
+            .replace_and_save(payload.presets, payload.selected_index)
+            .map_err(|err| {
+                error!("Ошибка сохранения пресетов авторизации: {err}");
+                err.to_string()
+            })
     })
+    .await
+    .map_err(|error| {
+        error!(error = %error, "Задача сохранения авторизации завершилась с ошибкой");
+        format!("Не удалось завершить сохранение авторизации: {error}")
+    })?
 }
 
 /// Форматирует прогресс загрузки и оценивает общий объём в МБ.

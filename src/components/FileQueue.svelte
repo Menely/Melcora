@@ -20,10 +20,21 @@
   let {
     files = [],
     fileStatuses = {},
+    fileOutputDirs = {},
+    fileBadges = {},
+    selectedPaths = $bindable<string[]>([]),
     osFamily = "windows",
     disabled = false,
+    emptyTitle = "Перетащите медиа или документы сюда",
+    emptyHint = "Поддерживаются видео (MP4, MKV, WebM), аудио (WAV, FLAC, MP3), фото (PNG, WEBP, JPG) и документы (DOCX, PDF)",
+    singleActionLabel = "Конвертировать файл",
+    selectedActionLabel = "Конвертировать выбранные",
     onRemove = (_path: string) => {},
-    onConvertSingle = (_item: ScannedFileEntry) => {},
+    onRemoveMany,
+    onConvertSingle,
+    onConvertSelected,
+    onSetFilesOutputDir,
+    onClearFilesOutputDir,
     onPickFiles = () => {},
     onPickFolder = () => {},
     onClearQueue = () => {},
@@ -31,10 +42,21 @@
   }: {
     files?: ScannedFileEntry[];
     fileStatuses?: Record<string, FileQueueStatus>;
+    fileOutputDirs?: Record<string, string>;
+    fileBadges?: Record<string, string>;
+    selectedPaths?: string[];
     osFamily?: string;
     disabled?: boolean;
+    emptyTitle?: string;
+    emptyHint?: string;
+    singleActionLabel?: string;
+    selectedActionLabel?: string;
     onRemove?: (path: string) => void;
+    onRemoveMany?: (paths: string[]) => void;
     onConvertSingle?: (item: ScannedFileEntry) => void;
+    onConvertSelected?: (items: ScannedFileEntry[]) => void;
+    onSetFilesOutputDir?: (paths: string[]) => void;
+    onClearFilesOutputDir?: (paths: string[]) => void;
     onPickFiles?: () => void;
     onPickFolder?: () => void;
     onClearQueue?: () => void;
@@ -48,6 +70,7 @@
   let menuEl = $state<HTMLDivElement | null>(null);
   let draggingPath = $state<string | null>(null);
   let dragCleanup: (() => void) | null = null;
+  let selectionAnchorKey = $state<string | null>(null);
 
   const CATEGORY_LABELS: Record<string, { label: string; icon: string }> = {
     Video: { label: "Видео", icon: "Video" },
@@ -57,7 +80,88 @@
   };
 
   let primaryModLabel = $derived(osFamily === "macos" ? "⌘O" : "Ctrl+O");
+  let selectAllLabel = $derived(osFamily === "macos" ? "⌘A" : "Ctrl+A");
   let animEnabled = $derived(!prefersReducedMotion() && files.length <= 120);
+  let selectedKeySet = $derived(new Set(selectedPaths.map((p) => normalizePathKey(p, osFamily))));
+
+  function isPrimaryMod(event: MouseEvent | KeyboardEvent): boolean {
+    return osFamily === "macos" ? event.metaKey : event.ctrlKey;
+  }
+
+  function removeManyPaths(paths: string[]) {
+    if (paths.length === 0) return;
+    const removedSet = new Set(paths.map((p) => normalizePathKey(p, osFamily)));
+    selectedPaths = selectedPaths.filter((p) => !removedSet.has(normalizePathKey(p, osFamily)));
+    if (selectionAnchorKey && removedSet.has(selectionAnchorKey)) {
+      selectionAnchorKey = null;
+    }
+    if (onRemoveMany) {
+      onRemoveMany(paths);
+    } else {
+      for (const path of paths) onRemove(path);
+    }
+  }
+
+  function selectAllFiles() {
+    selectedPaths = files.map((f) => f.path);
+    if (files.length > 0) {
+      selectionAnchorKey = normalizePathKey(files[0].path, osFamily);
+    }
+  }
+
+  function clearSelection() {
+    selectedPaths = [];
+    selectionAnchorKey = null;
+  }
+
+  function applyRowSelectionClick(event: MouseEvent | PointerEvent, itemPath: string) {
+    const key = normalizePathKey(itemPath, osFamily);
+    const currentIdx = files.findIndex((f) => f.path === itemPath);
+    if (currentIdx < 0) return;
+
+    if (event.shiftKey && selectionAnchorKey) {
+      const anchorIdx = files.findIndex(
+        (f) => normalizePathKey(f.path, osFamily) === selectionAnchorKey,
+      );
+      if (anchorIdx >= 0) {
+        const from = Math.min(anchorIdx, currentIdx);
+        const to = Math.max(anchorIdx, currentIdx);
+        const rangePaths = files.slice(from, to + 1).map((f) => f.path);
+        if (isPrimaryMod(event)) {
+          const next = new Set(selectedPaths.map((p) => normalizePathKey(p, osFamily)));
+          const merged = [...selectedPaths];
+          for (const p of rangePaths) {
+            const pk = normalizePathKey(p, osFamily);
+            if (!next.has(pk)) {
+              next.add(pk);
+              merged.push(p);
+            }
+          }
+          selectedPaths = merged;
+        } else {
+          selectedPaths = rangePaths;
+        }
+        return;
+      }
+    }
+
+    if (isPrimaryMod(event)) {
+      if (selectedKeySet.has(key)) {
+        selectedPaths = selectedPaths.filter((p) => normalizePathKey(p, osFamily) !== key);
+      } else {
+        selectedPaths = [...selectedPaths, itemPath];
+      }
+      selectionAnchorKey = key;
+      return;
+    }
+
+    if (selectedPaths.length === 1 && selectedKeySet.has(key)) {
+      clearSelection();
+    } else {
+      selectedPaths = [itemPath];
+      selectionAnchorKey = key;
+    }
+  }
 
   function stopRowDrag() {
     dragCleanup?.();
@@ -70,14 +174,16 @@
   });
 
   function handleRowPointerDown(event: PointerEvent, itemPath: string) {
-    if (disabled || event.button !== 0 || files.length < 2) return;
+    if (event.button !== 0) return;
     const target = event.target as HTMLElement | null;
     if (target?.closest("button, a, input")) return;
 
     stopRowDrag();
+    const startX = event.clientX;
     const startY = event.clientY;
     let activated = false;
     let lastSwapAt = 0;
+    const canDrag = !disabled && files.length >= 2;
 
     const onMove = (moveEvent: PointerEvent) => {
       if ((moveEvent.buttons & 1) === 0) {
@@ -85,7 +191,9 @@
         return;
       }
       if (!activated) {
-        if (Math.abs(moveEvent.clientY - startY) < 6) return;
+        if (!canDrag) return;
+        const dist = Math.hypot(moveEvent.clientX - startX, moveEvent.clientY - startY);
+        if (dist < 6) return;
         activated = true;
         draggingPath = itemPath;
         closeMenu();
@@ -102,16 +210,24 @@
       }
     };
 
-    const onEnd = () => stopRowDrag();
+    const onEnd = (endEvent: PointerEvent) => {
+      const wasDrag = activated;
+      stopRowDrag();
+      if (!wasDrag && endEvent.type === "pointerup" && endEvent.button === 0) {
+        applyRowSelectionClick(endEvent, itemPath);
+      }
+    };
+    const onCancel = () => stopRowDrag();
+
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onEnd);
     window.addEventListener("pointercancel", onEnd);
-    window.addEventListener("blur", onEnd);
+    window.addEventListener("blur", onCancel);
     dragCleanup = () => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onEnd);
       window.removeEventListener("pointercancel", onEnd);
-      window.removeEventListener("blur", onEnd);
+      window.removeEventListener("blur", onCancel);
     };
   }
 
@@ -126,10 +242,55 @@
   function openMenu(event: MouseEvent, item: ScannedFileEntry | null) {
     event.preventDefault();
     event.stopPropagation();
+    if (item) {
+      const key = normalizePathKey(item.path, osFamily);
+      if (!selectedKeySet.has(key)) {
+        selectedPaths = [item.path];
+        selectionAnchorKey = key;
+      }
+    }
     menuItem = item;
     menuAnchor = { x: event.clientX, y: event.clientY };
     menuPos = menuAnchor;
     menuOpen = true;
+  }
+
+  function formatTotalBytes(items: ScannedFileEntry[]): string {
+    const total = items.reduce((sum, item) => sum + item.sizeBytes, 0);
+    if (total <= 0) return "0 МБ";
+    const mb = total / (1024 * 1024);
+    return mb >= 1024 ? `${(mb / 1024).toFixed(2)} ГБ` : `${mb.toFixed(1)} МБ`;
+  }
+
+  function folderShortLabel(dirPath: string): string {
+    const clean = dirPath.replace(/[\\/]+$/, "");
+    if (!clean) return dirPath;
+    const slash = Math.max(clean.lastIndexOf("\\"), clean.lastIndexOf("/"));
+    return slash >= 0 && slash < clean.length - 1 ? clean.slice(slash + 1) : clean;
+  }
+
+  function handleQueueKeyDown(event: KeyboardEvent) {
+    const target = event.target as HTMLElement | null;
+    if (target?.closest("input, textarea, select")) return;
+
+    if (isPrimaryMod(event) && event.key.toLowerCase() === "a") {
+      if (files.length > 0) {
+        event.preventDefault();
+        selectAllFiles();
+      }
+      return;
+    }
+
+    if ((event.key === "Delete" || event.key === "Backspace") && !disabled && selectedPaths.length > 0) {
+      event.preventDefault();
+      removeManyPaths([...selectedPaths]);
+      return;
+    }
+
+    if (event.key === "Escape" && !menuOpen && selectedPaths.length > 0) {
+      event.preventDefault();
+      clearSelection();
+    }
   }
 
   function closeMenu() {
@@ -166,14 +327,6 @@
     if (dot <= 0 || dot === name.length - 1) return name;
     return name.slice(0, dot);
   }
-
-  function fileDirLabel(fullPath: string): string {
-    const slash = Math.max(fullPath.lastIndexOf("\\"), fullPath.lastIndexOf("/"));
-    if (slash < 0) return "";
-    if (slash === 0) return "/";
-    if (slash === 2 && fullPath[1] === ":") return fullPath.slice(0, 3);
-    return fullPath.slice(0, slash);
-  }
 </script>
 
 <svelte:window
@@ -196,35 +349,50 @@
     <div class="drop-icon">
       <SvgIcon name="Upload" size={34} strokeWidth={1.7} />
     </div>
-    <div class="drop-title">Перетащите медиа или документы сюда</div>
-    <p class="drop-hint">
-      Поддерживаются видео (MP4, MKV, WebM), аудио (WAV, FLAC, MP3), фото (PNG, WEBP, JPG) и документы (DOCX, PDF)
-    </p>
+    <div class="drop-title">{emptyTitle}</div>
+    <p class="drop-hint">{emptyHint}</p>
     <div class="drop-btns">
       <button class="btn" {disabled} onclick={onPickFiles}>Выбрать файлы</button>
       <button class="btn" {disabled} onclick={onPickFolder}>Выбрать папку</button>
     </div>
   </div>
 {:else}
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
   <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="queue-shell drop-surface" oncontextmenu={(e) => openMenu(e, null)}>
+  <div
+    class="queue-shell drop-surface"
+    tabindex="0"
+    aria-label="Список файлов очереди"
+    onkeydown={handleQueueKeyDown}
+    onclick={(e) => {
+      if (!(e.target as HTMLElement | null)?.closest("[data-file-path], button")) {
+        clearSelection();
+      }
+    }}
+    oncontextmenu={(e) => openMenu(e, null)}
+  >
     <DropDashedFrame subtle={true} />
     <div class="queue-list scroll-area">
     {#each files as item, idx (item.path)}
+      {@const itemKey = normalizePathKey(item.path, osFamily)}
       {@const meta = CATEGORY_LABELS[item.category] ?? { label: item.category, icon: "Default" }}
-      {@const status = fileStatuses[normalizePathKey(item.path, osFamily)]}
+      {@const status = fileStatuses[itemKey]}
+      {@const customOutDir = fileOutputDirs[itemKey]}
+      {@const badgeLabel = fileBadges[itemKey]}
+      {@const isSelected = selectedKeySet.has(itemKey)}
       {@const extLabel = fileExtLabel(item.name)}
       {@const stemLabel = fileStemLabel(item.name)}
-      {@const dirLabel = fileDirLabel(item.path)}
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div
         data-file-path={item.path}
         class="queue-row"
         class:row-draggable={!disabled && files.length > 1}
         class:row-dragging={draggingPath === item.path}
+        class:row-selected={isSelected}
         class:row-running={status?.state === "running"}
         class:row-success={status?.state === "success"}
         class:row-error={status?.state === "error"}
+        aria-selected={isSelected}
         animate:flip={{ duration: animEnabled ? 230 : 0, easing: cubicOut }}
         in:fly={{ y: 12, duration: animEnabled ? 210 : 0, opacity: 0, easing: cubicOut }}
         out:fly={{ x: -16, duration: animEnabled ? 170 : 0, opacity: 0, easing: cubicOut }}
@@ -241,10 +409,19 @@
             {#if extLabel}
               <span class="file-ext">{extLabel}</span>
             {/if}
+            {#if badgeLabel}
+              <span class="file-ext">{badgeLabel}</span>
+            {/if}
+            {#if customOutDir}
+              <span class="file-dir-badge" title={`Папка сохранения: ${customOutDir}`}>
+                <SvgIcon name="Folder" size={11} strokeWidth={2.2} />
+                <span>{folderShortLabel(customOutDir)}</span>
+              </span>
+            {/if}
           </div>
-          <div class="file-path" title={status?.state === "error" && status.errorMessage ? status.errorMessage : item.path}>
-            {status?.state === "error" && status.errorMessage ? status.errorMessage : (dirLabel || item.path)}
-          </div>
+          {#if status?.state === "error" && status.errorMessage}
+            <div class="file-error-note" title={status.errorMessage}>{status.errorMessage}</div>
+          {/if}
         </div>
         {#if status}
           <span
@@ -277,12 +454,12 @@
             >
               <SvgIcon name="Folder" size={16} strokeWidth={2.15} />
             </button>
-          {:else}
+          {:else if onConvertSingle}
             <button
               type="button"
               class="row-btn"
-              title="Конвертировать этот файл"
-              aria-label={`Конвертировать файл ${item.name}`}
+              title={singleActionLabel}
+              aria-label={`${singleActionLabel}: ${item.name}`}
               {disabled}
               onclick={() => onConvertSingle(item)}
             >
@@ -304,7 +481,7 @@
             title="Удалить файл"
             aria-label={`Удалить файл ${item.name}`}
             {disabled}
-            onclick={() => onRemove(item.path)}
+            onclick={() => removeManyPaths([item.path])}
           >
             <SvgIcon name="Close" size={16} strokeWidth={2.2} />
           </button>
@@ -323,13 +500,27 @@
 
 {#if menuOpen}
   {@const activeItem = menuItem}
-  {@const activeMeta = activeItem
-    ? (CATEGORY_LABELS[activeItem.category] ?? { label: activeItem.category, icon: "Default" })
+  {@const targetItems = activeItem
+    ? (() => {
+        const selectedInQueue = files.filter((f) =>
+          selectedKeySet.has(normalizePathKey(f.path, osFamily)),
+        );
+        return selectedInQueue.length > 0 ? selectedInQueue : [activeItem];
+      })()
+    : files.filter((f) => selectedKeySet.has(normalizePathKey(f.path, osFamily)))}
+  {@const hasTargetSelection = targetItems.length > 0}
+  {@const singleTarget = targetItems.length === 1 ? targetItems[0] : null}
+  {@const singleMeta = singleTarget
+    ? (CATEGORY_LABELS[singleTarget.category] ?? { label: singleTarget.category, icon: "Default" })
     : null}
-  {@const activeOutput = activeItem
-    ? fileStatuses[normalizePathKey(activeItem.path, osFamily)]?.outputPath
+  {@const singleOutput = singleTarget
+    ? fileStatuses[normalizePathKey(singleTarget.path, osFamily)]?.outputPath
     : null}
-  {@const activeIndex = activeItem ? files.findIndex((f) => f.path === activeItem.path) : -1}
+  {@const singleIndex = singleTarget ? files.findIndex((f) => f.path === singleTarget.path) : -1}
+  {@const targetPaths = targetItems.map((i) => i.path)}
+  {@const hasCustomDirInTarget = targetItems.some(
+    (i) => Boolean(fileOutputDirs[normalizePathKey(i.path, osFamily)]),
+  )}
   <div
     bind:this={menuEl}
     use:portal
@@ -339,52 +530,171 @@
     style="left: {menuPos.x}px; top: {menuPos.y}px;"
     transition:fly={{ y: -4, duration: prefersReducedMotion() ? 0 : 150 }}
   >
-    {#if activeItem && activeMeta}
-      <div class="ctx-head">
-        <span class="ctx-head-icon cat-{activeItem.category}">
-          <SvgIcon name={activeMeta.icon} size={14} strokeWidth={2.1} />
-        </span>
-        <span class="ctx-head-title" title={activeItem.name}>{activeItem.name}</span>
-      </div>
+    {#if hasTargetSelection}
+      {#if singleTarget && singleMeta}
+        <div class="ctx-head">
+          <span class="ctx-head-icon cat-{singleTarget.category}">
+            <SvgIcon name={singleMeta.icon} size={14} strokeWidth={2.1} />
+          </span>
+          <span class="ctx-head-title" title={singleTarget.name}>{singleTarget.name}</span>
+          <span class="ctx-head-meta tabular">{singleTarget.sizeFormatted}</span>
+        </div>
+      {:else}
+        <div class="ctx-head">
+          <span class="ctx-head-icon">
+            <SvgIcon name="List" size={14} strokeWidth={2.1} />
+          </span>
+          <span class="ctx-head-title">Выбрано файлов: {targetItems.length}</span>
+          <span class="ctx-head-meta tabular">{formatTotalBytes(targetItems)}</span>
+        </div>
+      {/if}
       <div class="ctx-sep"></div>
 
-      <button
-        type="button"
-        class="ctx-item"
-        role="menuitem"
-        {disabled}
-        onclick={() => {
-          onConvertSingle(activeItem);
-          closeMenu();
-        }}
-      >
-        <span class="ctx-ico"><SvgIcon name="Play" size={15} strokeWidth={2} /></span>
-        <span class="ctx-label">Конвертировать файл</span>
-      </button>
-      <button
-        type="button"
-        class="ctx-item"
-        role="menuitem"
-        onclick={() => {
-          api.openPathInShell(activeItem.path, true);
-          closeMenu();
-        }}
-      >
-        <span class="ctx-ico"><SvgIcon name="Folder" size={15} strokeWidth={2} /></span>
-        <span class="ctx-label">Открыть исходник в папке</span>
-      </button>
-      {#if activeOutput}
+      {#if onConvertSingle || onConvertSelected}
+        <button
+          type="button"
+          class="ctx-item"
+          role="menuitem"
+          {disabled}
+          onclick={() => {
+            if (onConvertSelected) {
+              onConvertSelected(targetItems);
+            } else if (singleTarget && onConvertSingle) {
+              onConvertSingle(singleTarget);
+            }
+            closeMenu();
+          }}
+        >
+          <span class="ctx-ico"><SvgIcon name="Play" size={15} strokeWidth={2} /></span>
+          <span class="ctx-label">
+            {targetItems.length > 1
+              ? `${selectedActionLabel} (${targetItems.length})`
+              : singleActionLabel}
+          </span>
+        </button>
+      {/if}
+
+      {#if onSetFilesOutputDir}
+        <button
+          type="button"
+          class="ctx-item"
+          role="menuitem"
+          {disabled}
+          onclick={() => {
+            const paths = [...targetPaths];
+            closeMenu();
+            onSetFilesOutputDir(paths);
+          }}
+        >
+          <span class="ctx-ico"><SvgIcon name="Folder" size={15} strokeWidth={2} /></span>
+          <span class="ctx-label">
+            {targetItems.length > 1
+              ? `Выбрать папку сохранения (${targetItems.length})...`
+              : "Выбрать папку сохранения..."}
+          </span>
+        </button>
+      {/if}
+
+      {#if hasCustomDirInTarget && onClearFilesOutputDir}
+        <button
+          type="button"
+          class="ctx-item"
+          role="menuitem"
+          {disabled}
+          onclick={() => {
+            onClearFilesOutputDir(targetPaths);
+            closeMenu();
+          }}
+        >
+          <span class="ctx-ico"><SvgIcon name="Reset" size={15} strokeWidth={2} /></span>
+          <span class="ctx-label">Сбросить папку сохранения</span>
+        </button>
+      {/if}
+
+      {#if singleTarget}
         <button
           type="button"
           class="ctx-item"
           role="menuitem"
           onclick={() => {
-            api.openPathInShell(activeOutput, true);
+            api.openPathInShell(singleTarget.path, true);
             closeMenu();
           }}
         >
-          <span class="ctx-ico"><SvgIcon name="ArrowUpRight" size={15} strokeWidth={2} /></span>
-          <span class="ctx-label">Открыть результат в папке</span>
+          <span class="ctx-ico"><SvgIcon name="Folder" size={15} strokeWidth={2} /></span>
+          <span class="ctx-label">Открыть исходник в папке</span>
+        </button>
+        {#if singleOutput}
+          <button
+            type="button"
+            class="ctx-item"
+            role="menuitem"
+            onclick={() => {
+              api.openPathInShell(singleOutput, true);
+              closeMenu();
+            }}
+          >
+            <span class="ctx-ico"><SvgIcon name="ArrowUpRight" size={15} strokeWidth={2} /></span>
+            <span class="ctx-label">Открыть результат в папке</span>
+          </button>
+        {/if}
+        <button
+          type="button"
+          class="ctx-item"
+          role="menuitem"
+          onclick={() => {
+            api.openMediaInfoWindow(singleTarget.path);
+            closeMenu();
+          }}
+        >
+          <span class="ctx-ico"><SvgIcon name="Info" size={15} strokeWidth={2} /></span>
+          <span class="ctx-label">Анализ MediaInfo</span>
+        </button>
+        {#if files.length > 1}
+          <div class="ctx-sep"></div>
+          <button
+            type="button"
+            class="ctx-item"
+            role="menuitem"
+            disabled={disabled || singleIndex <= 0}
+            onclick={() => {
+              moveByOffset(singleTarget.path, -1);
+              closeMenu();
+            }}
+          >
+            <span class="ctx-ico"><SvgIcon name="ArrowUp" size={15} strokeWidth={2} /></span>
+            <span class="ctx-label">Поднять выше</span>
+          </button>
+          <button
+            type="button"
+            class="ctx-item"
+            role="menuitem"
+            disabled={disabled || singleIndex < 0 || singleIndex >= files.length - 1}
+            onclick={() => {
+              moveByOffset(singleTarget.path, 1);
+              closeMenu();
+            }}
+          >
+            <span class="ctx-ico"><SvgIcon name="ArrowDown" size={15} strokeWidth={2} /></span>
+            <span class="ctx-label">Опустить ниже</span>
+          </button>
+        {/if}
+      {/if}
+
+      <div class="ctx-sep"></div>
+      {#if files.length > 1 && targetItems.length < files.length}
+        <button
+          type="button"
+          class="ctx-item"
+          role="menuitem"
+          onclick={() => {
+            selectAllFiles();
+            closeMenu();
+          }}
+        >
+          <span class="ctx-ico"><SvgIcon name="Check" size={15} strokeWidth={2} /></span>
+          <span class="ctx-label">Выделить все</span>
+          <span class="ctx-kbd">{selectAllLabel}</span>
         </button>
       {/if}
       <button
@@ -392,42 +702,15 @@
         class="ctx-item"
         role="menuitem"
         onclick={() => {
-          api.openMediaInfoWindow(activeItem.path);
+          clearSelection();
           closeMenu();
         }}
       >
-        <span class="ctx-ico"><SvgIcon name="Info" size={15} strokeWidth={2} /></span>
-        <span class="ctx-label">Анализ MediaInfo</span>
+        <span class="ctx-ico"><SvgIcon name="Close" size={15} strokeWidth={2} /></span>
+        <span class="ctx-label">Снять выделение</span>
+        <span class="ctx-kbd">Esc</span>
       </button>
-      {#if files.length > 1}
-        <div class="ctx-sep"></div>
-        <button
-          type="button"
-          class="ctx-item"
-          role="menuitem"
-          disabled={disabled || activeIndex <= 0}
-          onclick={() => {
-            moveByOffset(activeItem.path, -1);
-            closeMenu();
-          }}
-        >
-          <span class="ctx-ico"><SvgIcon name="ArrowUp" size={15} strokeWidth={2} /></span>
-          <span class="ctx-label">Поднять выше</span>
-        </button>
-        <button
-          type="button"
-          class="ctx-item"
-          role="menuitem"
-          disabled={disabled || activeIndex < 0 || activeIndex >= files.length - 1}
-          onclick={() => {
-            moveByOffset(activeItem.path, 1);
-            closeMenu();
-          }}
-        >
-          <span class="ctx-ico"><SvgIcon name="ArrowDown" size={15} strokeWidth={2} /></span>
-          <span class="ctx-label">Опустить ниже</span>
-        </button>
-      {/if}
+
       <div class="ctx-sep"></div>
       <button
         type="button"
@@ -435,12 +718,16 @@
         role="menuitem"
         {disabled}
         onclick={() => {
-          onRemove(activeItem.path);
+          removeManyPaths(targetPaths);
           closeMenu();
         }}
       >
         <span class="ctx-ico"><SvgIcon name="Trash" size={15} strokeWidth={2} /></span>
-        <span class="ctx-label">Удалить из очереди</span>
+        <span class="ctx-label">
+          {targetItems.length > 1
+            ? `Удалить выбранные (${targetItems.length})`
+            : "Удалить из очереди"}
+        </span>
       </button>
       <div class="ctx-sep"></div>
     {:else}
@@ -452,6 +739,21 @@
         {/if}
       </div>
       <div class="ctx-sep"></div>
+      {#if files.length > 1}
+        <button
+          type="button"
+          class="ctx-item"
+          role="menuitem"
+          onclick={() => {
+            selectAllFiles();
+            closeMenu();
+          }}
+        >
+          <span class="ctx-ico"><SvgIcon name="Check" size={15} strokeWidth={2} /></span>
+          <span class="ctx-label">Выделить все</span>
+          <span class="ctx-kbd">{selectAllLabel}</span>
+        </button>
+      {/if}
     {/if}
 
     <button
@@ -550,15 +852,21 @@
     display: flex;
     flex-direction: column;
     overflow: hidden;
+    outline: none;
+  }
+
+  .queue-shell.dragging,
+  .drop-empty.dragging {
+    background: var(--accent-soft);
   }
 
   .queue-list {
     flex: 1;
     min-height: 0;
-    padding: 6px;
+    padding: 7px;
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: 5px;
     overflow-x: hidden;
   }
 
@@ -568,11 +876,11 @@
     flex-shrink: 0;
     display: flex;
     align-items: center;
-    gap: 8px;
-    min-height: 42px;
-    padding: 5px 8px;
-    border-radius: var(--radius-sm);
-    background: color-mix(in srgb, var(--surface-input) 82%, transparent);
+    gap: 10px;
+    min-height: 44px;
+    padding: 7px 10px 7px 11px;
+    border-radius: var(--radius-md);
+    background: var(--surface-queue-card);
     border: none;
     transition:
       background-color 170ms var(--ease-standard),
@@ -587,24 +895,33 @@
     cursor: grabbing;
     user-select: none;
     z-index: 2;
-    background: var(--surface-hover-accent);
+    background: var(--surface-queue-card-hover);
     box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22);
   }
 
   .queue-row:hover {
-    background: var(--surface-hover-accent);
+    background: var(--surface-queue-card-hover);
+  }
+
+  .queue-row.row-selected {
+    background: color-mix(in srgb, var(--accent) 16%, var(--surface-queue-card));
+    box-shadow: inset 3px 0 0 var(--accent);
+  }
+
+  .queue-row.row-selected:hover {
+    background: color-mix(in srgb, var(--accent) 22%, var(--surface-queue-card));
   }
 
   .queue-row.row-running {
-    background: color-mix(in srgb, var(--accent-soft) 30%, var(--surface-input));
+    background: color-mix(in srgb, var(--accent-soft) 30%, var(--surface-queue-card));
   }
 
   .queue-row.row-success {
-    background: color-mix(in srgb, var(--success-soft) 24%, var(--surface-input));
+    background: color-mix(in srgb, var(--success-soft) 24%, var(--surface-queue-card));
   }
 
   .queue-row.row-error {
-    background: color-mix(in srgb, var(--danger-soft) 28%, var(--surface-input));
+    background: color-mix(in srgb, var(--danger-soft) 28%, var(--surface-queue-card));
   }
 
   .row-progress-line {
@@ -694,7 +1011,7 @@
   }
 
   .file-name {
-    font-size: 12.5px;
+    font-size: 13px;
     font-weight: 600;
     line-height: 1.25;
     white-space: nowrap;
@@ -705,37 +1022,55 @@
 
   .file-ext {
     flex-shrink: 0;
-    padding: 0 5px;
-    height: 16px;
+    padding: 0 7px;
+    height: 19px;
     display: inline-flex;
     align-items: center;
     border-radius: var(--radius-xs);
-    font-size: 10px;
-    font-weight: 600;
-    letter-spacing: 0.02em;
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.03em;
     background: var(--surface-card-muted);
     color: var(--text-secondary);
   }
 
-  .file-path {
+  .file-dir-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    max-width: 150px;
+    height: 19px;
+    padding: 0 6px;
+    border-radius: var(--radius-xs);
+    background: var(--accent-soft);
+    color: var(--accent-ink);
+    font-size: 10.5px;
+    font-weight: 600;
+    flex-shrink: 0;
+  }
+
+  .file-dir-badge span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .file-error-note {
     font-size: 11px;
     line-height: 1.2;
-    color: var(--text-muted);
+    color: var(--danger-ink);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
   }
 
-  .queue-row.row-error .file-path {
-    color: var(--danger-ink);
-  }
-
   .file-size {
-    font-size: 11px;
-    color: var(--text-muted);
-    min-width: 52px;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--text-secondary);
+    min-width: 58px;
     text-align: right;
-    padding-right: 2px;
+    padding-right: 4px;
     flex-shrink: 0;
   }
 
@@ -772,131 +1107,5 @@
   .row-btn-del:hover:not(:disabled) {
     background: var(--danger-soft);
     color: var(--danger-ink);
-  }
-
-  .ctx-menu {
-    position: fixed;
-    min-width: 236px;
-    max-width: 280px;
-    padding: 6px;
-    border-radius: 14px;
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    background: var(--surface-overlay);
-    backdrop-filter: blur(16px);
-    border: 1px solid var(--border-subtle);
-    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28);
-    z-index: 220;
-  }
-
-  .ctx-head {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 4px 8px 6px;
-    min-width: 0;
-  }
-
-  .ctx-head-icon {
-    width: 16px;
-    height: 16px;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
-    color: var(--text-secondary);
-  }
-
-  .ctx-head-icon.cat-Video { color: var(--cat-video, #aba0d4); }
-  .ctx-head-icon.cat-Audio { color: var(--cat-audio, #7fb4b6); }
-  .ctx-head-icon.cat-Image { color: var(--cat-images, #c9b086); }
-  .ctx-head-icon.cat-Document { color: var(--cat-documents, #7fae98); }
-
-  .ctx-head-title {
-    flex: 1;
-    min-width: 0;
-    font-size: 11.5px;
-    font-weight: 600;
-    color: var(--text-secondary);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
-  .ctx-head-meta {
-    flex-shrink: 0;
-    padding: 0 6px;
-    border-radius: var(--radius-pill);
-    font-size: 10.5px;
-    font-weight: 600;
-    background: var(--surface-input);
-    color: var(--text-muted);
-  }
-
-  .ctx-item {
-    width: 100%;
-    display: flex;
-    align-items: center;
-    gap: 9px;
-    padding: 7px 9px;
-    border: none;
-    border-radius: var(--radius-sm);
-    font-size: 12.5px;
-    color: var(--text-primary);
-    text-align: left;
-    white-space: nowrap;
-    transition:
-      background-color 150ms var(--ease-standard),
-      color 150ms var(--ease-standard);
-  }
-
-  .ctx-ico {
-    width: 16px;
-    height: 16px;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
-    color: var(--text-secondary);
-  }
-
-  .ctx-label {
-    flex: 1;
-    min-width: 0;
-  }
-
-  .ctx-kbd {
-    font-size: 10.5px;
-    color: var(--text-muted);
-    padding: 1px 5px;
-    border-radius: var(--radius-xs);
-    background: var(--surface-input);
-  }
-
-  .ctx-item:hover:not(:disabled) {
-    background: var(--surface-hover-accent);
-  }
-
-  .ctx-item:hover:not(:disabled) .ctx-ico {
-    color: var(--text-primary);
-  }
-
-  .ctx-item.danger {
-    color: var(--danger-ink);
-  }
-
-  .ctx-item.danger .ctx-ico {
-    color: var(--danger-ink);
-  }
-
-  .ctx-item.danger:hover:not(:disabled) {
-    background: var(--danger-soft);
-  }
-
-  .ctx-sep {
-    height: 1px;
-    background: var(--border-subtle);
-    margin: 3px 6px;
   }
 </style>

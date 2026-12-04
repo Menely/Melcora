@@ -30,8 +30,21 @@ pub struct AppSettings {
 
     /// Индекс темы: `0` — светлая, `1` — тёмная, `2` — системная.
     pub selected_theme_index: i32,
-    /// Индекс эффекта фона окна: `0` — Mica Alt, `1` — Mica, `2` — Acrylic, `3` — без эффекта.
+    /// Индекс эффекта фона окна:
+    /// Windows (`2` — Acrylic, `4` — Glass Blur, `3` — без эффекта),
+    /// macOS (`0` — Подложка, `1` — Sidebar, `2` — Матовое стекло, `4` — Popover, `5` — FullScreenUI, `6` — Liquid Glass, `3` — без эффекта),
+    /// Linux (`2` — прозрачный буфер, `3` — сплошной фон).
     pub selected_backdrop_index: i32,
+    /// Интенсивность тонирования фона (`10..=95`, по умолчанию `50`).
+    pub backdrop_intensity: i32,
+    /// Декоративная атмосфера фона (`0` — нет, `1` — Аврора, `2` — зерно, `3` — Аврора + зерно).
+    pub backdrop_atmosphere: i32,
+    /// Имя файла портативного фонового изображения в каталоге данных (`backdrop.jpg` и т.п.).
+    pub backdrop_image_path: String,
+    /// Радиус размытия пользовательского фонового изображения в пикселях (`0..=64`, по умолчанию `18`).
+    pub backdrop_image_blur: i32,
+    /// Видимость (непрозрачность) пользовательского фонового изображения (`5..=100%`, по умолчанию `35`).
+    pub backdrop_image_opacity: i32,
 
     /// Индекс целевого формата видео в Конвертере.
     pub video_format_index: i32,
@@ -97,6 +110,8 @@ pub struct AppSettings {
     pub converter_left_pane: String,
     /// Последняя папка сохранения в Конвертере.
     pub converter_target_directory: String,
+    /// Сохранять ли сконвертированные файлы в папку соответствующего оригинала.
+    pub converter_save_alongside_original: bool,
     /// Включена ли общая настройка одновременной обработки для всех категорий.
     pub converter_shared_concurrency_enabled: bool,
     /// Общее число одновременно обрабатываемых файлов (`0` — Авто, `1..=8`).
@@ -153,6 +168,8 @@ pub struct AppSettings {
     pub extractor_left_pane: String,
     /// Последняя папка сохранения в Экстракторе.
     pub extractor_output_directory: String,
+    /// Сохранять ли извлечённые потоки в папку соответствующего оригинала.
+    pub extractor_save_alongside_original: bool,
 
     /// Сохранённая ширина окна.
     pub window_width: i32,
@@ -172,7 +189,12 @@ impl Default for AppSettings {
             schema_version: 0,
             app_name: DEFAULT_APP_NAME.to_owned(),
             selected_theme_index: 2,
-            selected_backdrop_index: 0,
+            selected_backdrop_index: 2,
+            backdrop_intensity: 50,
+            backdrop_atmosphere: 0,
+            backdrop_image_path: String::new(),
+            backdrop_image_blur: 18,
+            backdrop_image_opacity: 35,
             video_format_index: 0,
             video_audio_copy_index: 0,
             video_audio_format_index: 0,
@@ -205,6 +227,7 @@ impl Default for AppSettings {
             converter_active_category: 0,
             converter_left_pane: "files".to_owned(),
             converter_target_directory: String::new(),
+            converter_save_alongside_original: false,
             converter_shared_concurrency_enabled: false,
             converter_shared_concurrency: 0,
             converter_concurrency_video: 0,
@@ -232,6 +255,7 @@ impl Default for AppSettings {
             create_subfolder: true,
             extractor_left_pane: "tree".to_owned(),
             extractor_output_directory: String::new(),
+            extractor_save_alongside_original: false,
             window_width: 0,
             window_height: 0,
             window_x: -1,
@@ -281,7 +305,19 @@ impl AppSettings {
         }
 
         self.selected_theme_index = self.selected_theme_index.clamp(0, 2);
-        self.selected_backdrop_index = self.selected_backdrop_index.clamp(0, 3);
+        self.selected_backdrop_index = self.selected_backdrop_index.clamp(0, 6);
+        self.backdrop_intensity = if self.backdrop_intensity <= 0 {
+            50
+        } else {
+            self.backdrop_intensity.clamp(10, 95)
+        };
+        self.backdrop_atmosphere = self.backdrop_atmosphere.clamp(0, 3);
+        self.backdrop_image_blur = self.backdrop_image_blur.clamp(0, 64);
+        self.backdrop_image_opacity = if self.backdrop_image_opacity <= 0 {
+            35
+        } else {
+            self.backdrop_image_opacity.clamp(5, 100)
+        };
         self.video_format_index = self.video_format_index.clamp(0, 6);
         self.video_audio_copy_index = self.video_audio_copy_index.clamp(0, 2);
         self.video_audio_format_index = self.video_audio_format_index.clamp(0, 5);
@@ -324,6 +360,7 @@ pub struct SettingsStore {
     file_path: PathBuf,
     temp_dir: PathBuf,
     state: Mutex<AppSettings>,
+    persistence: Mutex<()>,
 }
 
 impl std::fmt::Debug for SettingsStore {
@@ -346,6 +383,7 @@ impl SettingsStore {
             file_path,
             temp_dir,
             state: Mutex::new(initial),
+            persistence: Mutex::new(()),
         }
     }
 
@@ -379,6 +417,7 @@ impl SettingsStore {
     where
         F: FnOnce(&mut AppSettings),
     {
+        let _persistence = self.persistence.lock().unwrap_or_else(|p| p.into_inner());
         let snapshot = {
             let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
             mutator(&mut guard);
@@ -390,8 +429,49 @@ impl SettingsStore {
         Ok(snapshot)
     }
 
+    /// Объединяет изменения клиента с актуальным состоянием, отклоняя конфликты полей.
+    pub fn merge_snapshot(
+        &self,
+        base: &AppSettings,
+        incoming: &AppSettings,
+    ) -> Result<AppSettings> {
+        let _persistence = self.persistence.lock().unwrap_or_else(|p| p.into_inner());
+        let mut current = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        let encode = |settings: &AppSettings| {
+            serde_json::to_value(settings)
+                .map_err(|err| crate::MelcoraError::InvalidInput(err.to_string()))
+        };
+        let base_value = encode(base)?;
+        let incoming_value = encode(incoming)?;
+        let mut merged = encode(&current)?;
+        if let (Some(base), Some(incoming), Some(target)) = (
+            base_value.as_object(),
+            incoming_value.as_object(),
+            merged.as_object_mut(),
+        ) {
+            for (key, value) in incoming {
+                if base.get(key) == Some(value) {
+                    continue;
+                }
+                if target.get(key) != base.get(key) && target.get(key) != Some(value) {
+                    return Err(crate::MelcoraError::InvalidInput(format!(
+                        "Настройка {key} изменена в другом окне; обновите экран"
+                    )));
+                }
+                target.insert(key.clone(), value.clone());
+            }
+        }
+        let mut updated: AppSettings = serde_json::from_value(merged)
+            .map_err(|err| crate::MelcoraError::InvalidInput(err.to_string()))?;
+        updated.migrate_and_sanitize();
+        self.save_snapshot(&updated)?;
+        *current = updated.clone();
+        Ok(updated)
+    }
+
     /// Сохраняет текущие настройки в `settings.json` атомарным переименованием.
     pub fn save(&self) -> Result<()> {
+        let _persistence = self.persistence.lock().unwrap_or_else(|p| p.into_inner());
         let snapshot = self.snapshot();
         self.save_snapshot(&snapshot)
     }

@@ -6,6 +6,7 @@ use tokio::process::Command;
 
 /// Предварительно настраивает параметры дочерней команды перед запуском.
 pub fn configure_command(command: &mut Command) {
+    command.kill_on_drop(true);
     #[cfg(target_os = "windows")]
     {
         // Флаг CREATE_NO_WINDOW (0x0800_0000) скрывает всплывающее консольное окно.
@@ -354,6 +355,23 @@ mod imp {
     #[derive(Debug)]
     pub struct ProcessTreeGuard {
         handle: Arc<ProcessTreeHandle>,
+    }
+
+    impl Drop for ProcessTreeGuard {
+        #[allow(unsafe_code)]
+        fn drop(&mut self) {
+            if let Some(pid) = self.handle.pid.filter(|&pid| pid > 0) {
+                // SAFETY: pgid принадлежит изолированной группе дочернего процесса.
+                // Прямой kill не вызывается: корневой PID после wait мог быть переиспользован.
+                let result = unsafe { libc::killpg(pid, libc::SIGKILL) };
+                if result != 0 {
+                    let error = std::io::Error::last_os_error();
+                    if error.raw_os_error() != Some(libc::ESRCH) {
+                        debug!(pid, error = %error, "Не удалось завершить группу процессов при освобождении стража");
+                    }
+                }
+            }
+        }
     }
 
     impl ProcessTreeGuard {

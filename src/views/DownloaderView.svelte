@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { mergeSettingsDraft } from "../lib/settingsDraft";
   import { onMount } from "svelte";
   import FormatSelectors from "../components/FormatSelectors.svelte";
   import PathProgressField from "../components/PathProgressField.svelte";
@@ -55,6 +56,7 @@
   let embedMetadata = $state(true);
   let packSubsIntoMkv = $state(true);
   let syncedSettings = false;
+  let previousSettings: AppSettings | null = null;
   let lastSavedSig = "";
   let autoSaveTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -100,21 +102,28 @@
   }
 
   $effect(() => {
-    if (!syncedSettings) {
-      downloadTypeIndex = settings.DownloadTypeIndex;
-      audioFormatIndex = settings.DownloadAudioFormatIndex;
-      isAuthEnabled = settings.IsAuthEnabled;
-      useBrowserCookies = settings.UseBrowserCookies;
+    if (settings !== previousSettings) {
+      const effectiveSettings = mergeSettingsDraft(previousSettings, settings, buildDownloaderSettings());
+      if (autoSaveTimer !== null) {
+        clearTimeout(autoSaveTimer);
+        autoSaveTimer = null;
+      }
+      previousSettings = settings;
+
+      downloadTypeIndex = effectiveSettings.DownloadTypeIndex;
+      audioFormatIndex = effectiveSettings.DownloadAudioFormatIndex;
+      isAuthEnabled = effectiveSettings.IsAuthEnabled;
+      useBrowserCookies = effectiveSettings.UseBrowserCookies;
       selectedBrowserIndex =
-        osFamily !== "macos" && settings.SelectedBrowserIndex === 4
+        osFamily !== "macos" && effectiveSettings.SelectedBrowserIndex === 4
           ? 0
-          : settings.SelectedBrowserIndex;
-      embedMetadata = settings.EmbedMetadata;
-      packSubsIntoMkv = settings.DownloaderPackSubsIntoMkv ?? true;
-      infoTab = settings.DownloaderInfoTab === "logs" ? "logs" : "info";
-      outputDirectory = settings.DownloaderOutputDirectory ?? "";
+          : effectiveSettings.SelectedBrowserIndex;
+      embedMetadata = effectiveSettings.EmbedMetadata;
+      packSubsIntoMkv = effectiveSettings.DownloaderPackSubsIntoMkv ?? true;
+      infoTab = effectiveSettings.DownloaderInfoTab === "logs" ? "logs" : "info";
+      outputDirectory = effectiveSettings.DownloaderOutputDirectory ?? "";
       syncedSettings = true;
-      lastSavedSig = JSON.stringify(buildDownloaderSettings());
+      lastSavedSig = JSON.stringify(settings);
     }
   });
 
@@ -133,7 +142,7 @@
     autoSaveTimer = setTimeout(() => {
       autoSaveTimer = null;
       lastSavedSig = sig;
-      api.saveSettings(next).then(([saved]) => onSettingsChanged(saved)).catch(() => {});
+      api.saveSettings(next).then(([saved]) => onSettingsChanged(saved)).catch((err) => { statusText = `Не удалось сохранить настройки: ${String(err)}`; lastSavedSig = ""; });
     }, 250);
   });
 
@@ -144,6 +153,7 @@
     });
 
     const unProg = subscribeSafe(events.onDownloadProgress, (report: DownloadProgress) => {
+      if (!isDownloading) return;
       progressPercent = report.Percent;
       speedText = report.Speed || "--";
       etaText = report.Eta || "--";

@@ -27,6 +27,7 @@ const MIN_HEIGHT: f64 = 550.0;
 struct AppliedAppearanceState {
     theme_index: i32,
     backdrop_index: i32,
+    backdrop_intensity: i32,
     is_dark: bool,
     backdrop_active: bool,
 }
@@ -82,6 +83,7 @@ pub fn create_main_window(app: &AppHandle, state: &AppState) -> Result<WebviewWi
         &window,
         settings.selected_theme_index,
         settings.selected_backdrop_index,
+        settings.backdrop_intensity,
     );
     attach_window_handlers(&window, app.clone(), true);
     schedule_visibility_fallback(&window, app.clone());
@@ -102,6 +104,15 @@ pub fn open_detached_tool_window(
     tag: &str,
     title: &str,
 ) -> Result<String, String> {
+    let prefix = format!("tool-{tag}-");
+    if let Some((label, existing)) = app
+        .webview_windows()
+        .into_iter()
+        .find(|(label, _)| label.starts_with(&prefix))
+    {
+        existing.set_focus().map_err(|err| err.to_string())?;
+        return Ok(label);
+    }
     let seq = WINDOW_COUNTER.fetch_add(1, Ordering::Relaxed);
     let label = format!("tool-{tag}-{seq}");
     let settings = state.settings.snapshot();
@@ -127,6 +138,7 @@ pub fn open_detached_tool_window(
         &window,
         settings.selected_theme_index,
         settings.selected_backdrop_index,
+        settings.backdrop_intensity,
     );
     attach_window_handlers(&window, app.clone(), false);
     schedule_visibility_fallback(&window, app.clone());
@@ -165,6 +177,7 @@ pub fn open_media_info_window(
         &window,
         settings.selected_theme_index,
         settings.selected_backdrop_index,
+        settings.backdrop_intensity,
     );
     attach_window_handlers(&window, app.clone(), false);
     schedule_visibility_fallback(&window, app.clone());
@@ -187,7 +200,7 @@ fn cloak_and_prime_webview(window: &WebviewWindow) {
 }
 
 /// Снимает DWM-маскировку и показывает окно в одном кадре с уже активным системным фоном
-/// (Acrylic/Mica) и готовым содержимым WebView2.
+/// (Acrylic/Vibrancy) и готовым содержимым WebView2.
 pub fn reveal_prepared_window(
     window: &WebviewWindow,
     state: Option<&AppState>,
@@ -217,6 +230,7 @@ pub fn reveal_prepared_window(
             window,
             settings.selected_theme_index,
             settings.selected_backdrop_index,
+            settings.backdrop_intensity,
         );
     }
 
@@ -257,10 +271,12 @@ pub fn apply_appearance_to_all_windows(
     app: &AppHandle,
     theme_index: i32,
     backdrop_index: i32,
+    backdrop_intensity: i32,
 ) -> bool {
     let mut main_active = false;
     for (label, window) in app.webview_windows() {
-        let applied = apply_window_appearance(&window, theme_index, backdrop_index);
+        let applied =
+            apply_window_appearance(&window, theme_index, backdrop_index, backdrop_intensity);
         if label == "main" {
             main_active = applied;
         }
@@ -269,11 +285,12 @@ pub fn apply_appearance_to_all_windows(
 }
 
 /// Принудительно переприменяет тему и системный материал фона в обход кэша
-/// (используется сразу после `show()` на Windows для мгновенной активации Acrylic/Mica в DWM).
+/// (используется сразу после `show()` на Windows для мгновенной активации Acrylic/Blur в DWM).
 pub fn reapply_window_appearance(
     window: &WebviewWindow,
     theme_index: i32,
     backdrop_index: i32,
+    backdrop_intensity: i32,
 ) -> bool {
     if let Some(cache) = APPEARANCE_CACHE.get()
         && let Ok(mut guard) = cache.lock()
@@ -281,12 +298,14 @@ pub fn reapply_window_appearance(
         guard.remove(window.label());
     }
     #[cfg(target_os = "windows")]
-    if backdrop_index == 2 {
+    if backdrop_index == 4 {
+        let _ = window_vibrancy::clear_blur(window);
+    } else if backdrop_index != 3 {
         // Сбрасываем политику акцента перед повторным применением на размаскированном HWND,
         // чтобы Win32 гарантированно отправил свежий пакет размытия Acrylic в DWM.
         let _ = window_vibrancy::clear_acrylic(window);
     }
-    apply_window_appearance(window, theme_index, backdrop_index)
+    apply_window_appearance(window, theme_index, backdrop_index, backdrop_intensity)
 }
 
 /// Применяет выбранную тему и системный материал фона через `window-vibrancy` к конкретному окну.
@@ -295,7 +314,9 @@ pub fn apply_window_appearance(
     window: &WebviewWindow,
     theme_index: i32,
     backdrop_index: i32,
+    backdrop_intensity: i32,
 ) -> bool {
+    let clamped_intensity = backdrop_intensity.clamp(10, 95);
     let target_theme = match theme_index {
         0 => Some(Theme::Light),
         1 => Some(Theme::Dark),
@@ -320,6 +341,7 @@ pub fn apply_window_appearance(
     {
         if cached.theme_index == theme_index
             && cached.backdrop_index == backdrop_index
+            && cached.backdrop_intensity == clamped_intensity
             && cached.is_dark == is_dark
         {
             return cached.backdrop_active;
@@ -327,13 +349,20 @@ pub fn apply_window_appearance(
         prev_backdrop = Some(cached.backdrop_index);
     }
 
-    let active = apply_backdrop_effect(window, backdrop_index, prev_backdrop, is_dark);
+    let active = apply_backdrop_effect(
+        window,
+        backdrop_index,
+        prev_backdrop,
+        clamped_intensity,
+        is_dark,
+    );
     if let Ok(mut guard) = cache.lock() {
         guard.insert(
             label,
             AppliedAppearanceState {
                 theme_index,
                 backdrop_index,
+                backdrop_intensity: clamped_intensity,
                 is_dark,
                 backdrop_active: active,
             },
@@ -347,58 +376,63 @@ fn apply_backdrop_effect(
     window: &WebviewWindow,
     backdrop_index: i32,
     prev_backdrop: Option<i32>,
+    backdrop_intensity: i32,
     is_dark: bool,
 ) -> bool {
-    if let Some(prev) = prev_backdrop
-        && prev != backdrop_index
-    {
-        match prev {
-            0 => {
-                let _ = window_vibrancy::clear_tabbed(window);
-            }
-            1 => {
-                let _ = window_vibrancy::clear_mica(window);
-            }
-            2 => {
-                let _ = window_vibrancy::clear_acrylic(window);
-            }
-            _ => {}
-        }
-    }
-    if !matches!(backdrop_index, 0..=2) && prev_backdrop.is_none() {
-        let _ = window_vibrancy::clear_tabbed(window);
-        let _ = window_vibrancy::clear_mica(window);
+    let clear_existing = || {
+        let _ = window_vibrancy::clear_blur(window);
         let _ = window_vibrancy::clear_acrylic(window);
+    };
+
+    match prev_backdrop {
+        Some(4) if backdrop_index != 4 => {
+            let _ = window_vibrancy::clear_blur(window);
+        }
+        Some(prev) if prev != 3 && prev != 4 && (backdrop_index == 3 || backdrop_index == 4) => {
+            let _ = window_vibrancy::clear_acrylic(window);
+        }
+        None => clear_existing(),
+        _ => {}
     }
 
-    let fallback_tint = if is_dark {
-        (18, 20, 26, 175)
-    } else {
-        (246, 248, 252, 185)
-    };
-    // Для Acrylic задаём низкую базовую непрозрачность, чтобы фон оставался воздушным,
-    // а лёгкое окрашивание в оттенок темы регулировалось слоем CSS.
+    if backdrop_index == 3 {
+        return false;
+    }
+
+    let intensity = backdrop_intensity.clamp(10, 95);
+    if backdrop_index == 4 {
+        let blur_alpha = ((intensity * 140) / 100).clamp(14, 140) as u8;
+        let blur_tint = if is_dark {
+            (18, 20, 26, blur_alpha)
+        } else {
+            (246, 248, 252, blur_alpha)
+        };
+        return match window_vibrancy::apply_blur(window, Some(blur_tint)) {
+            Ok(()) => true,
+            Err(err) => {
+                warn!(
+                    backdrop_index,
+                    "Не удалось применить системный эффект Glass Blur: {err}"
+                );
+                false
+            }
+        };
+    }
+
+    // Для Acrylic на Win10 передаётся настраиваемая альфа тинта, на Win11 интенсивность также регулируется CSS-слоем.
+    let acrylic_alpha = ((intensity * 96) / 100).clamp(10, 115) as u8;
     let acrylic_tint = if is_dark {
-        (18, 20, 26, 36)
+        (18, 20, 26, acrylic_alpha)
     } else {
-        (246, 248, 252, 48)
+        (246, 248, 252, acrylic_alpha.saturating_add(12))
     };
 
-    let result = match backdrop_index {
-        0 => window_vibrancy::apply_tabbed(window, Some(is_dark))
-            .or_else(|_| window_vibrancy::apply_acrylic(window, Some(fallback_tint))),
-        1 => window_vibrancy::apply_mica(window, Some(is_dark))
-            .or_else(|_| window_vibrancy::apply_acrylic(window, Some(fallback_tint))),
-        2 => window_vibrancy::apply_acrylic(window, Some(acrylic_tint)),
-        _ => return false,
-    };
-
-    match result {
+    match window_vibrancy::apply_acrylic(window, Some(acrylic_tint)) {
         Ok(()) => true,
         Err(err) => {
             warn!(
                 backdrop_index,
-                "Не удалось применить системный эффект окна: {err}"
+                "Не удалось применить системный эффект Acrylic: {err}"
             );
             false
         }
@@ -410,15 +444,48 @@ fn apply_backdrop_effect(
     window: &WebviewWindow,
     backdrop_index: i32,
     _prev_backdrop: Option<i32>,
+    _backdrop_intensity: i32,
     is_dark: bool,
 ) -> bool {
-    use window_vibrancy::NSVisualEffectMaterial;
+    use window_vibrancy::{LiquidGlassOptions, NSGlassEffectViewStyle, NSVisualEffectMaterial};
 
+    let _ = window_vibrancy::clear_liquid_glass(window);
     let _ = window_vibrancy::clear_vibrancy(window);
+
+    if backdrop_index == 6 {
+        let _ = window.set_background_color(Some(Color(0, 0, 0, 0)));
+        if window_vibrancy::apply_liquid_glass(
+            window,
+            LiquidGlassOptions::new(NSGlassEffectViewStyle::Regular),
+        )
+        .is_ok()
+        {
+            return true;
+        }
+        return match window_vibrancy::apply_vibrancy(
+            window,
+            NSVisualEffectMaterial::ContentBackground,
+            None,
+            None,
+        ) {
+            Ok(()) => true,
+            Err(err) => {
+                warn!(
+                    backdrop_index,
+                    "Не удалось применить Liquid Glass/ContentBackground: {err}"
+                );
+                let _ = window.set_background_color(Some(solid_color(is_dark)));
+                false
+            }
+        };
+    }
+
     let material = match backdrop_index {
         0 => NSVisualEffectMaterial::UnderWindowBackground,
         1 => NSVisualEffectMaterial::Sidebar,
         2 => NSVisualEffectMaterial::HudWindow,
+        4 => NSVisualEffectMaterial::Popover,
+        5 => NSVisualEffectMaterial::FullScreenUI,
         _ => {
             let _ = window.set_background_color(Some(solid_color(is_dark)));
             return false;
@@ -443,6 +510,7 @@ fn apply_backdrop_effect(
     window: &WebviewWindow,
     backdrop_index: i32,
     _prev_backdrop: Option<i32>,
+    _backdrop_intensity: i32,
     is_dark: bool,
 ) -> bool {
     #[cfg(target_os = "linux")]
@@ -512,7 +580,7 @@ fn attach_window_handlers(window: &WebviewWindow, app_handle: AppHandle, persist
                     if state.settings.snapshot().remember_window_size {
                         save_current_main_geometry(&app_handle);
                     }
-                    state.cancel_all_operations();
+                    state.operations.cancel_all_operations();
                     let _ = state.settings.save();
                 }
                 for (other_label, other_win) in app_handle.webview_windows() {

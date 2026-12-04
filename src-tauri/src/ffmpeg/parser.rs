@@ -145,7 +145,14 @@ pub fn parse_streams_json(json_output: &str) -> Vec<MediaStreamInfo> {
             height: json_u32(stream, "height"),
             channels: json_u32(stream, "channels"),
             language: json_tag(stream, "language").to_owned(),
-            filename: json_tag(stream, "filename").to_owned(),
+            filename: {
+                let raw = json_tag(stream, "filename");
+                if raw.is_empty() {
+                    json_tag(stream, "name").to_owned()
+                } else {
+                    raw.to_owned()
+                }
+            },
             title: json_tag(stream, "title").to_owned(),
         });
     }
@@ -186,6 +193,7 @@ pub fn resolve_extension(stream: &StreamDescriptor, pack_to_containers: bool) ->
         }
         "a" => audio_extension(&stream.codec, pack_to_containers),
         "s" => "mks",
+        "t" if stream.codec.eq_ignore_ascii_case("otf") => "otf",
         "t" => "ttf",
         _ => "mkv",
     }
@@ -233,9 +241,15 @@ pub(crate) fn json_str<'a>(val: &'a Value, key: &str) -> &'a str {
 }
 
 pub(crate) fn json_tag<'a>(val: &'a Value, tag_name: &str) -> &'a str {
-    val.get("tags")
-        .and_then(|tags| tags.get(tag_name))
-        .and_then(Value::as_str)
+    let Some(tags) = val.get("tags").and_then(Value::as_object) else {
+        return "";
+    };
+    if let Some(exact) = tags.get(tag_name).and_then(Value::as_str) {
+        return exact;
+    }
+    tags.iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case(tag_name))
+        .and_then(|(_, v)| v.as_str())
         .unwrap_or("")
 }
 

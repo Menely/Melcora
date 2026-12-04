@@ -23,6 +23,7 @@ jobs:
         run: |
           npm ci
           npm run check
+          npm run test:ui
           npm run build
       - uses: actions/upload-artifact@v4
         with:
@@ -75,11 +76,11 @@ jobs:
       - name: Форматирование, Clippy и тесты
         run: |
           cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
-          cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
-          cargo test --manifest-path src-tauri/Cargo.toml
+          cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+          cargo test --locked --manifest-path src-tauri/Cargo.toml
 
       - name: Сборка портативных бинарников Release
-        run: cargo build --manifest-path src-tauri/Cargo.toml --release --target ${{ matrix.target }}
+        run: cargo build --locked --manifest-path src-tauri/Cargo.toml --release --target ${{ matrix.target }}
 
       - name: Подготовка архива артефактов
         shell: bash

@@ -90,10 +90,14 @@ fn push_file_entry(path: &Path, out: &mut Vec<ScannedFileEntry>) {
 /// Очищает содержимое каталога временных файлов (сохраняя активный профиль `webview/`).
 #[tauri::command]
 pub async fn clear_temp_directory_cmd(state: State<'_, AppState>) -> Result<usize, String> {
+    let cleanup = state.operations.reserve_cleanup()?;
     let temp_dir = state.paths.temp_directory().to_path_buf();
-    tokio::task::spawn_blocking(move || clear_temp_directory_sync(&temp_dir))
-        .await
-        .map_err(|err| format!("Сбой фоновой очистки временных файлов: {err}"))?
+    tokio::task::spawn_blocking(move || {
+        let _cleanup = cleanup;
+        clear_temp_directory_sync(&temp_dir)
+    })
+    .await
+    .map_err(|err| format!("Сбой фоновой очистки временных файлов: {err}"))?
 }
 
 fn clear_temp_directory_sync(temp_dir: &Path) -> Result<usize, String> {

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { prefersReducedMotion } from "../lib/motion";
   import { fly } from "svelte/transition";
   import { portal } from "../lib/portal";
   import SvgIcon from "./SvgIcon.svelte";
@@ -16,6 +17,7 @@
     options = [],
     disabled = false,
     width = "148px",
+    onchange,
   }: {
     id?: string;
     ariaLabel?: string;
@@ -23,6 +25,7 @@
     options?: SelectOption[];
     disabled?: boolean;
     width?: string;
+    onchange?: (value: number) => void;
   } = $props();
 
   let isOpen = $state(false);
@@ -45,7 +48,7 @@
 
     const rect = triggerEl.getBoundingClientRect();
     const spaceBelow = window.innerHeight - rect.bottom;
-    const estimatedHeight = Math.min(224, options.length * 32 + 12);
+    const estimatedHeight = Math.min(320, options.length * 32 + 12);
     const upward = spaceBelow < estimatedHeight && rect.top > estimatedHeight;
     openUpward = upward;
 
@@ -73,6 +76,7 @@
     value = opt.value;
     isOpen = false;
     triggerEl?.focus();
+    onchange?.(opt.value);
   }
 
   function handleWindowPointerDown(event: PointerEvent) {
@@ -164,7 +168,7 @@
       style={menuStyle}
       role="listbox"
       aria-label={ariaLabel}
-      transition:fly={{ y: openUpward ? 4 : -4, duration: 150 }}
+      transition:fly={{ y: openUpward ? 4 : -4, duration: prefersReducedMotion() ? 0 : 150 }}
     >
       {#each options as opt, idx (opt.value)}
         {@const isSelected = opt.value === value}
@@ -238,7 +242,7 @@
 
   .select-menu {
     position: fixed;
-    max-height: 224px;
+    max-height: 320px;
     overflow-y: auto;
     padding: 5px;
     border-radius: 14px;
@@ -249,8 +253,13 @@
     flex-direction: column;
     gap: 2px;
     z-index: 200;
-    scrollbar-width: thin;
-    scrollbar-color: var(--border-strong) transparent;
+    scrollbar-width: none;
+  }
+
+  .select-menu::-webkit-scrollbar {
+    width: 0;
+    height: 0;
+    display: none;
   }
 
   .select-option {

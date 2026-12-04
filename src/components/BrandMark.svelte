@@ -29,10 +29,31 @@
   brandInstanceCounter += 1;
   const uid = `melcora-brand-${brandInstanceCounter}`;
   const clipId = `${uid}-clip`;
-  const waveBlurId = `${uid}-wave-blur`;
-  const sheenBlurId = `${uid}-sheen-blur`;
-  const revealMaskId = `${uid}-reveal-mask`;
+  const markClipId = `${uid}-mark-clip`;
+  const textClipId = `${uid}-text-clip`;
+  const coralTideGradId = `${uid}-coral-tide-grad`;
+  const sparkGradId = `${uid}-spark-grad`;
   const sheenGradId = `${uid}-sheen-grad`;
+
+  // Каскад задержек лёгкой прорисовки контура для букв `elcora`: [o, e, l, c, a, r].
+  const WORDMARK_LETTER_DELAYS_MS = [165, 65, 95, 130, 215, 190];
+
+  // Волна-прилив для кораллового импульса (гребни y=20..185, тело до y=1260, скользит влево).
+  const CORAL_WAVE_PATH =
+    "M -400,115 C -80,10 240,200 560,95 C 880,-10 1200,205 1520,90 C 1840,-15 2160,195 2480,100 C 2800,5 3120,200 3440,85 C 3760,-15 4080,205 4400,95 C 4720,-5 5040,195 5360,90 C 5680,-10 6000,200 6320,95 C 6520,30 6680,65 6800,115 L 6800,1260 L -400,1260 Z";
+
+  // Контр-волна основной заливки (другой шаг гребней y=20..190, тело до y=1280, скользит вправо).
+  const REVEAL_WAVE_PATH =
+    "M -400,120 C -40,210 320,-5 680,105 C 1040,215 1400,-10 1760,100 C 2120,210 2480,0 2840,110 C 3200,220 3560,-10 3920,95 C 4280,205 4640,-5 5000,110 C 5360,215 5720,0 6080,105 C 6380,190 6620,60 6800,120 L 6800,1280 L -400,1280 Z";
+
+  // Плавные восходящие капли света внутри букв.
+  const RISE_SPARKS = [
+    { cx: 480, r: 68, delayMs: 160, durMs: 880, driftX: "32px" },
+    { cx: 1380, r: 56, delayMs: 240, durMs: 840, driftX: "-26px" },
+    { cx: 1760, r: 62, delayMs: 300, durMs: 900, driftX: "22px" },
+    { cx: 2680, r: 60, delayMs: 340, durMs: 850, driftX: "28px" },
+    { cx: 3650, r: 64, delayMs: 380, durMs: 870, driftX: "-24px" },
+  ];
 
   const MARK_PATH =
     "M324.32,486.6l-69.9,131.12c-16.4,30.76-34.84,58.82-60.23,82.01-41.45,37.85-102.25,42.47-145.03,5.73-21.33-18.32-34.2-43.15-41.37-70.62-23.67-90.78,14.9-244.6,54.28-334.98,31.25-71.73,91.42-143.67,165.82-165.92,53.03-15.86,106.98-1.09,147.94,34.82l43.76,44.1,60.83,68.52c21.82,24.58,60.28,32.36,87.41,11.73,9.6-7.3,21.9-18.72,28.81-28.41l75.03-105.23C721.7,89.3,791.89,10.56,879,1.23c67.07-7.18,126.14,32.15,146.1,95.23,12.96,40.96,12.15,81.9,7.77,125.03l-21.32,210.36-19.68,163.42c-3.42,28.37-14.5,56.09-27.76,80.19-17.66,32.1-48.88,51.11-80.79,54.48-37.75,3.99-73.57-8.94-97.79-37.89-16.75-20.03-31.26-43.1-40.85-67.58l-45.98-117.32c-5.46-13.92-21.69-33.39-39.59-29.37-23.49,5.28-44.78,24.39-62.86,40.36l-37.95,33.51c-13.31,11.75-26.48,20.63-43.55,20.17-16.49-.45-28.83-9.76-41.86-21.97l-26.15-24.53-50.51-48.22c-20.02-19.11-57.15-18.2-71.92,9.49Z";
@@ -63,7 +84,7 @@
     }
     const timer = window.setTimeout(() => {
       drawCompleted = true;
-    }, 2100);
+    }, 1680);
     return () => window.clearTimeout(timer);
   });
 </script>
@@ -81,7 +102,15 @@
   >
     {#if showDrawLayers}
       <defs>
-        <!-- Обрезка только для временного контура и блика; сама заливка остаётся чистым вектором без clipPath -->
+        <!-- Статические обрезки вместо масок для плавного 60/120fps GPU-композитинга -->
+        <clipPath id={markClipId}>
+          <path d={WORDMARK_MARK_PATH} />
+        </clipPath>
+        <clipPath id={textClipId}>
+          {#each WORDMARK_TEXT_PATHS as d}
+            <path {d} />
+          {/each}
+        </clipPath>
         <clipPath id={clipId}>
           {#each WORDMARK_TEXT_PATHS as d}
             <path {d} />
@@ -89,73 +118,104 @@
           <path d={WORDMARK_MARK_PATH} />
         </clipPath>
 
-        <!-- Мягкое растушёванное размытие края для плавной волновой кривой и блика -->
-        <filter
-          id={waveBlurId}
-          filterUnits="userSpaceOnUse"
-          x="-750"
-          y="750"
-          width="5500"
-          height="2400"
+        <!-- Мягкий персиково-коралловый гребень волны, переходящий в плотный #FF5126 -->
+        <linearGradient
+          id={coralTideGradId}
+          gradientUnits="userSpaceOnUse"
+          x1="0"
+          y1="10"
+          x2="0"
+          y2="265"
+          spreadMethod="pad"
         >
-          <feGaussianBlur stdDeviation="34" />
-        </filter>
-        <filter
-          id={sheenBlurId}
-          filterUnits="userSpaceOnUse"
-          x="-2250"
-          y="-320"
-          width="2050"
-          height="1400"
-        >
-          <feGaussianBlur stdDeviation="38" />
-        </filter>
+          <stop offset="0%" stop-color="#FFE6D9" stop-opacity="0.12" />
+          <stop offset="28%" stop-color="#FFB290" stop-opacity="0.88" />
+          <stop offset="62%" stop-color="#FF7643" stop-opacity="1" />
+          <stop offset="100%" stop-color="#FF5126" stop-opacity="1" />
+        </linearGradient>
 
-        <!-- Органичная S-образная волна вместо прямой полосы для плавного заполнения цветом -->
-        <mask id={revealMaskId} maskUnits="userSpaceOnUse" x="-300" y="-200" width="4600" height="1200">
-          <g class="reveal-wave">
-            <path
-              d="M -550,1080 C 180,950 920,1290 1680,1270 C 2420,1250 2960,970 3640,1040 C 4020,1080 4300,1170 4550,1130 L 4550,2850 L -550,2850 Z"
-              fill="#ffffff"
-              filter="url(#{waveBlurId})"
-            />
-          </g>
-        </mask>
+        <!-- Свечение всплывающих капель энергии внутри букв -->
+        <radialGradient id={sparkGradId} cx="50%" cy="50%" r="50%">
+          <stop offset="0%" stop-color="#FFE6DA" stop-opacity="0.92" />
+          <stop offset="48%" stop-color="#FF784E" stop-opacity="0.6" />
+          <stop offset="100%" stop-color="#FF5126" stop-opacity="0" />
+        </radialGradient>
 
-        <!-- Мягкий световой градиент для изогнутой волны блика -->
-        <linearGradient id={sheenGradId} x1="0" y1="0.1" x2="1" y2="0.25">
-          <stop offset="0%" stop-color="#ffffff" stop-opacity="0" />
-          <stop offset="30%" stop-color="#ffffff" stop-opacity="0.16" />
-          <stop offset="50%" stop-color="#ffffff" stop-opacity="0.40" />
-          <stop offset="70%" stop-color="#ffffff" stop-opacity="0.16" />
-          <stop offset="100%" stop-color="#ffffff" stop-opacity="0" />
+        <!-- Мягкий световой градиент для восходящего блика -->
+        <linearGradient id={sheenGradId} x1="0" y1="1" x2="0.08" y2="0">
+          <stop offset="0%" stop-color="#FFF2EB" stop-opacity="0" />
+          <stop offset="28%" stop-color="#FFF2EB" stop-opacity="0.14" />
+          <stop offset="50%" stop-color="#FFFFFF" stop-opacity="0.36" />
+          <stop offset="72%" stop-color="#FFF2EB" stop-opacity="0.14" />
+          <stop offset="100%" stop-color="#FFF2EB" stop-opacity="0" />
         </linearGradient>
       </defs>
 
-      <!-- Слой проявления заливки без clipPath, чтобы Skia не отключала сглаживание краёв букв -->
-      <g mask="url(#{revealMaskId})">
-        <g fill="currentColor">
-          {#each WORDMARK_TEXT_PATHS as d}
-            <path {d} />
-          {/each}
+      <!-- Буква-волна M: коралловый прилив и финальное коралловое заполнение снизу вверх -->
+      <g clip-path="url(#{markClipId})">
+        <g class="tide-rise coral-rise">
+          <g class="tide-slide coral-slide">
+            <path d={CORAL_WAVE_PATH} fill="url(#{coralTideGradId})" />
+          </g>
         </g>
-        <path fill="#FF5126" d={WORDMARK_MARK_PATH} />
+        <g class="tide-rise reveal-rise">
+          <g class="tide-slide reveal-slide">
+            <path d={REVEAL_WAVE_PATH} fill="#FF5126" />
+          </g>
+        </g>
+      </g>
+
+      <!-- Буквы elcora: авангардная коралловая волна + основная волна currentColor в противофазе -->
+      <g clip-path="url(#{textClipId})">
+        <g class="tide-rise coral-rise">
+          <g class="tide-slide coral-slide">
+            <path d={CORAL_WAVE_PATH} fill="url(#{coralTideGradId})" />
+          </g>
+        </g>
+        <g class="tide-rise reveal-rise">
+          <g class="tide-slide reveal-slide">
+            <path d={REVEAL_WAVE_PATH} fill="currentColor" />
+          </g>
+        </g>
       </g>
 
       <g clip-path="url(#{clipId})">
-        <!-- Изогнутая волна света поверх букв в момент окрашивания -->
+        <!-- Плавные восходящие капли света -->
+        <g class="rise-sparks">
+          {#each RISE_SPARKS as spark}
+            <g
+              class="spark-rise"
+              style="--spark-delay: {spark.delayMs}ms; --spark-dur: {spark.durMs}ms; --spark-drift: {spark.driftX};"
+            >
+              <circle
+                cx={spark.cx}
+                cy="0"
+                r={spark.r}
+                fill="url(#{sparkGradId})"
+                class="spark-fade"
+                style="--spark-delay: {spark.delayMs}ms; --spark-dur: {spark.durMs}ms;"
+              />
+            </g>
+          {/each}
+        </g>
+
+        <!-- Восходящий наклонный блик снизу вверх по завершении заливки -->
         <g class="sheen-beam" onanimationend={() => (drawCompleted = true)}>
           <path
-            d="M -820,-160 C -420,160 -1160,520 -680,900 L -1580,900 C -2060,520 -1320,160 -1720,-160 Z"
+            d="M -300,260 L 4300,-120 L 4300,140 L -300,520 Z"
             fill="url(#{sheenGradId})"
-            filter="url(#{sheenBlurId})"
           />
         </g>
 
-        <!-- Точный внутренний контур: внешняя половина обрезана clipPath, размер букв остаётся 1:1 -->
+        <!-- Лёгкая прорисовка контура букв на старте перед наполнением -->
         <g fill="none" stroke="currentColor">
-          {#each WORDMARK_TEXT_PATHS as d}
-            <path {d} class="draw-letter" pathLength="100" />
+          {#each WORDMARK_TEXT_PATHS as d, idx}
+            <path
+              {d}
+              class="draw-letter"
+              style="--letter-delay: {WORDMARK_LETTER_DELAYS_MS[idx] ?? 140}ms;"
+              pathLength="100"
+            />
           {/each}
         </g>
         <path
@@ -163,6 +223,7 @@
           stroke="#FF5126"
           d={WORDMARK_MARK_PATH}
           class="draw-letter"
+          style="--letter-delay: 35ms;"
           pathLength="100"
         />
       </g>
@@ -197,28 +258,69 @@
   }
 
   .animate-draw .draw-letter {
-    stroke-width: 24;
+    stroke-width: 18;
     stroke-linecap: round;
     stroke-linejoin: round;
     stroke-dasharray: 102;
     stroke-dashoffset: 102;
     stroke-opacity: 0;
-    animation: melcora-stroke-draw 1850ms cubic-bezier(0.22, 0.78, 0.26, 1) 80ms forwards;
+    animation:
+      melcora-stroke-draw 880ms cubic-bezier(0.22, 1, 0.36, 1) var(--letter-delay, 50ms) forwards,
+      melcora-stroke-fade 520ms ease-out 560ms forwards;
   }
 
-  .animate-draw .reveal-wave {
-    transform: translate(-220px, 0);
-    animation: melcora-color-rise 1040ms cubic-bezier(0.22, 1, 0.36, 1) 660ms forwards;
+  .animate-draw .tide-rise,
+  .animate-draw .tide-slide,
+  .animate-draw .spark-rise,
+  .animate-draw .sheen-beam {
+    will-change: transform;
+  }
+
+  .animate-draw .coral-rise {
+    transform: translate3d(0, 760px, 0);
+    animation: melcora-tide-rise 980ms cubic-bezier(0.22, 0.88, 0.34, 1) 110ms forwards;
+  }
+
+  .animate-draw .coral-slide {
+    transform: translate3d(0, 0, 0);
+    animation: melcora-slide-left 1060ms cubic-bezier(0.37, 0, 0.63, 1) 110ms forwards;
+  }
+
+  .animate-draw .reveal-rise {
+    transform: translate3d(0, 760px, 0);
+    animation: melcora-tide-rise-reveal 1020ms cubic-bezier(0.22, 0.86, 0.34, 1) 250ms forwards;
+  }
+
+  .animate-draw .reveal-slide {
+    transform: translate3d(-2400px, 0, 0);
+    animation: melcora-slide-right 1080ms cubic-bezier(0.32, 0.05, 0.25, 1) 250ms forwards;
+  }
+
+  .animate-draw .spark-rise {
+    transform: translate3d(0, 800px, 0);
+    animation: melcora-spark-rise var(--spark-dur, 860ms) cubic-bezier(0.22, 0.85, 0.36, 1)
+      var(--spark-delay, 180ms) forwards;
+  }
+
+  .animate-draw .spark-fade {
+    opacity: 0;
+    will-change: opacity;
+    animation: melcora-spark-fade var(--spark-dur, 860ms) ease-in-out
+      var(--spark-delay, 180ms) forwards;
   }
 
   .animate-draw .sheen-beam {
-    opacity: 0;
-    transform: translateX(0);
-    animation: melcora-sheen-sweep 1160ms cubic-bezier(0.22, 1, 0.36, 1) 800ms forwards;
+    transform: translate3d(0, 880px, 0);
+    animation: melcora-sheen-rise 680ms cubic-bezier(0.25, 0.9, 0.35, 1) 820ms forwards;
   }
 
   .animate-draw.paused .draw-letter,
-  .animate-draw.paused .reveal-wave,
+  .animate-draw.paused .coral-rise,
+  .animate-draw.paused .coral-slide,
+  .animate-draw.paused .reveal-rise,
+  .animate-draw.paused .reveal-slide,
+  .animate-draw.paused .spark-rise,
+  .animate-draw.paused .spark-fade,
   .animate-draw.paused .sheen-beam {
     animation-play-state: paused;
   }
@@ -226,44 +328,84 @@
   @keyframes melcora-stroke-draw {
     0% {
       stroke-dashoffset: 102;
-      stroke-opacity: 0;
-    }
-    10% {
-      stroke-opacity: 0.96;
-    }
-    72% {
-      stroke-dashoffset: 0;
-      stroke-opacity: 0.9;
     }
     100% {
       stroke-dashoffset: 0;
+    }
+  }
+
+  @keyframes melcora-stroke-fade {
+    0% {
+      stroke-opacity: 0.78;
+    }
+    100% {
       stroke-opacity: 0;
     }
   }
 
-  @keyframes melcora-color-rise {
-    from {
-      transform: translate(-220px, 0);
+  @keyframes melcora-tide-rise {
+    0% {
+      transform: translate3d(0, 760px, 0);
     }
-    to {
-      transform: translate(220px, -1500px);
+    100% {
+      transform: translate3d(0, -210px, 0);
     }
   }
 
-  @keyframes melcora-sheen-sweep {
+  @keyframes melcora-tide-rise-reveal {
+    0% {
+      transform: translate3d(0, 760px, 0);
+    }
+    100% {
+      transform: translate3d(0, -220px, 0);
+    }
+  }
+
+  @keyframes melcora-slide-left {
+    0% {
+      transform: translate3d(0, 0, 0);
+    }
+    100% {
+      transform: translate3d(-2400px, 0, 0);
+    }
+  }
+
+  @keyframes melcora-slide-right {
+    0% {
+      transform: translate3d(-2400px, 0, 0);
+    }
+    100% {
+      transform: translate3d(0, 0, 0);
+    }
+  }
+
+  @keyframes melcora-spark-rise {
+    0% {
+      transform: translate3d(0, 800px, 0);
+    }
+    100% {
+      transform: translate3d(var(--spark-drift, 24px), -140px, 0);
+    }
+  }
+
+  @keyframes melcora-spark-fade {
     0% {
       opacity: 0;
-      transform: translateX(0);
     }
-    24% {
-      opacity: 0.92;
-    }
-    76% {
-      opacity: 0.7;
+    35% {
+      opacity: 0.78;
     }
     100% {
       opacity: 0;
-      transform: translateX(6250px);
+    }
+  }
+
+  @keyframes melcora-sheen-rise {
+    0% {
+      transform: translate3d(0, 880px, 0);
+    }
+    100% {
+      transform: translate3d(0, -760px, 0);
     }
   }
 
@@ -274,11 +416,28 @@
       stroke-opacity: 0;
     }
 
-    .animate-draw .reveal-wave {
+    .animate-draw .coral-rise {
       animation: none;
-      transform: translate(220px, -1500px);
+      transform: translate3d(0, -210px, 0);
     }
 
+    .animate-draw .reveal-rise {
+      animation: none;
+      transform: translate3d(0, -220px, 0);
+    }
+
+    .animate-draw .coral-slide {
+      animation: none;
+      transform: translate3d(-2400px, 0, 0);
+    }
+
+    .animate-draw .reveal-slide {
+      animation: none;
+      transform: translate3d(0, 0, 0);
+    }
+
+    .animate-draw .spark-rise,
+    .animate-draw .spark-fade,
     .animate-draw .sheen-beam {
       animation: none;
       opacity: 0;

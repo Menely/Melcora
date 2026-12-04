@@ -1,6 +1,7 @@
 //! Авторизация, шифрование секретов (`AES-256-GCM` / `DPAPI`) и хранилище пресетов.
 
 pub mod crypto;
+pub(crate) mod secret_file;
 pub mod store;
 
 pub use store::AuthStore;

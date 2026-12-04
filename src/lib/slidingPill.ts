@@ -1,3 +1,4 @@
+import { prefersReducedMotion } from "./motion";
 import type { Action } from "svelte/action";
 
 export interface SlidingPillOptions {
@@ -8,16 +9,12 @@ export interface SlidingPillOptions {
 
 /**
  * Добавляет скользящий акцентный индикатор под активную вкладку внутри контейнера
- * (`segmented` или `tabs-strip`) без лишних обёрток и привязок к внешнему DOM.
+ * (`segmented` или `tabs-strip`) без лишних обёрток и искажений от CSS transform.
  */
 export const slidingPill: Action<HTMLElement, string | number | boolean | SlidingPillOptions> = (
   node,
   initialParam,
 ) => {
-  const prefersReduced =
-    typeof window !== "undefined" &&
-    window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-
   const opts = (param: string | number | boolean | SlidingPillOptions): SlidingPillOptions =>
     typeof param === "object" && param !== null ? param : { key: param };
 
@@ -30,27 +27,57 @@ export const slidingPill: Action<HTMLElement, string | number | boolean | Slidin
   node.prepend(slider);
 
   let hasMeasured = false;
+  let observedActiveEl: HTMLElement | null = null;
+  let rafId = 0;
+
+  const ro =
+    typeof ResizeObserver !== "undefined"
+      ? new ResizeObserver(() => sync(true))
+      : null;
+  ro?.observe(node);
 
   const sync = (instant = false) => {
     const activeSelector = current.selector ?? ".seg-btn.active";
     const activeEl = node.querySelector<HTMLElement>(activeSelector);
     if (!activeEl) {
+      if (observedActiveEl) {
+        ro?.unobserve(observedActiveEl);
+        observedActiveEl = null;
+      }
       slider.style.opacity = "0";
       return;
     }
 
-    const hostRect = node.getBoundingClientRect();
-    const elRect = activeEl.getBoundingClientRect();
-    if (hostRect.width <= 0 || elRect.width <= 0) {
+    if (observedActiveEl !== activeEl) {
+      if (observedActiveEl) ro?.unobserve(observedActiveEl);
+      observedActiveEl = activeEl;
+      ro?.observe(activeEl);
+    }
+
+    // offsetLeft/offsetWidth игнорируют CSS transform (scale/fly), поэтому позиция слайдера не сбивается.
+    let x: number;
+    let width: number;
+    if (activeEl.offsetParent === node) {
+      x = activeEl.offsetLeft - node.clientLeft;
+      width = activeEl.offsetWidth;
+    } else {
+      const hostRect = node.getBoundingClientRect();
+      const elRect = activeEl.getBoundingClientRect();
+      if (hostRect.width <= 0 || elRect.width <= 0) {
+        slider.style.opacity = "0";
+        return;
+      }
+      const borderLeft = Number.parseFloat(getComputedStyle(node).borderLeftWidth) || 0;
+      x = elRect.left - hostRect.left - borderLeft + node.scrollLeft;
+      width = elRect.width;
+    }
+
+    if (width <= 0) {
       slider.style.opacity = "0";
       return;
     }
 
-    const borderLeft = Number.parseFloat(getComputedStyle(node).borderLeftWidth) || 0;
-    const x = elRect.left - hostRect.left - borderLeft + node.scrollLeft;
-    const width = elRect.width;
-
-    if (!hasMeasured || instant || prefersReduced) {
+    if (!hasMeasured || instant || prefersReducedMotion()) {
       slider.style.transition = "none";
     } else {
       slider.style.transition = "";
@@ -68,20 +95,22 @@ export const slidingPill: Action<HTMLElement, string | number | boolean | Slidin
     }
   };
 
-  requestAnimationFrame(() => sync(true));
+  const scheduleSync = (instant = false) => {
+    if (rafId) cancelAnimationFrame(rafId);
+    rafId = requestAnimationFrame(() => {
+      rafId = 0;
+      sync(instant);
+    });
+  };
+
+  scheduleSync(true);
   if (typeof document !== "undefined" && "fonts" in document) {
     document.fonts.ready.then(() => sync(true)).catch(() => {});
   }
 
-  const ro =
-    typeof ResizeObserver !== "undefined"
-      ? new ResizeObserver(() => sync(true))
-      : null;
-  ro?.observe(node);
-
   const mo =
     typeof MutationObserver !== "undefined"
-      ? new MutationObserver(() => requestAnimationFrame(() => sync(false)))
+      ? new MutationObserver(() => scheduleSync(false))
       : null;
   mo?.observe(node, {
     childList: true,
@@ -93,9 +122,10 @@ export const slidingPill: Action<HTMLElement, string | number | boolean | Slidin
   return {
     update(nextParam) {
       current = opts(nextParam);
-      requestAnimationFrame(() => sync(false));
+      scheduleSync(false);
     },
     destroy() {
+      if (rafId) cancelAnimationFrame(rafId);
       ro?.disconnect();
       mo?.disconnect();
       slider.remove();

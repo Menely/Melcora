@@ -75,7 +75,7 @@ impl MediaProbe for FfprobeMediaProbe {
 
         let result = self
             .process_runner
-            .run(req, cancellation_token, None)
+            .run_structured(req, cancellation_token)
             .await
             .map_err(|err| {
                 error!(error = %err, path = %file_path.display(), "Ошибка запуска ffprobe");

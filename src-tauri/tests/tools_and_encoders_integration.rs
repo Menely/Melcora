@@ -104,7 +104,7 @@ fn tool_locator_discovers_tools_upward_and_prioritizes_a_ffmpeg() {
 #[test]
 fn crypto_decrypts_real_csharp_v2_fixture_and_roundtrips() {
     let dir = fixtures_dir();
-    let auth_json_path = dir.join("auth_data.json");
+    let auth_json_path = dir.join("auth_presets_sample.json");
     let key_path = dir.join("auth_data_key.txt");
 
     let json_text = fs::read_to_string(&auth_json_path).ok();

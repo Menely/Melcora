@@ -116,6 +116,7 @@
     suffixDocument = $bindable("_conv"),
     useSuffixImage = $bindable(false),
     suffixImage = $bindable("_conv"),
+    saveAlongsideOriginal = $bindable(false),
   }: {
     activeCategory?: number;
     hasQaac?: boolean;
@@ -155,6 +156,7 @@
     suffixDocument?: string;
     useSuffixImage?: boolean;
     suffixImage?: string;
+    saveAlongsideOriginal?: boolean;
   } = $props();
 
   let categoryTitle = $derived.by(() => {
@@ -549,6 +551,24 @@
           </div>
         {/if}
       {:else}
+        <div class="gen-section">
+          <div class="cfg-row">
+            <span
+              class="cat-cell"
+              title="Сохранять каждый итоговый файл в папку, где находится его оригинал"
+            >
+              <SvgIcon name="Folder" size={14} strokeWidth={2} />
+              <span>Сохранять рядом с оригиналом</span>
+            </span>
+            <label class="switch" title="Сохранять каждый файл в папку его оригинала">
+              <input type="checkbox" bind:checked={saveAlongsideOriginal} {disabled} />
+              <span class="switch-track"></span>
+            </label>
+          </div>
+        </div>
+
+        <div class="cfg-divider"></div>
+
         <div class="gen-section">
           <div class="gen-head">
             <span class="gen-title">Одновременно файлов</span>

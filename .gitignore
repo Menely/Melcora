@@ -2,7 +2,6 @@
 /target/
 /src-tauri/target/
 /src-tauri/gen/
-Cargo.lock
 **/*.rs.bk
 
 # Сборка и зависимости UI (Svelte + Vite)
@@ -49,3 +48,4 @@ PROJECT_STATE.md
 AGENTS.md
 skills-lock.json
 Portable-Melcora/
+docs

@@ -38,9 +38,12 @@ export function normalizePathKey(path: string, osFamily = "windows"): string {
   return osFamily === "windows" ? path.toLowerCase() : path;
 }
 
-export async function pickFilesDialog(filters?: { name: string; extensions: string[] }[]): Promise<string[]> {
+export async function pickFilesDialog(
+  filters?: { name: string; extensions: string[] }[],
+  multiple = true,
+): Promise<string[]> {
   const result = await open({
-    multiple: true,
+    multiple,
     directory: false,
     filters,
   });
@@ -57,20 +60,68 @@ export async function pickDirectoryDialog(): Promise<string | null> {
   return Array.isArray(result) ? (result[0] ?? null) : result;
 }
 
+function cloneSettings(settings: AppSettings): AppSettings {
+  return JSON.parse(JSON.stringify(settings)) as AppSettings;
+}
+
+let settingsBaseline: AppSettings | undefined;
+let settingsSaveTail: Promise<unknown> = Promise.resolve();
+const activeOperations = new Map<string, Set<string>>();
+
+/** Связывает запрос и команды управления с одним запуском в текущем окне. */
+async function runOperation<T>(key: string, command: string, args: Record<string, unknown>): Promise<T> {
+  const operationId = crypto.randomUUID();
+  const active = activeOperations.get(key) ?? new Set<string>();
+  activeOperations.set(key, active);
+  active.add(operationId);
+  try { return await invoke<T>(command, { ...args, operationId }); }
+  finally { active.delete(operationId); if (active.size === 0) activeOperations.delete(key); }
+}
+
+async function controlOperation(command: string, key: string): Promise<boolean> {
+  const ids = [...(activeOperations.get(key) ?? [])];
+  const results = await Promise.all(ids.map(operationId => invoke<boolean>(command, { key, operationId })));
+  return results.some(Boolean);
+}
+
+/** Обновляет базовый снимок после события другого окна. */
+export function acceptSettingsSnapshot(settings: AppSettings): void {
+  settingsBaseline = cloneSettings(settings);
+}
+
 export const api = {
-  getBootstrapState: () => invoke<BootstrapState>("get_bootstrap_state_cmd"),
-  saveSettings: (settings: AppSettings) =>
-    invoke<[AppSettings, boolean]>("save_settings_cmd", { settings }),
-  applyAppearance: (themeIndex: number, backdropIndex: number) =>
-    invoke<boolean>("apply_appearance_cmd", { themeIndex, backdropIndex }),
+  getBootstrapState: async () => {
+    const state = await invoke<BootstrapState>("get_bootstrap_state_cmd");
+    settingsBaseline = cloneSettings(state.settings);
+    return state;
+  },
+  saveSettings: (settings: AppSettings) => {
+    const baseSettings = settingsBaseline ? cloneSettings(settingsBaseline) : undefined;
+    const draft = cloneSettings(settings);
+    const task = settingsSaveTail.then(async () => {
+      const next = { ...settingsBaseline } as AppSettings;
+      for (const key of Object.keys(draft) as (keyof AppSettings)[]) {
+        if (!baseSettings || JSON.stringify(draft[key]) !== JSON.stringify(baseSettings[key])) {
+          Object.assign(next, { [key]: draft[key] });
+        }
+      }
+      const result = await invoke<[AppSettings, boolean]>("save_settings_cmd", { settings: next, baseSettings: settingsBaseline });
+      acceptSettingsSnapshot(result[0]);
+      return result;
+    });
+    settingsSaveTail = task.catch(() => {});
+    return task;
+  },
+  applyAppearance: (themeIndex: number, backdropIndex: number, backdropIntensity?: number) =>
+    invoke<boolean>("apply_appearance_cmd", { themeIndex, backdropIndex, backdropIntensity }),
   getLogsHistory: () => invoke<LogEntry[]>("get_logs_history_cmd"),
   getStatistics: () => invoke<StatisticsData>("get_statistics_cmd"),
   registerToolLaunch: (tag?: string) =>
     invoke<void>("register_tool_launch_cmd", { tag: tag ?? null }),
   resetStatistics: () => invoke<StatisticsData>("reset_statistics_cmd"),
-  pauseOperation: (key: string) => invoke<boolean>("pause_operation_cmd", { key }),
-  resumeOperation: (key: string) => invoke<boolean>("resume_operation_cmd", { key }),
-  cancelOperation: (key: string) => invoke<boolean>("cancel_operation_cmd", { key }),
+  pauseOperation: (key: string) => controlOperation("pause_operation_cmd", key),
+  resumeOperation: (key: string) => controlOperation("resume_operation_cmd", key),
+  cancelOperation: (key: string) => controlOperation("cancel_operation_cmd", key),
   scanPathsForFiles: (paths: string[]) => invoke<ScannedFileEntry[]>("scan_paths_for_files_cmd", { paths }),
   clearTempDirectory: () => invoke<number>("clear_temp_directory_cmd"),
   openPathInShell: (path: string, revealFile = false) =>
@@ -89,10 +140,10 @@ export const api = {
   windowClose: (windowLabel: string) => invoke<void>("window_close_cmd", { windowLabel }),
 
   startConversion: (files: string[], options: ConversionOptions) =>
-    invoke<ConversionResult[]>("start_conversion_cmd", { files, options }),
+    runOperation<ConversionResult[]>("converter", "start_conversion_cmd", { files, options }),
 
   probeExtractorFile: (filePath: string) =>
-    invoke<ProbedExtractorFile>("probe_extractor_file_cmd", { filePath }),
+    runOperation<ProbedExtractorFile>("extractor-probe", "probe_extractor_file_cmd", { filePath }),
   applyExtractorFilters: (
     nodes: ExtractorTreeNode[],
     rules: FilterRuleInput[],
@@ -105,8 +156,18 @@ export const api = {
       flags,
       targetCategory,
     }),
-  startExtraction: (nodes: ExtractorTreeNode[], outputDirectory: string, flags: ExtractionFlags) =>
-    invoke<ExtractionResult[]>("start_extraction_cmd", { nodes, outputDirectory, flags }),
+  startExtraction: (
+    nodes: ExtractorTreeNode[],
+    outputDirectory: string,
+    flags: ExtractionFlags,
+    saveAlongsideOriginal?: boolean,
+  ) =>
+    runOperation<ExtractionResult[]>("extractor", "start_extraction_cmd", {
+      nodes,
+      outputDirectory,
+      flags,
+      saveAlongsideOriginal: Boolean(saveAlongsideOriginal),
+    }),
 
   analyzeDownloadUrl: (
     url: string,
@@ -114,7 +175,7 @@ export const api = {
     useBrowserCookies: boolean,
     selectedBrowserIndex: number,
   ) =>
-    invoke<AnalyzedDownloadPayload>("analyze_download_url_cmd", {
+    runOperation<AnalyzedDownloadPayload>("downloader-analyze", "analyze_download_url_cmd", {
       url,
       isAuthEnabled,
       useBrowserCookies,
@@ -134,7 +195,7 @@ export const api = {
     isAuthEnabled: boolean;
     useBrowserCookies: boolean;
     selectedBrowserIndex: number;
-  }) => invoke<void>("start_download_cmd", { request }),
+  }) => runOperation<void>("downloader", "start_download_cmd", { request }),
   getAuthState: () => invoke<AuthStateDto>("get_auth_state_cmd"),
   saveAuthState: (payload: AuthStateDto) => invoke<void>("save_auth_state_cmd", { payload }),
   formatDownloadSummary: (
@@ -152,9 +213,16 @@ export const api = {
 
   analyzeMediaInfo: (filePath: string) =>
     invoke<MediaInfoDetails>("analyze_media_info_cmd", { filePath }),
+
+  setBackdropImage: (sourcePath: string) =>
+    invoke<[AppSettings, string]>("set_backdrop_image_cmd", { sourcePath }),
+  getBackdropImageData: () => invoke<string | null>("get_backdrop_image_data_cmd"),
+  clearBackdropImage: () => invoke<AppSettings>("clear_backdrop_image_cmd"),
 };
 
 export const events = {
+  onSettingsChanged: (cb: (settings: AppSettings) => void): Promise<UnlistenFn> =>
+    listen<AppSettings>("melcora://settings-changed", (event) => cb(event.payload)),
   onLogEntry: (cb: (entry: LogEntry) => void): Promise<UnlistenFn> =>
     listen<LogEntry>("melcora://log-entry", (e) => cb(e.payload)),
   onFileDrop: (cb: (payload: NativeFileDropPayload) => void): Promise<UnlistenFn> =>
@@ -167,6 +235,8 @@ export const events = {
     listen<ExtractionProgress>("melcora://extraction-progress", (e) => cb(e.payload)),
   onDownloadProgress: (cb: (progress: DownloadProgress) => void): Promise<UnlistenFn> =>
     listen<DownloadProgress>("melcora://download-progress", (e) => cb(e.payload)),
+  onBackdropImageChanged: (cb: (payload: unknown) => void): Promise<UnlistenFn> =>
+    listen("melcora://backdrop-image-changed", (e) => cb(e.payload)),
 };
 
 export function subscribeSafe<T>(

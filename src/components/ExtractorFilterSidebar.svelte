@@ -1,8 +1,12 @@
 <script lang="ts">
+  import { fly } from "svelte/transition";
   import SvgIcon from "./SvgIcon.svelte";
+  import { prefersReducedMotion } from "../lib/motion";
+  import { portal } from "../lib/portal";
   import type { FilterRuleInput, FilterRuleMap } from "../lib/types";
 
   let {
+    activeTab = "tracks",
     availableOptions = {},
     selectedRules = [],
     extractVideo = $bindable(true),
@@ -11,12 +15,14 @@
     extractFonts = $bindable(true),
     packToContainers = $bindable(false),
     createSubfolder = $bindable(true),
+    saveAlongsideOriginal = $bindable(false),
     disabled = false,
     onTypeFlagChange = () => {},
     onOptionFlagChange = () => {},
     onToggleRule = (_trackType: string, _property: string, _value: string) => {},
     onResetFilters = () => {},
   }: {
+    activeTab?: "tracks" | "special";
     availableOptions?: FilterRuleMap;
     selectedRules?: FilterRuleInput[];
     extractVideo?: boolean;
@@ -25,6 +31,7 @@
     extractFonts?: boolean;
     packToContainers?: boolean;
     createSubfolder?: boolean;
+    saveAlongsideOriginal?: boolean;
     disabled?: boolean;
     onTypeFlagChange?: () => void;
     onOptionFlagChange?: () => void;
@@ -38,7 +45,19 @@
     ["Title", "Имя"],
   ];
 
-  let openPopoverKey = $state<string | null>(null);
+  interface ActivePopover {
+    key: string;
+    trackType: string;
+    property: string;
+    vals: string[];
+    left: number;
+    top: number;
+    maxHeight: number;
+  }
+
+  let activePopover = $state<ActivePopover | null>(null);
+  let popoverEl = $state<HTMLDivElement | null>(null);
+  let activeTriggerEl: HTMLElement | null = null;
 
   function countFor(trackType: string, property: string): number {
     return selectedRules.filter(
@@ -55,26 +74,70 @@
     );
   }
 
-  function togglePopover(key: string) {
-    openPopoverKey = openPopoverKey === key ? null : key;
+  function togglePopover(
+    key: string,
+    trackType: string,
+    property: string,
+    vals: string[],
+    trigger: HTMLElement,
+  ) {
+    if (activePopover?.key === key) {
+      activePopover = null;
+      activeTriggerEl = null;
+      return;
+    }
+    const rect = trigger.getBoundingClientRect();
+    const pad = 8;
+    const estWidth = 180;
+    const spaceBelow = window.innerHeight - rect.bottom - pad;
+    const spaceAbove = rect.top - pad;
+    const openUp = spaceBelow < 180 && spaceAbove > spaceBelow;
+    const maxHeight = Math.max(120, Math.min(240, openUp ? spaceAbove - 6 : spaceBelow - 6));
+    const estHeight = Math.min(maxHeight, vals.length * 30 + 14);
+    const top = openUp
+      ? Math.max(pad, rect.top - estHeight - 6)
+      : Math.min(window.innerHeight - estHeight - pad, rect.bottom + 6);
+    const left = Math.min(Math.max(pad, rect.left), window.innerWidth - estWidth - pad);
+
+    activeTriggerEl = trigger;
+    activePopover = { key, trackType, property, vals, left, top, maxHeight };
   }
 
-  function handleWindowClick(event: MouseEvent) {
-    const target = event.target as HTMLElement | null;
-    if (!target?.closest(".dd-wrap")) {
-      openPopoverKey = null;
-    }
+  function closePopover() {
+    activePopover = null;
+    activeTriggerEl = null;
+  }
+
+  function handleWindowPointerDown(event: PointerEvent) {
+    if (!activePopover) return;
+    const target = event.target as Node | null;
+    if (!target) return;
+    if (popoverEl?.contains(target) || activeTriggerEl?.contains(target)) return;
+    closePopover();
+  }
+
+  function handleWindowScroll(event: Event) {
+    if (!activePopover) return;
+    const target = event.target as Node | null;
+    if (target && popoverEl?.contains(target)) return;
+    closePopover();
   }
 
   function handleWindowKeyDown(event: KeyboardEvent) {
-    if (event.key === "Escape" && openPopoverKey) {
+    if (event.key === "Escape" && activePopover) {
       event.preventDefault();
-      openPopoverKey = null;
+      closePopover();
     }
   }
 </script>
 
-<svelte:window onclick={handleWindowClick} onkeydown={handleWindowKeyDown} />
+<svelte:window
+  onpointerdown={handleWindowPointerDown}
+  onscrollcapture={handleWindowScroll}
+  onresize={closePopover}
+  onblur={closePopover}
+  onkeydown={handleWindowKeyDown}
+/>
 
 {#snippet filterBar(trackType: "video" | "audio" | "subtitle" | "attachment")}
   <div class="filter-bar">
@@ -87,10 +150,10 @@
           type="button"
           class="dd-btn"
           class:has-active={cnt > 0}
-          aria-expanded={openPopoverKey === key}
+          aria-expanded={activePopover?.key === key}
           aria-haspopup="true"
           disabled={disabled || vals.length === 0}
-          onclick={() => togglePopover(key)}
+          onclick={(e) => togglePopover(key, trackType, prop, vals, e.currentTarget)}
         >
           <span>{label}</span>
           {#if cnt > 0}
@@ -98,29 +161,15 @@
           {/if}
           <SvgIcon name="ChevronDown" size={11} />
         </button>
-        {#if openPopoverKey === key && vals.length > 0}
-          <div class="dd-popover panel">
-            {#each vals as val (val)}
-              <label class="dd-option">
-                <input
-                  type="checkbox"
-                  checked={isRuleActive(trackType, prop, val)}
-                  onchange={() => onToggleRule(trackType, prop, val)}
-                />
-                <span>{val}</span>
-              </label>
-            {/each}
-          </div>
-        {/if}
       </div>
     {/each}
   </div>
 {/snippet}
 
-<div class="ext-settings-stack">
-  <div class="ext-card ext-card-main panel scroll-area">
+<div class="ext-settings-panel panel scroll-area">
+  {#if activeTab === "tracks"}
     <div class="card-head">
-      <span>Настройки извлечения</span>
+      <span>Настройка дорожек</span>
       {#if selectedRules.length > 0}
         <button
           type="button"
@@ -138,7 +187,7 @@
     <!-- 1. Видеопотоки -->
     <div class="stream-block">
       <div class="switch-row">
-        <span class="row-ico"><SvgIcon name="Video" size={15} /></span>
+        <span class="row-ico cat-video"><SvgIcon name="Video" size={15} /></span>
         <div class="row-text">
           <div class="row-title">Видеопотоки</div>
           <div class="row-sub">Извлекать видеопотоки из файлов</div>
@@ -157,7 +206,7 @@
     <!-- 2. Аудиодорожки -->
     <div class="stream-block">
       <div class="switch-row">
-        <span class="row-ico"><SvgIcon name="Audio" size={15} /></span>
+        <span class="row-ico cat-audio"><SvgIcon name="Audio" size={15} /></span>
         <div class="row-text">
           <div class="row-title">Аудиодорожки</div>
           <div class="row-sub">Извлекать звуковые дорожки</div>
@@ -176,7 +225,7 @@
     <!-- 3. Субтитры -->
     <div class="stream-block">
       <div class="switch-row">
-        <span class="row-ico"><SvgIcon name="Subtitle" size={15} /></span>
+        <span class="row-ico cat-subtitle"><SvgIcon name="Subtitle" size={15} /></span>
         <div class="row-text">
           <div class="row-title">Субтитры</div>
           <div class="row-sub">Извлекать встроенные субтитры</div>
@@ -195,7 +244,7 @@
     <!-- 4. Вложения (шрифты) -->
     <div class="stream-block">
       <div class="switch-row">
-        <span class="row-ico"><SvgIcon name="Font" size={15} /></span>
+        <span class="row-ico cat-attachment"><SvgIcon name="Font" size={15} /></span>
         <div class="row-text">
           <div class="row-title">Вложения (шрифты)</div>
           <div class="row-sub">Извлекать прикреплённые шрифты и картинки</div>
@@ -210,12 +259,9 @@
         {@render filterBar("attachment")}
       {/if}
     </div>
-  </div>
-
-  <!-- Карточка 2: Дополнительно -->
-  <div class="ext-card ext-card-bottom panel">
+  {:else}
     <div class="card-head">
-      <span>Дополнительно</span>
+      <span>Спецнастройки</span>
     </div>
 
     <div class="switch-row">
@@ -241,35 +287,66 @@
         <span class="switch-track"></span>
       </label>
     </div>
-  </div>
+
+    <div class="switch-row">
+      <span class="row-ico"><SvgIcon name="FolderOpen" size={15} /></span>
+      <div class="row-text">
+        <div class="row-title">Сохранять рядом с оригиналом</div>
+        <div class="row-sub">Извлекать дорожки в папку исходного файла</div>
+      </div>
+      <label class="switch">
+        <input
+          type="checkbox"
+          bind:checked={saveAlongsideOriginal}
+          {disabled}
+          onchange={onOptionFlagChange}
+        />
+        <span class="switch-track"></span>
+      </label>
+    </div>
+  {/if}
 </div>
 
-<style>
-  .ext-settings-stack {
-    flex: 1;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-    gap: var(--card-gap);
-  }
+{#if activePopover}
+  {@const pop = activePopover}
+  {@const currentVals = Object.values(availableOptions[pop.trackType]?.[pop.property] ?? {})}
+  {#if currentVals.length > 0}
+    <div
+      bind:this={popoverEl}
+      use:portal
+      class="dd-popover scroll-area"
+      style="left: {pop.left}px; top: {pop.top}px; max-height: {pop.maxHeight}px;"
+      transition:fly={{ y: -4, duration: prefersReducedMotion() ? 0 : 140 }}
+    >
+      {#each currentVals as val (val)}
+        {@const checked = isRuleActive(pop.trackType, pop.property, val)}
+        <button
+          type="button"
+          role="checkbox"
+          aria-checked={checked}
+          class="dd-option"
+          class:selected={checked}
+          onclick={() => onToggleRule(pop.trackType, pop.property, val)}
+        >
+          <span class="dd-check" class:is-checked={checked} aria-hidden="true">
+            {#if checked}
+              <SvgIcon name="Check" size={11} strokeWidth={2.8} />
+            {/if}
+          </span>
+          <span class="dd-val">{val}</span>
+        </button>
+      {/each}
+    </div>
+  {/if}
+{/if}
 
-  .ext-card {
-    padding: 14px 16px;
+<style>
+  .ext-settings-panel {
+    flex-shrink: 0;
+    padding: 12px 16px;
     display: flex;
     flex-direction: column;
     gap: 12px;
-  }
-
-  .ext-card-main {
-    flex: 0 1 auto;
-    min-height: 0;
-  }
-
-  .ext-card-bottom {
-    margin-top: auto;
-    min-height: var(--bottom-card-height);
-    justify-content: space-between;
-    flex-shrink: 0;
   }
 
   .card-head {
@@ -311,6 +388,11 @@
     color: var(--text-secondary);
     flex-shrink: 0;
   }
+
+  .row-ico.cat-video { color: var(--cat-video, #aba0d4); }
+  .row-ico.cat-audio { color: var(--cat-audio, #7fb4b6); }
+  .row-ico.cat-subtitle { color: var(--cat-images, #c9b086); }
+  .row-ico.cat-attachment { color: var(--cat-documents, #7fae98); }
 
   .row-text {
     flex: 1;
@@ -383,36 +465,69 @@
   }
 
   .dd-popover {
-    position: absolute;
-    top: 30px;
-    left: 0;
-    min-width: 150px;
-    max-width: 220px;
-    max-height: 220px;
+    position: fixed;
+    min-width: 168px;
+    max-width: 250px;
     overflow: auto;
-    padding: 6px;
-    border-radius: 14px;
+    padding: 5px;
+    border-radius: var(--radius-md);
     display: flex;
     flex-direction: column;
     gap: 2px;
     background: var(--surface-overlay);
-    border: none;
-    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.24);
-    z-index: 60;
+    border: 1px solid var(--border-subtle);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+    z-index: 220;
   }
 
   .dd-option {
+    width: 100%;
     display: flex;
     align-items: center;
-    gap: 7px;
-    padding: 4px 7px;
+    gap: 8px;
+    padding: 6px 8px;
+    border: none;
     border-radius: var(--radius-sm);
     font-size: 12px;
-    cursor: pointer;
+    color: var(--text-primary);
+    text-align: left;
     white-space: nowrap;
   }
 
   .dd-option:hover {
     background: var(--surface-hover-accent);
+  }
+
+  .dd-option.selected {
+    background: color-mix(in srgb, var(--accent-soft) 45%, transparent);
+    font-weight: 500;
+  }
+
+  .dd-check {
+    width: 16px;
+    height: 16px;
+    border-radius: 5px;
+    border: 1.5px solid var(--border-strong);
+    background: var(--surface-input);
+    color: var(--accent-text);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    transition:
+      background-color 140ms var(--ease-standard),
+      border-color 140ms var(--ease-standard);
+  }
+
+  .dd-check.is-checked {
+    background: var(--accent);
+    border-color: var(--accent);
+  }
+
+  .dd-val {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 </style>

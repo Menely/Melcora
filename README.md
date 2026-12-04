@@ -22,7 +22,7 @@
   - `src-tauri/src/process/`, `portable/`, `tools/`, `auth/`, `logging/` — управление деревом процессов, переносимые пути, шифрование (`AES-256-GCM` + `PBKDF2`), локатор `tools/`, изолированные по источникам журналы `app.log`/`crash.log`.
   - `src-tauri/src/commands/`, `window.rs`, `state.rs`, `statistics.rs` — 29 IPC-команд, управление окнами и DWM-прогрев, переносимый профиль WebView2 в `temp/webview/`, хранилище аналитики.
 
-Подробнее об архитектуре, всех IPC-командах и визуальной системе см. [PROJECT_STATE.md](PROJECT_STATE.md).
+Подробнее об архитектуре, инвариантах и стандартах разработки см. [AGENTS.md](AGENTS.md), а о структуре файлов и IPC-командах — [PROJECT_STATE.md](PROJECT_STATE.md).
 
 ## Сборка и запуск
 

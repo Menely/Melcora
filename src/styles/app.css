@@ -12,6 +12,8 @@
   --surface-hover: rgba(232, 237, 245, 0.205);
   --surface-hover-accent: color-mix(in srgb, var(--accent) 8%, var(--surface-hover));
   --surface-input: rgba(22, 24, 30, 0.72);
+  --surface-queue-card: rgba(25, 27, 34, 0.86);
+  --surface-queue-card-hover: rgba(45, 42, 48, 0.92);
   --surface-overlay: #2d313c;
 
   --border-subtle: rgba(232, 237, 245, 0.11);
@@ -73,6 +75,8 @@
   --surface-card-muted: rgba(243, 244, 247, 0.56);
   --surface-hover: #e9ecf2;
   --surface-input: rgba(227, 230, 237, 0.80);
+  --surface-queue-card: rgba(232, 235, 242, 0.90);
+  --surface-queue-card-hover: rgba(242, 240, 244, 0.94);
   --surface-overlay: #ffffff;
 
   --border-subtle: rgba(20, 22, 28, 0.11);
@@ -103,6 +107,13 @@
 
 * {
   box-sizing: border-box;
+  scrollbar-width: none;
+}
+
+*::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+  display: none;
 }
 
 html,
@@ -270,22 +281,13 @@ select.field option {
 
 .scroll-area {
   overflow: auto;
-  scrollbar-width: thin;
-  scrollbar-color: var(--border-strong) transparent;
+  scrollbar-width: none;
 }
 
 .scroll-area::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-}
-
-.scroll-area::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-.scroll-area::-webkit-scrollbar-thumb {
-  background: var(--border-strong);
-  border-radius: 999px;
+  width: 0;
+  height: 0;
+  display: none;
 }
 
 .segmented {
@@ -463,4 +465,211 @@ select.field option {
     transition-duration: 0.01ms !important;
     animation-duration: 0.01ms !important;
   }
+}
+
+/* Общее всплывающее контекстное меню для очереди файлов и плана по очереди */
+.ctx-menu {
+  position: fixed;
+  min-width: 236px;
+  max-width: 296px;
+  padding: 6px;
+  border-radius: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  background: var(--surface-overlay);
+  backdrop-filter: blur(16px);
+  border: 1px solid var(--border-subtle);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28);
+  z-index: 220;
+}
+
+.ctx-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px 6px;
+  min-width: 0;
+}
+
+.ctx-head-icon {
+  width: 16px;
+  height: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--text-secondary);
+}
+
+.ctx-head-icon.cat-Video { color: var(--cat-video, #aba0d4); }
+.ctx-head-icon.cat-Audio { color: var(--cat-audio, #7fb4b6); }
+.ctx-head-icon.cat-Image { color: var(--cat-images, #c9b086); }
+.ctx-head-icon.cat-Document { color: var(--cat-documents, #7fae98); }
+
+.ctx-head-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ctx-head-meta {
+  flex-shrink: 0;
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  font-size: 10.5px;
+  font-weight: 600;
+  background: var(--surface-input);
+  color: var(--text-muted);
+}
+
+.ctx-subpath {
+  padding: 0 8px 5px;
+  font-size: 10.5px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ctx-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 9px;
+  border: none;
+  border-radius: var(--radius-sm);
+  font-size: 12.5px;
+  color: var(--text-primary);
+  text-align: left;
+  white-space: nowrap;
+  transition:
+    background-color 150ms var(--ease-standard),
+    color 150ms var(--ease-standard);
+}
+
+.ctx-ico {
+  width: 16px;
+  height: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--text-secondary);
+}
+
+.ctx-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ctx-kbd {
+  font-size: 10.5px;
+  color: var(--text-muted);
+  padding: 1px 5px;
+  border-radius: var(--radius-xs);
+  background: var(--surface-input);
+  flex-shrink: 0;
+}
+
+.ctx-item:hover:not(:disabled) {
+  background: var(--surface-hover-accent);
+}
+
+.ctx-item:hover:not(:disabled) .ctx-ico {
+  color: var(--text-primary);
+}
+
+.ctx-item.danger {
+  color: var(--danger-ink);
+}
+
+.ctx-item.danger .ctx-ico {
+  color: var(--danger-ink);
+}
+
+.ctx-item.danger:hover:not(:disabled) {
+  background: var(--danger-soft);
+}
+
+.ctx-sep {
+  height: 1px;
+  background: var(--border-subtle);
+  margin: 3px 6px;
+}
+
+/* Пользовательское фоновое изображение (размытые обои внутри окна приложения) */
+.app-wallpaper {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.app-wallpaper-img {
+  position: absolute;
+  inset: -48px;
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  filter: blur(var(--backdrop-img-blur, 18px));
+  opacity: var(--backdrop-img-opacity, 0.35);
+  transform: scale(1.04);
+  will-change: filter, opacity;
+  transition: opacity 200ms var(--ease-standard);
+}
+
+/* Кроссплатформенный атмосферный слой фона (`data-atmosphere`: 1 — Аврора, 2 — зерно, 3 — оба) */
+.app-atmosphere {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.app-atmosphere::before,
+.app-atmosphere::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 240ms var(--ease-standard);
+}
+
+.app-atmosphere::before {
+  background:
+    radial-gradient(64% 58% at 14% 12%, color-mix(in srgb, var(--accent) 16%, transparent) 0%, transparent 72%),
+    radial-gradient(56% 52% at 88% 82%, color-mix(in srgb, var(--cat-audio, #58ded1) 14%, transparent) 0%, transparent 74%),
+    radial-gradient(48% 46% at 78% 14%, color-mix(in srgb, var(--cat-video, #b399ff) 11%, transparent) 0%, transparent 70%);
+}
+
+.app-atmosphere::after {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160' viewBox='0 0 160 160'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23g)' opacity='0.9'/%3E%3C/svg%3E");
+  background-size: 160px 160px;
+}
+
+:root[data-atmosphere="1"] .app-atmosphere::before,
+:root[data-atmosphere="3"] .app-atmosphere::before {
+  opacity: 1;
+}
+
+:root[data-atmosphere="2"] .app-atmosphere::after,
+:root[data-atmosphere="3"] .app-atmosphere::after {
+  opacity: 0.036;
+}
+
+:root[data-theme="light"][data-atmosphere="2"] .app-atmosphere::after,
+:root[data-theme="light"][data-atmosphere="3"] .app-atmosphere::after {
+  opacity: 0.026;
 }

@@ -1,20 +1,21 @@
 //! Массовое извлечение потоков из медиаконтейнеров через `ffmpeg` и `ffprobe`.
 
 use crate::ffmpeg::parser::{
-    StreamDescriptor, from_media_stream_infos, parse_streams_csv, parse_streams_json,
-    resolve_extension,
+    StreamDescriptor, from_media_stream_infos, parse_progress, parse_streams_csv,
+    parse_streams_json, resolve_extension,
 };
+use crate::ffmpeg::runner_base::probe_duration;
 use crate::portable::output_path::{ensure_directory, ensure_rooted, truncate_text};
 use crate::{
     ExtractionJob, ExtractionProgress, ExtractionResult, MediaStreamInfo, MelcoraError,
     ProcessRequest, ProcessRunner, ProgressCallback, Result, StreamExtractor, ToolLocator,
 };
 use async_trait::async_trait;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
@@ -53,7 +54,7 @@ impl FfmpegStreamExtractor {
         job: ExtractionJob,
         ffmpeg_path: &Path,
         on_progress: Option<ProgressCallback<ExtractionProgress>>,
-        completed_counter: &AtomicUsize,
+        completed_counter: &Arc<AtomicUsize>,
         cancellation_token: CancellationToken,
     ) -> Result<ExtractionResult> {
         if cancellation_token.is_cancelled() {
@@ -90,8 +91,40 @@ impl FfmpegStreamExtractor {
             ));
         }
 
-        let (args, expected_outputs) =
+        let has_timed_streams = targets.iter().any(|stream| stream.kind != "t");
+        let source_duration = if has_timed_streams {
+            probe_duration(
+                self.tool_locator.as_ref(),
+                self.process_runner.as_ref(),
+                &job.input_file_path,
+                &cancellation_token,
+            )
+            .await?
+        } else {
+            Duration::ZERO
+        };
+
+        let (mut args, expected_outputs) =
             build_ffmpeg_arguments(&job, &base_name, &output_dir, &targets);
+        let mut reserved_outputs = Vec::new();
+        let mut temporary_outputs = Vec::new();
+        let mut temporary_guards = Vec::new();
+        for path in &expected_outputs {
+            let reservation =
+                crate::portable::output_path::OutputReservation::acquire(path.clone(), false)?;
+            let temporary = crate::portable::build_temp_output_path(reservation.path());
+            let original_arg = ensure_rooted(path);
+            for argument in &mut args {
+                if *argument == original_arg {
+                    *argument = ensure_rooted(&temporary);
+                }
+            }
+            temporary_guards.push(crate::portable::output_path::TempFileGuard::new(
+                temporary.clone(),
+            ));
+            temporary_outputs.push(temporary);
+            reserved_outputs.push(reservation);
+        }
         info!(
             "Извлечение дорожек из «{base_name}» (выбрано: {})",
             targets.len()
@@ -100,17 +133,37 @@ impl FfmpegStreamExtractor {
         let mut req = ProcessRequest::new(ffmpeg_path, args);
         req.timeout = Some(EXTRACTION_TIMEOUT);
 
-        let completed_now = completed_counter.load(Ordering::Acquire);
         let job_id = job.id;
         let cb_name = base_name.clone();
+        let started = Instant::now();
+        let last_emit = Arc::new(Mutex::new((
+            started
+                .checked_sub(Duration::from_secs(1))
+                .unwrap_or(started),
+            -1.0_f64,
+        )));
         let output_cb = on_progress.as_ref().map(|progress| {
             let cb = Arc::clone(progress);
-            Arc::new(move |_line: &str| {
+            let throttle = Arc::clone(&last_emit);
+            let completed_ref = Arc::clone(completed_counter);
+            Arc::new(move |line: &str| {
+                let Some(percent) = parse_progress(line, source_duration) else {
+                    return;
+                };
+                if let Ok(mut guard) = throttle.lock() {
+                    let (prev_time, prev_pct) = *guard;
+                    let enough_time = prev_time.elapsed() >= Duration::from_millis(50);
+                    let enough_delta = (percent - prev_pct).abs() >= 0.5;
+                    if percent < 99.9 && (!enough_time || !enough_delta) {
+                        return;
+                    }
+                    *guard = (Instant::now(), percent);
+                }
                 cb(ExtractionProgress {
                     job_id,
                     file_name: cb_name.clone(),
-                    percent_complete: 50.0,
-                    completed_jobs: completed_now,
+                    percent_complete: percent,
+                    completed_jobs: completed_ref.load(Ordering::Acquire),
                 });
             }) as Arc<dyn Fn(&str) + Send + Sync>
         });
@@ -135,12 +188,29 @@ impl FfmpegStreamExtractor {
             }
         };
 
-        Ok(validate_extraction_result(
-            job.id,
-            &base_name,
-            &proc_result,
-            &expected_outputs,
-        ))
+        let result =
+            validate_extraction_result(job.id, &base_name, &proc_result, &temporary_outputs);
+        if result.is_success {
+            for ((reservation, temporary), guard) in reserved_outputs
+                .iter()
+                .zip(&temporary_outputs)
+                .zip(&mut temporary_guards)
+            {
+                if let Err(err) = reservation.commit(temporary) {
+                    error!(
+                        error = %err,
+                        path = %reservation.path().display(),
+                        "Не удалось сохранить извлечённый поток"
+                    );
+                    return Ok(ExtractionResult::failure(
+                        job.id,
+                        format!("Не удалось сохранить результат: {err}"),
+                    ));
+                }
+                guard.disarm();
+            }
+        }
+        Ok(result)
     }
 
     async fn resolve_streams(
@@ -171,7 +241,7 @@ impl FfmpegStreamExtractor {
 
         match self
             .process_runner
-            .run(req, cancellation_token.clone(), None)
+            .run_structured(req, cancellation_token.clone())
             .await
         {
             Ok(res) if res.is_success() => Ok(parse_streams_csv(&res.standard_output)),
@@ -355,7 +425,11 @@ impl StreamExtractor for FfmpegStreamExtractor {
         );
         req.timeout = Some(PROBE_TIMEOUT);
 
-        match self.process_runner.run(req, cancellation_token, None).await {
+        match self
+            .process_runner
+            .run_structured(req, cancellation_token)
+            .await
+        {
             Ok(res) if res.is_success() && !res.standard_output.trim().is_empty() => {
                 Ok(parse_streams_json(&res.standard_output))
             }
@@ -419,34 +493,110 @@ const fn is_requested_kind(job: &ExtractionJob, kind: &str) -> bool {
     }
 }
 
+fn sanitize_file_component(raw: &str) -> String {
+    raw.chars()
+        .map(|ch| match ch {
+            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => '_',
+            c if c.is_control() => '_',
+            c => c,
+        })
+        .collect::<String>()
+        .trim()
+        .to_owned()
+}
+
+fn build_output_file_name(
+    base_name: &str,
+    stream: &StreamDescriptor,
+    meta: Option<&MediaStreamInfo>,
+    multi: bool,
+    pack_to_containers: bool,
+) -> String {
+    if stream.kind == "t"
+        && let Some(info) = meta
+        && !info.filename.trim().is_empty()
+        && let Some(raw_name) = Path::new(info.filename.trim())
+            .file_name()
+            .and_then(|n| n.to_str())
+    {
+        let clean = sanitize_file_component(raw_name);
+        if !clean.is_empty() && clean != "." && clean != ".." {
+            return clean;
+        }
+    }
+
+    let ext = resolve_extension(stream, pack_to_containers);
+    let lang_suffix = meta
+        .map(|info| info.language.trim())
+        .filter(|lang| !lang.is_empty() && !lang.eq_ignore_ascii_case("und"))
+        .map(sanitize_file_component)
+        .filter(|lang| !lang.is_empty())
+        .map(|lang| format!("_{}", lang.to_ascii_lowercase()))
+        .unwrap_or_default();
+
+    if multi {
+        format!(
+            "{base_name}_{}_{}{lang_suffix}.{ext}",
+            stream.kind, stream.index
+        )
+    } else {
+        format!("{base_name}_{}{lang_suffix}.{ext}", stream.kind)
+    }
+}
+
 fn build_ffmpeg_arguments(
     job: &ExtractionJob,
     base_name: &str,
     output_dir: &Path,
     targets: &[&StreamDescriptor],
 ) -> (Vec<String>, Vec<PathBuf>) {
+    let has_timed = targets.iter().any(|stream| stream.kind != "t");
     let mut args = vec![
         "-nostdin".to_owned(),
         "-hide_banner".to_owned(),
         "-loglevel".to_owned(),
         "error".to_owned(),
         "-y".to_owned(),
-        "-i".to_owned(),
-        ensure_rooted(&job.input_file_path),
     ];
+    if has_timed {
+        args.extend([
+            "-stats".to_owned(),
+            "-stats_period".to_owned(),
+            "0.25".to_owned(),
+        ]);
+    }
+    args.extend(["-i".to_owned(), ensure_rooted(&job.input_file_path)]);
+
+    let meta_by_index: HashMap<i32, &MediaStreamInfo> = job
+        .known_streams
+        .as_ref()
+        .map(|list| list.iter().map(|info| (info.index, info)).collect())
+        .unwrap_or_default();
 
     let mut expected_outputs = Vec::with_capacity(targets.len());
     let multi = targets.len() > 1;
 
     for stream in targets {
-        let ext = resolve_extension(stream, job.flags.pack_to_containers);
-        let file_name = if multi {
-            format!("{base_name}_{}_{}.{ext}", stream.kind, stream.index)
-        } else {
-            format!("{base_name}_{}.{ext}", stream.kind)
-        };
+        let meta = meta_by_index.get(&stream.index).copied();
+        let file_name =
+            build_output_file_name(base_name, stream, meta, multi, job.flags.pack_to_containers);
         let output_path = output_dir.join(file_name);
 
+        if stream.kind == "t" {
+            let input_index = args
+                .iter()
+                .position(|arg| arg == "-i")
+                .unwrap_or(args.len());
+            args.splice(
+                input_index..input_index,
+                [
+                    format!("-dump_attachment:{}", stream.index),
+                    ensure_rooted(&output_path),
+                ],
+            );
+            expected_outputs.push(output_path);
+            continue;
+        }
         args.push("-map".to_owned());
         args.push(format!("0:{}", stream.index));
         args.push(format!("-c:{}:0", stream.kind));
@@ -456,6 +606,15 @@ fn build_ffmpeg_arguments(
         expected_outputs.push(output_path);
     }
 
+    if !has_timed {
+        args.extend([
+            "-t".to_owned(),
+            "0".to_owned(),
+            "-f".to_owned(),
+            "null".to_owned(),
+            "-".to_owned(),
+        ]);
+    }
     (args, expected_outputs)
 }
 
@@ -473,7 +632,7 @@ fn validate_extraction_result(
 
     let missing: Vec<String> = expected_outputs
         .iter()
-        .filter(|path| !path.is_file())
+        .filter(|path| !crate::portable::output_path::is_nonempty_file(path))
         .filter_map(|path| path.file_name().and_then(|n| n.to_str()).map(str::to_owned))
         .collect();
 
@@ -492,4 +651,72 @@ fn validate_extraction_result(
         expected_outputs.len()
     );
     ExtractionResult::success(job_id)
+}
+
+#[cfg(test)]
+mod regression_tests {
+    use super::*;
+    #[test]
+    fn font_attachment_is_dumped_before_input_without_output_muxer() {
+        let flags = crate::ExtractionFlags {
+            extract_fonts: true,
+            ..Default::default()
+        };
+        let job = ExtractionJob::create("input.mkv", "out", flags, None, None);
+        let font = StreamDescriptor {
+            index: 2,
+            kind: "t",
+            codec: "ttf".to_owned(),
+        };
+        let (args, outputs) = build_ffmpeg_arguments(&job, "input", Path::new("out"), &[&font]);
+        let dump = args.iter().position(|a| a == "-dump_attachment:2");
+        let input = args.iter().position(|a| a == "-i");
+        assert!(dump.is_some_and(|position| input.is_some_and(|input| position < input)));
+        assert!(!args.iter().any(|a| a == "-c:t:0"));
+        assert!(!args.iter().any(|a| a == "-stats"));
+        assert_eq!(outputs.len(), 1);
+    }
+
+    #[test]
+    fn output_names_preserve_attachment_filename_and_audio_language() {
+        let known = vec![
+            MediaStreamInfo {
+                index: 1,
+                stream_type: "audio".to_owned(),
+                codec: "aac".to_owned(),
+                language: "rus".to_owned(),
+                ..MediaStreamInfo::default()
+            },
+            MediaStreamInfo {
+                index: 4,
+                stream_type: "attachment".to_owned(),
+                codec: "ttf".to_owned(),
+                filename: "../fonts/DejaVuSans.ttf".to_owned(),
+                ..MediaStreamInfo::default()
+            },
+        ];
+        let job = ExtractionJob::create(
+            "episode.mkv",
+            "out",
+            crate::ExtractionFlags::default(),
+            None,
+            Some(known),
+        );
+        let audio = StreamDescriptor {
+            index: 1,
+            kind: "a",
+            codec: "aac".to_owned(),
+        };
+        let font = StreamDescriptor {
+            index: 4,
+            kind: "t",
+            codec: "ttf".to_owned(),
+        };
+        let (args, outputs) =
+            build_ffmpeg_arguments(&job, "episode", Path::new("out"), &[&audio, &font]);
+
+        assert!(args.iter().any(|a| a == "-stats"));
+        assert_eq!(outputs[0], PathBuf::from("out").join("episode_a_1_rus.m4a"));
+        assert_eq!(outputs[1], PathBuf::from("out").join("DejaVuSans.ttf"));
+    }
 }

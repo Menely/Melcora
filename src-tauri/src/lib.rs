@@ -11,6 +11,7 @@ pub mod extractor;
 pub mod ffmpeg;
 pub mod logging;
 pub mod media_info;
+pub mod operations;
 pub mod portable;
 pub mod process;
 pub mod settings;
@@ -110,6 +111,9 @@ pub fn run() {
             commands::get_bootstrap_state_cmd,
             commands::save_settings_cmd,
             commands::apply_appearance_cmd,
+            commands::set_backdrop_image_cmd,
+            commands::get_backdrop_image_data_cmd,
+            commands::clear_backdrop_image_cmd,
             commands::get_logs_history_cmd,
             commands::get_statistics_cmd,
             commands::register_tool_launch_cmd,
@@ -152,7 +156,7 @@ pub fn run() {
         if let RunEvent::Exit = event
             && let Some(state) = app_handle.try_state::<AppState>()
         {
-            state.cancel_all_operations();
+            state.operations.cancel_all_operations();
             let elapsed = state.started_at.elapsed();
             let _ = state.statistics.add_time_in_app(elapsed);
             let _ = state.settings.save();

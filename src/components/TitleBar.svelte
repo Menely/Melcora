@@ -1,9 +1,13 @@
 <script lang="ts">
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { onDestroy } from "svelte";
-  import { fly } from "svelte/transition";
+  import { flip } from "svelte/animate";
+  import { cubicOut } from "svelte/easing";
+  import { fade, fly } from "svelte/transition";
   import BrandMark from "./BrandMark.svelte";
   import SvgIcon from "./SvgIcon.svelte";
+  import { prefersReducedMotion } from "../lib/motion";
+  import { portal } from "../lib/portal";
   import { slidingPill } from "../lib/slidingPill";
 
   export interface OpenTab {
@@ -46,9 +50,14 @@
   } = $props();
 
   let contextMenuTab: OpenTab | null = $state(null);
+  let contextMenuAnchor = $state({ x: 0, y: 0 });
   let contextMenuPos = $state({ x: 0, y: 0 });
+  let contextMenuEl = $state<HTMLDivElement | null>(null);
+  let tabsStripEl = $state<HTMLDivElement | null>(null);
   let draggedTabId = $state<string | null>(null);
+  let suppressTabClick = false;
   let dragCleanup: (() => void) | null = null;
+  let tabReorderCleanup: (() => void) | null = null;
 
   function isInteractiveHeaderTarget(target: HTMLElement | null): boolean {
     return Boolean(
@@ -63,8 +72,93 @@
     dragCleanup = null;
   }
 
+  function stopTabReorder() {
+    tabReorderCleanup?.();
+    tabReorderCleanup = null;
+    draggedTabId = null;
+  }
+
   onDestroy(() => {
     clearPendingDrag();
+    stopTabReorder();
+  });
+
+  function handleTabPointerDown(event: PointerEvent, tab: OpenTab) {
+    if (event.button !== 0 || !tab.isClosable || tabs.length < 2) return;
+    const target = event.target as HTMLElement | null;
+    if (target?.closest(".tab-close")) return;
+
+    stopTabReorder();
+    const startX = event.clientX;
+    let activated = false;
+    let lastSwapAt = 0;
+
+    const onMove = (moveEvent: PointerEvent) => {
+      if ((moveEvent.buttons & 1) === 0) {
+        stopTabReorder();
+        return;
+      }
+      if (!activated) {
+        if (Math.abs(moveEvent.clientX - startX) < 6) return;
+        activated = true;
+        suppressTabClick = true;
+        draggedTabId = tab.id;
+        contextMenuTab = null;
+        if (tab.id !== activeTabId) onSelectTab(tab.id);
+      }
+
+      const now = performance.now();
+      if (now - lastSwapAt < 85 || typeof document === "undefined") return;
+      const el = document.elementFromPoint(moveEvent.clientX, moveEvent.clientY);
+      const tabNode = el?.closest<HTMLElement>("[data-tab-id]");
+      const overId = tabNode?.dataset.tabId;
+      if (overId && overId !== tab.id) {
+        const overTab = tabs.find((t) => t.id === overId);
+        if (overTab?.isClosable) {
+          lastSwapAt = now;
+          onReorderTabs(tab.id, overId);
+        }
+      }
+    };
+
+    const onEnd = () => {
+      stopTabReorder();
+      if (activated) {
+        setTimeout(() => {
+          suppressTabClick = false;
+        }, 0);
+      }
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onEnd);
+    window.addEventListener("pointercancel", onEnd);
+    window.addEventListener("blur", onEnd);
+    tabReorderCleanup = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onEnd);
+      window.removeEventListener("pointercancel", onEnd);
+      window.removeEventListener("blur", onEnd);
+    };
+  }
+
+  $effect(() => {
+    if (!tabsStripEl) return;
+    void activeTabId;
+    const activeNode = tabsStripEl.querySelector<HTMLElement>(".tab-item.active");
+    activeNode?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  });
+
+  $effect(() => {
+    if (!contextMenuTab || !contextMenuEl || typeof window === "undefined") return;
+    const rect = contextMenuEl.getBoundingClientRect();
+    const pad = 8;
+    const maxX = Math.max(pad, window.innerWidth - rect.width - pad);
+    const maxY = Math.max(pad, window.innerHeight - rect.height - pad);
+    contextMenuPos = {
+      x: Math.min(Math.max(pad, contextMenuAnchor.x), maxX),
+      y: Math.min(Math.max(pad, contextMenuAnchor.y), maxY),
+    };
   });
 
   function handleHeaderMouseDown(event: MouseEvent) {
@@ -108,8 +202,10 @@
 
   function handleTabContext(event: MouseEvent, tab: OpenTab) {
     event.preventDefault();
+    event.stopPropagation();
     contextMenuTab = tab;
-    contextMenuPos = { x: event.clientX, y: event.clientY };
+    contextMenuAnchor = { x: event.clientX, y: event.clientY };
+    contextMenuPos = contextMenuAnchor;
   }
 
   function handleTabAuxClick(event: MouseEvent, tab: OpenTab) {
@@ -121,9 +217,13 @@
 </script>
 
 <svelte:window
-  onclick={() => {
+  onpointerdown={(event) => {
+    if (!contextMenuTab) return;
+    if (contextMenuEl && contextMenuEl.contains(event.target as Node)) return;
     contextMenuTab = null;
   }}
+  onresize={() => (contextMenuTab = null)}
+  onblur={() => (contextMenuTab = null)}
   onkeydown={(e) => {
     if (e.key === "Escape" && contextMenuTab) {
       e.preventDefault();
@@ -151,6 +251,7 @@
     </div>
   {:else}
     <div
+      bind:this={tabsStripEl}
       class="tabs-strip"
       role="tablist"
       use:slidingPill={{
@@ -161,21 +262,14 @@
     >
       {#each tabs as tab (tab.id)}
         <div
+          data-tab-id={tab.id}
           class="tab-item"
           class:active={tab.id === activeTabId}
+          class:dragging={draggedTabId === tab.id}
           role="presentation"
-          transition:fly={{ x: -8, duration: 190 }}
-          draggable={tab.isClosable}
-          ondragstart={() => (draggedTabId = tab.id)}
-          ondragover={(e) => {
-            if (draggedTabId && tab.isClosable) e.preventDefault();
-          }}
-          ondrop={(e) => {
-            e.preventDefault();
-            if (draggedTabId) onReorderTabs(draggedTabId, tab.id);
-            draggedTabId = null;
-          }}
-          ondragend={() => (draggedTabId = null)}
+          animate:flip={{ duration: prefersReducedMotion() ? 0 : 190, easing: cubicOut }}
+          in:fade={{ duration: prefersReducedMotion() ? 0 : 130 }}
+          onpointerdown={(e) => handleTabPointerDown(e, tab)}
           oncontextmenu={(e) => handleTabContext(e, tab)}
           onauxclick={(e) => handleTabAuxClick(e, tab)}
         >
@@ -183,10 +277,9 @@
             class="tab-main"
             role="tab"
             aria-selected={tab.id === activeTabId}
-            onmousedown={(e) => {
-              if (e.button === 0) onSelectTab(tab.id);
+            onclick={() => {
+              if (!suppressTabClick) onSelectTab(tab.id);
             }}
-            onclick={() => onSelectTab(tab.id)}
           >
             {#if tab.tag !== "Home"}
               <span class="tab-icon">
@@ -234,9 +327,11 @@
 
 {#if contextMenuTab}
   <div
-    class="context-menu module-card"
+    bind:this={contextMenuEl}
+    use:portal
+    class="context-menu"
     style="left: {contextMenuPos.x}px; top: {contextMenuPos.y}px;"
-    transition:fly={{ y: -4, duration: 180 }}
+    transition:fly={{ y: -4, duration: prefersReducedMotion() ? 0 : 150 }}
   >
     <button
       class="quick-menu-item"
@@ -337,10 +432,10 @@
     z-index: 0;
     opacity: 0;
     transition:
-      transform 280ms cubic-bezier(0.22, 1, 0.36, 1),
-      width 280ms cubic-bezier(0.22, 1, 0.36, 1),
-      opacity 180ms var(--ease-standard),
-      background-color 220ms var(--ease-standard);
+      transform 260ms cubic-bezier(0.22, 1, 0.36, 1),
+      width 260ms cubic-bezier(0.22, 1, 0.36, 1),
+      opacity 160ms var(--ease-standard),
+      background-color 200ms var(--ease-standard);
   }
 
   .tabs-strip::-webkit-scrollbar {
@@ -360,10 +455,15 @@
     flex-shrink: 0;
     max-width: 196px;
     position: relative;
+    z-index: 1;
     transition:
-      background-color 220ms var(--ease-standard),
-      color 220ms var(--ease-standard),
-      transform 180ms var(--ease-standard);
+      background-color 200ms var(--ease-standard),
+      color 200ms var(--ease-standard);
+  }
+
+  .tab-item.dragging {
+    cursor: grabbing;
+    user-select: none;
   }
 
   .tab-main:active {
@@ -407,25 +507,22 @@
     color: var(--accent-text);
   }
 
-  .tabs-strip:global(.has-slider) .tab-item.active {
+  .tabs-strip:global(.has-slider) .tab-item.active,
+  .tabs-strip:global(.has-slider) .tab-item.active:hover {
     background: transparent;
   }
 
   .tab-item.active .tab-title {
-    font-weight: 600;
+    font-weight: 550;
   }
 
   .tab-item.active:hover {
     background: var(--accent-hover);
   }
 
-  .tabs-strip:global(.has-slider) .tab-item.active:hover {
-    background: color-mix(in srgb, var(--accent-text) 10%, transparent);
-  }
-
   .tab-title {
     font-size: 12px;
-    font-weight: 500;
+    font-weight: 550;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -528,9 +625,10 @@
     flex-direction: column;
     gap: 2px;
     background: var(--surface-overlay);
-    border: none;
-    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.24);
-    z-index: 100;
+    backdrop-filter: blur(16px);
+    border: 1px solid var(--border-subtle);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28);
+    z-index: 220;
   }
 
   .quick-menu-item {

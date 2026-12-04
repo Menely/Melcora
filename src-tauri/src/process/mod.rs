@@ -10,7 +10,7 @@ pub use pause::{PauseController, current_pause_controller, with_pause_controller
 
 use crate::error::{MelcoraError, Result};
 use async_trait::async_trait;
-use buffer::{MAX_CAPTURED_BYTES, OutputBuffer, redact_arguments, truncate_for_log};
+use buffer::{MAX_CAPTURED_BYTES, OutputBuffer, redact_arguments, redact_urls, truncate_for_log};
 use encoding::decode_output;
 use pause::PauseController as PauseCtrl;
 use std::collections::BTreeMap;
@@ -28,6 +28,9 @@ use tree::{ProcessTreeGuard, configure_command};
 /// Таймаут дочитывания каналов stdout/stderr после принудительной остановки процесса,
 /// чтобы подвисший внучатый процесс с унаследованным дескриптором не блокировал возврат.
 const STREAM_DRAIN_AFTER_KILL_TIMEOUT: Duration = Duration::from_millis(500);
+
+/// Максимальный объём структурированных данных stdout (16 МиБ).
+pub const MAX_STRUCTURED_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
 
 /// Потокобезопасный обратный вызов для получения строк вывода процесса в реальном времени.
 pub type OutputCallback = Arc<dyn Fn(&str) + Send + Sync>;
@@ -105,6 +108,22 @@ pub trait ProcessRunner: Send + Sync {
         cancellation_token: CancellationToken,
         on_output: Option<OutputCallback>,
     ) -> Result<ProcessOutput>;
+
+    /// Получает структурированный stdout без преобразования строк и диагностических пометок.
+    /// При превышении лимита возвращает ошибку, а не повреждённые данные.
+    async fn run_structured(
+        &self,
+        request: ProcessRequest,
+        cancellation_token: CancellationToken,
+    ) -> Result<ProcessOutput> {
+        let output = self.run(request, cancellation_token, None).await?;
+        if output.is_output_truncated {
+            return Err(MelcoraError::InvalidInput(
+                "Структурированный вывод инструмента усечён.".to_owned(),
+            ));
+        }
+        Ok(output)
+    }
 }
 
 /// Реализация [`ProcessRunner`] на базе `tokio::process::Command`.
@@ -127,111 +146,141 @@ impl ProcessRunner for SystemProcessRunner {
         cancellation_token: CancellationToken,
         on_output: Option<OutputCallback>,
     ) -> Result<ProcessOutput> {
-        let exe_display = request.executable_path.display().to_string();
-        let exe_name = request
-            .executable_path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or(&exe_display);
-        debug!(
-            exe = %exe_display,
-            args = %redact_arguments(&request.arguments),
-            "Запуск внешнего процесса"
-        );
-
-        let pause = current_pause_controller();
-        if let Some(ctrl) = &pause {
-            ctrl.wait_if_paused(&cancellation_token).await?;
-        }
-
-        let mut command = Command::new(&request.executable_path);
-        command
-            .args(&request.arguments)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        configure_command(&mut command);
-
-        for (key, value) in &request.environment_variables {
-            command.env(key, value);
-        }
-
-        let mut child = match command.spawn() {
-            Ok(child) => child,
-            Err(err) => {
-                error!(
-                    error = %err,
-                    exe = %exe_display,
-                    "Не удалось запустить внешний процесс"
-                );
-                return Err(MelcoraError::ProcessFailed {
-                    executable: exe_display,
-                    exit_code: None,
-                    message: format!("Не удалось запустить процесс: {err}"),
-                });
-            }
-        };
-
-        let pid = child.id();
-        debug!(?pid, exe = %exe_display, "Внешний процесс запущен");
-
-        let mut tree_guard = ProcessTreeGuard::attach(&child);
-        let _pause_guard = pause
-            .as_ref()
-            .map(|ctrl| ctrl.register(&tree_guard.share_handle()));
-
-        let stdout_task = child.stdout.take().map(|reader| {
-            spawn_stream_reader(
-                reader,
-                request.output_encoding,
-                request.capture_output,
-                on_output.clone(),
-            )
-        });
-        let stderr_task = child.stderr.take().map(|reader| {
-            spawn_stream_reader(
-                reader,
-                request.output_encoding,
-                request.capture_output,
-                on_output,
-            )
-        });
-
-        let wait_outcome = wait_with_timeout_and_cancel(
-            &mut child,
-            &mut tree_guard,
-            &exe_display,
-            request.timeout,
-            &cancellation_token,
-            pause.as_deref(),
-        )
-        .await;
-
-        let was_interrupted = wait_outcome.is_err();
-        let (stdout_text, stdout_truncated) = collect_stream(stdout_task, was_interrupted).await;
-        let (stderr_text, stderr_truncated) = collect_stream(stderr_task, was_interrupted).await;
-
-        let exit_status = wait_outcome?;
-        let exit_code = exit_status.code().unwrap_or(-1);
-
-        if exit_code != 0 {
-            warn!(
-                tool_bin = %exe_name,
-                exit_code,
-                stderr = %truncate_for_log(&stderr_text),
-                "Утилита «{exe_name}» завершилась с кодом {exit_code}"
-            );
-        } else {
-            debug!(tool_bin = %exe_name, exit_code, "Внешний процесс успешно завершён");
-        }
-
-        Ok(ProcessOutput {
-            exit_code,
-            standard_output: stdout_text,
-            standard_error: stderr_text,
-            is_output_truncated: stdout_truncated || stderr_truncated,
-        })
+        run_process(request, cancellation_token, on_output, false).await
     }
+
+    async fn run_structured(
+        &self,
+        request: ProcessRequest,
+        cancellation_token: CancellationToken,
+    ) -> Result<ProcessOutput> {
+        run_process(request, cancellation_token, None, true).await
+    }
+}
+
+async fn run_process(
+    request: ProcessRequest,
+    cancellation_token: CancellationToken,
+    on_output: Option<OutputCallback>,
+    structured_stdout: bool,
+) -> Result<ProcessOutput> {
+    let exe_display = request.executable_path.display().to_string();
+    let exe_name = request
+        .executable_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(&exe_display);
+    debug!(
+        exe = %exe_display,
+        args = %redact_arguments(&request.arguments),
+        "Запуск внешнего процесса"
+    );
+
+    let pause = current_pause_controller();
+    if let Some(ctrl) = &pause {
+        ctrl.wait_if_paused(&cancellation_token).await?;
+    }
+
+    let mut command = Command::new(&request.executable_path);
+    command
+        .args(&request.arguments)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    configure_command(&mut command);
+
+    for (key, value) in &request.environment_variables {
+        command.env(key, value);
+    }
+
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(err) => {
+            error!(
+                error = %err,
+                exe = %exe_display,
+                "Не удалось запустить внешний процесс"
+            );
+            return Err(MelcoraError::ProcessFailed {
+                executable: exe_display,
+                exit_code: None,
+                message: format!("Не удалось запустить процесс: {err}"),
+            });
+        }
+    };
+
+    let pid = child.id();
+    debug!(?pid, exe = %exe_display, "Внешний процесс запущен");
+
+    let mut tree_guard = ProcessTreeGuard::attach(&child);
+    let _pause_guard = pause
+        .as_ref()
+        .map(|ctrl| ctrl.register(&tree_guard.share_handle()));
+
+    let stdout_task = child.stdout.take().map(|reader| {
+        if structured_stdout {
+            return spawn_structured_reader(reader);
+        }
+        spawn_stream_reader(
+            reader,
+            request.output_encoding,
+            request.capture_output,
+            on_output.clone(),
+        )
+    });
+    let stderr_task = child.stderr.take().map(|reader| {
+        spawn_stream_reader(
+            reader,
+            request.output_encoding,
+            request.capture_output,
+            on_output,
+        )
+    });
+
+    let wait_outcome = wait_with_timeout_and_cancel(
+        &mut child,
+        &mut tree_guard,
+        &exe_display,
+        request.timeout,
+        &cancellation_token,
+        pause.as_deref(),
+    )
+    .await;
+
+    let ((stdout_text, stdout_truncated), (stderr_text, stderr_truncated)) = tokio::join!(
+        collect_stream(stdout_task, &cancellation_token),
+        collect_stream(stderr_task, &cancellation_token),
+    );
+    if cancellation_token.is_cancelled() {
+        tree_guard.kill_tree(&mut child).await;
+        return Err(MelcoraError::Cancelled);
+    }
+    let exit_status = wait_outcome?;
+    if structured_stdout && stdout_truncated {
+        tree_guard.kill_tree(&mut child).await;
+        return Err(MelcoraError::InvalidInput(format!(
+            "Не удалось полностью получить структурированный stdout (лимит {MAX_STRUCTURED_OUTPUT_BYTES} байт или истекло время дочитывания)."
+        )));
+    }
+    let exit_code = exit_status.code().unwrap_or(-1);
+
+    if exit_code != 0 {
+        warn!(
+            tool_bin = %exe_name,
+            exit_code,
+            stderr = %truncate_for_log(&redact_urls(&stderr_text)),
+            "Утилита «{exe_name}» завершилась с кодом {exit_code}"
+        );
+    } else {
+        debug!(tool_bin = %exe_name, exit_code, "Внешний процесс успешно завершён");
+    }
+
+    Ok(ProcessOutput {
+        exit_code,
+        standard_output: stdout_text,
+        standard_error: stderr_text,
+        is_output_truncated: stdout_truncated || stderr_truncated,
+    })
 }
 
 async fn wait_with_timeout_and_cancel(
@@ -349,11 +398,11 @@ fn spawn_stream_reader<R>(
     encoding: OutputEncoding,
     capture_output: bool,
     on_output: Option<OutputCallback>,
-) -> JoinHandle<(String, bool)>
+) -> StreamTask
 where
     R: AsyncRead + Unpin + Send + 'static,
 {
-    tokio::spawn(async move {
+    StreamTask(tokio::spawn(async move {
         let mut buffer = OutputBuffer::new(capture_output);
         let mut chunk = [0_u8; 4096];
         let mut pending = Vec::<u8>::with_capacity(512);
@@ -387,7 +436,7 @@ where
 
         let truncated = buffer.is_truncated();
         (buffer.finish(), truncated)
-    })
+    }))
 }
 
 #[inline]
@@ -412,23 +461,125 @@ fn emit_decoded_line(
     }
 }
 
+/// Владеет задачей чтения: abort внешнего future не оставляет её отделённой.
+struct StreamTask(JoinHandle<(String, bool)>);
+
+impl Drop for StreamTask {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+fn spawn_structured_reader<R: AsyncRead + Unpin + Send + 'static>(mut reader: R) -> StreamTask {
+    StreamTask(tokio::spawn(async move {
+        let mut bytes = Vec::new();
+        let mut chunk = [0_u8; 8192];
+        let mut incomplete = false;
+        loop {
+            match reader.read(&mut chunk).await {
+                Ok(0) => break,
+                Ok(count) => {
+                    let remaining = MAX_STRUCTURED_OUTPUT_BYTES.saturating_sub(bytes.len());
+                    if count > remaining {
+                        incomplete = true;
+                    }
+                    bytes.extend_from_slice(&chunk[..count.min(remaining)]);
+                }
+                Err(error) => {
+                    warn!(error = %error, "Не удалось дочитать структурированный stdout");
+                    incomplete = true;
+                    break;
+                }
+            }
+        }
+        match String::from_utf8(bytes) {
+            Ok(text) => (text, incomplete),
+            Err(error) => {
+                warn!(error = %error.utf8_error(), "Структурированный stdout содержит некорректный UTF-8");
+                (String::new(), true)
+            }
+        }
+    }))
+}
+
 async fn collect_stream(
-    handle: Option<JoinHandle<(String, bool)>>,
-    bounded_drain: bool,
+    handle: Option<StreamTask>,
+    cancellation_token: &CancellationToken,
 ) -> (String, bool) {
     let Some(mut task) = handle else {
         return (String::new(), false);
     };
+    tokio::select! {
+        biased;
+        () = cancellation_token.cancelled() => (String::new(), true),
+        result = tokio::time::timeout(STREAM_DRAIN_AFTER_KILL_TIMEOUT, &mut task.0) => {
+            match result {
+                Ok(Ok(output)) => output,
+                Ok(Err(error)) => {
+                    warn!(error = %error, "Задача чтения вывода завершилась с ошибкой");
+                    (String::new(), true)
+                }
+                Err(_) => {
+                    warn!("Истекло время дочитывания stdout/stderr после завершения процесса");
+                    (String::new(), true)
+                }
+            }
+        }
+    }
+}
 
-    if !bounded_drain {
-        return task.await.unwrap_or_default();
+#[cfg(test)]
+mod regression_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn oversized_single_line_reports_truncation() {
+        let reader = std::io::Cursor::new(vec![b'x'; MAX_CAPTURED_BYTES + 100]);
+        let task = spawn_stream_reader(reader, OutputEncoding::Utf8, true, None);
+        let (_, truncated) = collect_stream(Some(task), &CancellationToken::new()).await;
+        assert!(truncated);
     }
 
-    match tokio::time::timeout(STREAM_DRAIN_AFTER_KILL_TIMEOUT, &mut task).await {
-        Ok(res) => res.unwrap_or_default(),
-        Err(_) => {
-            task.abort();
-            (String::new(), true)
-        }
+    #[tokio::test]
+    async fn normal_exit_does_not_wait_forever_for_inherited_pipe() {
+        let (reader, _writer) = tokio::io::duplex(64);
+        let task = spawn_stream_reader(reader, OutputEncoding::Utf8, true, None);
+        let result = tokio::time::timeout(
+            Duration::from_secs(2),
+            collect_stream(Some(task), &CancellationToken::new()),
+        )
+        .await;
+        assert!(result.is_ok());
+    }
+
+    #[tokio::test]
+    async fn structured_stdout_preserves_large_json_and_rejects_overflow() {
+        let json = format!("{{\"padding\":\"{}\"}}", "я".repeat(MAX_CAPTURED_BYTES));
+        let task = spawn_structured_reader(std::io::Cursor::new(json.as_bytes().to_vec()));
+        let (actual, incomplete) = collect_stream(Some(task), &CancellationToken::new()).await;
+        assert!(!incomplete);
+        assert_eq!(actual, json);
+        assert!(serde_json::from_str::<serde_json::Value>(&actual).is_ok());
+        let task = spawn_structured_reader(std::io::Cursor::new(vec![
+            b'x';
+            MAX_STRUCTURED_OUTPUT_BYTES
+                + 1
+        ]));
+        let (_, incomplete) = collect_stream(Some(task), &CancellationToken::new()).await;
+        assert!(incomplete);
+    }
+
+    #[tokio::test]
+    async fn cancellation_interrupts_drain_immediately() {
+        let (reader, _writer) = tokio::io::duplex(64);
+        let task = spawn_stream_reader(reader, OutputEncoding::Utf8, true, None);
+        let token = CancellationToken::new();
+        token.cancel();
+        let result = tokio::time::timeout(
+            Duration::from_millis(100),
+            collect_stream(Some(task), &token),
+        )
+        .await;
+        assert!(result.is_ok());
     }
 }

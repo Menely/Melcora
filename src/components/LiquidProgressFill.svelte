@@ -256,12 +256,14 @@
       return motionAllowed && (!isSettledComplete || indeterminateRef);
     };
 
+    let visible = true;
     let rafId = 0;
     let lastTime = performance.now();
     const phaseOffset = (lastTime % 10000) * 0.001;
 
     const tick = (now: number) => {
       rafId = 0;
+      if (!visible || document.hidden) return;
       const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) * 0.001));
       lastTime = now;
       const keepRunning = applyFrame(now * 0.00134 + phaseOffset, dt);
@@ -271,6 +273,11 @@
     };
 
     const startOrWake = () => {
+      if (!visible || document.hidden) {
+        if (rafId) window.cancelAnimationFrame(rafId);
+        rafId = 0;
+        return;
+      }
       if (!motionAllowed) {
         if (rafId) {
           window.cancelAnimationFrame(rafId);
@@ -288,6 +295,12 @@
       }
     };
 
+    const visibilityObserver = typeof IntersectionObserver === "undefined" ? null : new IntersectionObserver((entries) => {
+      visible = entries.some((entry) => entry.isIntersecting);
+      startOrWake();
+    });
+    if (containerEl) visibilityObserver?.observe(containerEl);
+    document.addEventListener("visibilitychange", startOrWake);
     wakeRaf = startOrWake;
     startOrWake();
 
@@ -297,6 +310,8 @@
         window.cancelAnimationFrame(rafId);
       }
       observer.disconnect();
+      visibilityObserver?.disconnect();
+      document.removeEventListener("visibilitychange", startOrWake);
       mediaQuery?.removeEventListener?.("change", syncMotion);
     };
   });

@@ -1,11 +1,11 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import ExtractorFilterSidebar from "../components/ExtractorFilterSidebar.svelte";
+  import FileQueue, { type FileQueueStatus } from "../components/FileQueue.svelte";
   import PathProgressField from "../components/PathProgressField.svelte";
   import StreamTree from "../components/StreamTree.svelte";
   import SvgIcon from "../components/SvgIcon.svelte";
   import ToolLogsPanel from "../components/ToolLogsPanel.svelte";
-  import { slidingPill } from "../lib/slidingPill";
   import {
     api,
     events,
@@ -14,6 +14,8 @@
     pickFilesDialog,
     subscribeSafe,
   } from "../lib/ipc";
+  import { mergeSettingsDraft } from "../lib/settingsDraft";
+  import { slidingPill } from "../lib/slidingPill";
   import type {
     AppSettings,
     ExtractionFlags,
@@ -23,6 +25,7 @@
     FilterRuleInput,
     FilterRuleMap,
     LogEntry,
+    ScannedFileEntry,
   } from "../lib/types";
 
   let {
@@ -44,9 +47,13 @@
   } = $props();
 
   let nodes = $state<ExtractorTreeNode[]>([]);
+  let scannedByKey = $state<Record<string, ScannedFileEntry>>({});
+  let fileStatuses = $state<Record<string, FileQueueStatus>>({});
+  let selectedFilePaths = $state<string[]>([]);
   let availableOptions = $state<FilterRuleMap>({});
   let selectedRules = $state<FilterRuleInput[]>([]);
   let leftPane = $state<"files" | "tree" | "logs">("tree");
+  let rightTab = $state<"tracks" | "special">("tracks");
   let outputDirectory = $state("");
   let extractVideo = $state(true);
   let extractAudio = $state(true);
@@ -54,15 +61,168 @@
   let extractFonts = $state(true);
   let packToContainers = $state(false);
   let createSubfolder = $state(true);
+  let saveAlongsideOriginal = $state(false);
   let syncedSettings = false;
+  let previousSettings: AppSettings | null = null;
   let lastSavedSig = "";
   let autoSaveTimer: ReturnType<typeof setTimeout> | null = null;
 
   let isScanning = $state(false);
   let isExtracting = $state(false);
+  let isPaused = $state(false);
+  let activeJobCount = $state(1);
+  let activeJobPathsById = new Map<string, string>();
+  let activeBatchPaths: string[] = [];
+  let completedJobs = $state(0);
+  let currentFilePercent = $state("");
+  let currentFileTitle = $state("Ожидание");
   let progressPercent = $state(0);
   let statusText = $state("");
   let results = $state<ExtractionResult[]>([]);
+  let copiedErrors = $state(false);
+  let scanCancelled = false;
+
+  const PLAN_META: {
+    key: string;
+    label: string;
+    icon: string;
+    catClass: string;
+    targetRaw: string;
+    targetPacked: string;
+  }[] = [
+    { key: "video", label: "Видео", icon: "Video", catClass: "Video", targetRaw: "RAW", targetPacked: "MP4" },
+    { key: "audio", label: "Аудио", icon: "Audio", catClass: "Audio", targetRaw: "RAW", targetPacked: "M4A" },
+    { key: "subtitle", label: "Субтитры", icon: "Subtitle", catClass: "Image", targetRaw: "MKS", targetPacked: "MKS" },
+    { key: "attachment", label: "Вложения", icon: "Font", catClass: "Document", targetRaw: "FILE", targetPacked: "FILE" },
+  ];
+
+  function fileNameFromPath(path: string): string {
+    const slash = Math.max(path.lastIndexOf("\\"), path.lastIndexOf("/"));
+    return slash >= 0 ? path.slice(slash + 1) : path;
+  }
+
+  function fileDirFromPath(path: string): string {
+    const slash = Math.max(path.lastIndexOf("\\"), path.lastIndexOf("/"));
+    return slash > 0 ? path.slice(0, slash) : "";
+  }
+
+  function formatBytes(bytes: number): string {
+    if (!Number.isFinite(bytes) || bytes <= 0) return "0 Б";
+    const units = ["Б", "КБ", "МБ", "ГБ", "ТБ"];
+    let val = bytes;
+    let idx = 0;
+    while (val >= 1024 && idx < units.length - 1) {
+      val /= 1024;
+      idx += 1;
+    }
+    const text = val >= 10 || idx === 0 ? val.toFixed(0) : val.toFixed(2).replace(/\.?0+$/, "");
+    return `${text} ${units[idx]}`;
+  }
+
+  function moveArrayItem<T>(arr: T[], fromIdx: number, toIdx: number): T[] {
+    if (fromIdx === toIdx || fromIdx < 0 || toIdx < 0 || fromIdx >= arr.length || toIdx >= arr.length) {
+      return arr;
+    }
+    const next = [...arr];
+    const [moved] = next.splice(fromIdx, 1);
+    next.splice(toIdx, 0, moved);
+    return next;
+  }
+
+  let queueEntries = $derived<ScannedFileEntry[]>(
+    nodes.map((node) => {
+      const key = normalizePathKey(node.FilePath, osFamily);
+      const cached = scannedByKey[key];
+      if (cached) return cached;
+      return {
+        path: node.FilePath,
+        name: fileNameFromPath(node.FilePath),
+        category: "Video",
+        sizeBytes: 0,
+        sizeFormatted: node.FileSizeStr || "—",
+      };
+    }),
+  );
+
+  let fileBadges = $derived.by(() => {
+    const map: Record<string, string> = {};
+    for (const file of nodes) {
+      const key = normalizePathKey(file.FilePath, osFamily);
+      const visible = file.Children.filter((ch) => ch.IsVisible);
+      const checked = visible.filter((ch) => ch.CheckState === true).length;
+      map[key] = checked > 0 ? `${checked}/${visible.length} дор.` : `${visible.length} дор.`;
+    }
+    return map;
+  });
+
+  let totalTrackCount = $derived(
+    nodes.reduce((sum, file) => sum + file.Children.length, 0),
+  );
+
+  let selectedTrackCount = $derived(
+    nodes.reduce(
+      (sum, file) => sum + file.Children.filter((ch) => ch.IsVisible && ch.CheckState === true).length,
+      0,
+    ),
+  );
+
+  let selectedFilesCount = $derived(
+    nodes.filter((file) => file.Children.some((ch) => ch.IsVisible && ch.CheckState === true)).length,
+  );
+
+  let totalQueueBytes = $derived(
+    queueEntries.reduce((sum, item) => sum + (item.sizeBytes || 0), 0),
+  );
+
+  let formattedTotalSize = $derived(
+    nodes.length === 0 ? "0 Б" : totalQueueBytes > 0 ? formatBytes(totalQueueBytes) : (nodes[0]?.FileSizeStr || "—"),
+  );
+
+  let planCategories = $derived.by(() => {
+    return PLAN_META.map((meta) => {
+      let selected = 0;
+      let visible = 0;
+      for (const file of nodes) {
+        for (const ch of file.Children) {
+          if (ch.TrackType.toLowerCase() !== meta.key) continue;
+          if (ch.IsVisible) {
+            visible += 1;
+            if (ch.CheckState === true) selected += 1;
+          }
+        }
+      }
+      return {
+        ...meta,
+        selected,
+        visible,
+        targetLabel: packToContainers ? meta.targetPacked : meta.targetRaw,
+      };
+    }).filter((entry) => entry.visible > 0);
+  });
+
+  let openableBottomFolder = $derived.by(() => {
+    if (saveAlongsideOriginal) {
+      const first = nodes[0]?.FilePath;
+      return first ? fileDirFromPath(first) : "";
+    }
+    return outputDirectory.trim();
+  });
+
+  let failedMessages = $derived(
+    results.filter((r) => !r.IsSuccess).map((r) => r.ErrorMessage || "Ошибка извлечения"),
+  );
+
+  let successCount = $derived(results.filter((r) => r.IsSuccess).length);
+  let errorCount = $derived(results.filter((r) => !r.IsSuccess).length);
+
+  let summaryStatus = $derived.by(() => {
+    if (isScanning) return { label: "Анализ", kind: "running" as const };
+    if (isExtracting && isPaused) return { label: "Пауза", kind: "paused" as const };
+    if (isExtracting) return { label: "Извлечение", kind: "running" as const };
+    if (results.length > 0 && failedMessages.length > 0) return { label: "Ошибка", kind: "error" as const };
+    if (results.length > 0) return { label: "Готово", kind: "success" as const };
+    return { label: "Ожидание", kind: "idle" as const };
+  });
 
   function buildExtractorSettings(): AppSettings {
     return {
@@ -70,24 +230,33 @@
       ...currentFlags(),
       ExtractorLeftPane: leftPane,
       ExtractorOutputDirectory: outputDirectory.trim(),
+      ExtractorSaveAlongsideOriginal: saveAlongsideOriginal,
     };
   }
 
   $effect(() => {
-    if (!syncedSettings) {
-      extractVideo = settings.ExtractVideo;
-      extractAudio = settings.ExtractAudio;
-      extractSubtitles = settings.ExtractSubtitles;
-      extractFonts = settings.ExtractFonts;
-      packToContainers = settings.PackToContainers;
-      createSubfolder = settings.CreateSubfolder;
+    if (settings !== previousSettings) {
+      const effectiveSettings = mergeSettingsDraft(previousSettings, settings, buildExtractorSettings());
+      if (autoSaveTimer !== null) {
+        clearTimeout(autoSaveTimer);
+        autoSaveTimer = null;
+      }
+      previousSettings = settings;
+
+      extractVideo = effectiveSettings.ExtractVideo;
+      extractAudio = effectiveSettings.ExtractAudio;
+      extractSubtitles = effectiveSettings.ExtractSubtitles;
+      extractFonts = effectiveSettings.ExtractFonts;
+      packToContainers = effectiveSettings.PackToContainers;
+      createSubfolder = effectiveSettings.CreateSubfolder;
+      saveAlongsideOriginal = effectiveSettings.ExtractorSaveAlongsideOriginal ?? false;
       leftPane =
-        settings.ExtractorLeftPane === "files" || settings.ExtractorLeftPane === "logs"
-          ? settings.ExtractorLeftPane
+        effectiveSettings.ExtractorLeftPane === "files" || effectiveSettings.ExtractorLeftPane === "logs"
+          ? effectiveSettings.ExtractorLeftPane
           : "tree";
-      outputDirectory = settings.ExtractorOutputDirectory ?? "";
+      outputDirectory = effectiveSettings.ExtractorOutputDirectory ?? "";
       syncedSettings = true;
-      lastSavedSig = JSON.stringify(buildExtractorSettings());
+      lastSavedSig = JSON.stringify(settings);
     }
   });
 
@@ -100,7 +269,13 @@
     autoSaveTimer = setTimeout(() => {
       autoSaveTimer = null;
       lastSavedSig = sig;
-      api.saveSettings(next).then(([saved]) => onSettingsChanged(saved)).catch(() => {});
+      api
+        .saveSettings(next)
+        .then(([saved]) => onSettingsChanged(saved))
+        .catch((err) => {
+          statusText = `Не удалось сохранить настройки: ${String(err)}`;
+          lastSavedSig = "";
+        });
     }, 250);
   });
 
@@ -114,13 +289,52 @@
 
   onMount(() => {
     const unProg = subscribeSafe(events.onExtractionProgress, (report: ExtractionProgress) => {
-      const total = Math.max(1, nodes.length);
+      if (!isExtracting) return;
+      const total = Math.max(1, activeJobCount);
+      const jobPct = Math.round(Math.min(100, Math.max(0, report.PercentComplete)));
       const pct = Math.min(
         100,
         Math.max(0, (report.CompletedJobs * 100 + report.PercentComplete) / total),
       );
       progressPercent = pct;
-      statusText = `${report.FileName} (${report.CompletedJobs} / ${total})`;
+      completedJobs = Math.min(total, report.CompletedJobs);
+      currentFilePercent = `${jobPct}%`;
+      currentFileTitle = isPaused ? "На паузе" : report.FileName || "Извлечение...";
+      statusText = isPaused
+        ? `На паузе · ${completedJobs} / ${total}`
+        : `${completedJobs} / ${total} · Задание: ${jobPct}% (${report.FileName})`;
+
+      let matchPath = activeJobPathsById.get(report.JobId);
+      if (!matchPath && report.FileName) {
+        const assigned = new Set(activeJobPathsById.values());
+        matchPath =
+          activeBatchPaths.find((p) => {
+            if (assigned.has(p)) return false;
+            const name = fileNameFromPath(p);
+            const dot = name.lastIndexOf(".");
+            const stem = dot > 0 ? name.slice(0, dot) : name;
+            return stem === report.FileName;
+          }) ??
+          activeBatchPaths.find((p) => {
+            const name = fileNameFromPath(p);
+            const dot = name.lastIndexOf(".");
+            const stem = dot > 0 ? name.slice(0, dot) : name;
+            return stem === report.FileName;
+          });
+        if (matchPath) {
+          activeJobPathsById.set(report.JobId, matchPath);
+        }
+      }
+      if (matchPath) {
+        const key = normalizePathKey(matchPath, osFamily);
+        fileStatuses = {
+          ...fileStatuses,
+          [key]: {
+            state: jobPct >= 100 ? "success" : "running",
+            percent: jobPct,
+          },
+        };
+      }
     });
 
     return () => {
@@ -128,10 +342,6 @@
       if (autoSaveTimer !== null) clearTimeout(autoSaveTimer);
     };
   });
-
-  let failedMessages = $derived(
-    results.filter((r) => !r.IsSuccess).map((r) => r.ErrorMessage || "Ошибка извлечения"),
-  );
 
   function currentFlags(): ExtractionFlags {
     return {
@@ -159,12 +369,11 @@
     }
   }
 
-  let scanCancelled = false;
-
   async function addFiles(rawPaths: string[]) {
     if (rawPaths.length === 0) return;
     isScanning = true;
     scanCancelled = false;
+    currentFileTitle = "Анализ потоков...";
     statusText = "Сканирование потоков ffprobe...";
     try {
       const scanned = await api.scanPathsForFiles(rawPaths);
@@ -175,6 +384,12 @@
         existing.add(key);
         return true;
       });
+
+      const nextScanned = { ...scannedByKey };
+      for (const entry of candidates) {
+        nextScanned[normalizePathKey(entry.path, osFamily)] = entry;
+      }
+      scannedByKey = nextScanned;
 
       const probedNodes: ExtractorTreeNode[] = [];
       for (let i = 0; i < candidates.length; i += 3) {
@@ -187,14 +402,18 @@
       nodes = [...nodes, ...probedNodes];
       rebuildAvailableOptions();
       if (!outputDirectory && nodes.length > 0) {
-        const first = nodes[0].FilePath;
-        const slash = Math.max(first.lastIndexOf("\\"), first.lastIndexOf("/"));
-        if (slash > 0) outputDirectory = first.slice(0, slash);
+        const dir = fileDirFromPath(nodes[0].FilePath);
+        if (dir) outputDirectory = dir;
       }
       await applyFilters(null);
-      statusText = `Готово (файлов: ${nodes.length})`;
+      statusText = scanCancelled
+        ? `Сканирование остановлено (файлов: ${nodes.length})`
+        : `Готово (файлов: ${nodes.length})`;
+      currentFileTitle = nodes.length > 0 ? `В очереди: ${nodes.length}` : "Добавьте файлы";
     } catch (err) {
-      statusText = `Ошибка анализа: ${String(err)}`;
+      statusText = scanCancelled
+        ? `Сканирование остановлено (файлов: ${nodes.length})`
+        : `Ошибка анализа: ${String(err)}`;
     } finally {
       isScanning = false;
     }
@@ -244,7 +463,7 @@
       idx >= 0
         ? selectedRules.filter((_, i) => i !== idx)
         : [...selectedRules, { trackType, property, value }];
-    applyFilters(trackType);
+    void applyFilters(trackType);
   }
 
   function refreshFileState(file: ExtractorTreeNode) {
@@ -255,10 +474,11 @@
     else file.CheckState = null;
   }
 
-  function toggleFileCheck(fileIdx: number) {
+  function toggleFileCheck(fileIdx: number, forceState?: boolean) {
     const copy = [...nodes];
     const file = copy[fileIdx];
-    const nextState = file.CheckState !== true;
+    if (!file) return;
+    const nextState = typeof forceState === "boolean" ? forceState : file.CheckState !== true;
     for (const ch of file.Children) {
       if (ch.IsVisible) ch.CheckState = nextState;
     }
@@ -269,6 +489,7 @@
   function toggleTrackCheck(fileIdx: number, trackIndex: number) {
     const copy = [...nodes];
     const file = copy[fileIdx];
+    if (!file) return;
     for (const ch of file.Children) {
       if (ch.TrackIndex === trackIndex) ch.CheckState = ch.CheckState !== true;
     }
@@ -276,9 +497,80 @@
     nodes = copy;
   }
 
-  function removeFile(path: string) {
-    nodes = nodes.filter((n) => n.FilePath !== path);
+  function selectAllTracks(selected: boolean) {
+    const copy = [...nodes];
+    for (const file of copy) {
+      for (const ch of file.Children) {
+        if (ch.IsVisible) ch.CheckState = selected;
+      }
+      refreshFileState(file);
+    }
+    nodes = copy;
+  }
+
+  function clearCategorySelection(trackType: string) {
+    const copy = [...nodes];
+    for (const file of copy) {
+      for (const ch of file.Children) {
+        if (ch.TrackType.toLowerCase() === trackType) {
+          ch.CheckState = false;
+        }
+      }
+      refreshFileState(file);
+    }
+    nodes = copy;
+  }
+
+  function expandAllFiles(expanded: boolean) {
+    nodes = nodes.map((file) => ({ ...file, IsExpanded: expanded }));
+  }
+
+  function removeFiles(paths: string[]) {
+    if (paths.length === 0) return;
+    const removeSet = new Set(paths.map((p) => normalizePathKey(p, osFamily)));
+    nodes = nodes.filter((n) => !removeSet.has(normalizePathKey(n.FilePath, osFamily)));
+
+    const nextScanned = { ...scannedByKey };
+    const nextStatuses = { ...fileStatuses };
+    for (const key of removeSet) {
+      delete nextScanned[key];
+      delete nextStatuses[key];
+    }
+    scannedByKey = nextScanned;
+    fileStatuses = nextStatuses;
+    selectedFilePaths = selectedFilePaths.filter(
+      (p) => !removeSet.has(normalizePathKey(p, osFamily)),
+    );
+
     rebuildAvailableOptions();
+    selectedRules = selectedRules.filter((rule) => {
+      const cat = availableOptions[rule.trackType];
+      const prop = cat?.[rule.property];
+      if (!prop) return false;
+      const needle = rule.value.toLowerCase();
+      return Object.keys(prop).some((k) => k.toLowerCase() === needle);
+    });
+
+    if (nodes.length > 0) {
+      void applyFilters(null);
+    } else {
+      clearQueueState();
+    }
+  }
+
+  function clearQueueState() {
+    nodes = [];
+    scannedByKey = {};
+    fileStatuses = {};
+    selectedFilePaths = [];
+    selectedRules = [];
+    availableOptions = {};
+    results = [];
+    completedJobs = 0;
+    progressPercent = 0;
+    currentFilePercent = "";
+    currentFileTitle = "Добавьте файлы";
+    statusText = "";
   }
 
   async function pickFiles() {
@@ -293,26 +585,96 @@
 
   async function pickOutDir() {
     const folder = await pickDirectoryDialog();
-    if (folder) outputDirectory = folder;
+    if (folder) {
+      outputDirectory = folder;
+      await persistExtractorSettings();
+    }
   }
 
-  async function startExtraction() {
-    if (nodes.length === 0 || !outputDirectory.trim() || isExtracting) return;
+  async function togglePause() {
+    if (!isExtracting) return;
+    if (!isPaused) {
+      const ok = await api.pauseOperation("extractor");
+      if (ok) isPaused = true;
+    } else {
+      const ok = await api.resumeOperation("extractor");
+      if (ok) isPaused = false;
+    }
+  }
+
+  async function runExtraction(targetNodes: ExtractorTreeNode[]) {
+    const hasOutDir = saveAlongsideOriginal || Boolean(outputDirectory.trim());
+    const activeNodes = targetNodes.filter((file) =>
+      file.Children.some((ch) => ch.IsVisible && ch.CheckState === true),
+    );
+    if (activeNodes.length === 0 || !hasOutDir || isExtracting) return;
+
     await persistExtractorSettings();
     isExtracting = true;
+    isPaused = false;
+    activeJobCount = activeNodes.length;
+    completedJobs = 0;
     progressPercent = 0;
+    currentFilePercent = "0%";
+    currentFileTitle = fileNameFromPath(activeNodes[0].FilePath);
     results = [];
-    statusText = `0 / ${nodes.length}`;
+    statusText = `0 / ${activeJobCount}`;
+
+    const nextStatuses = { ...fileStatuses };
+    activeBatchPaths = [];
+    activeJobPathsById.clear();
+    for (const node of activeNodes) {
+      const key = normalizePathKey(node.FilePath, osFamily);
+      nextStatuses[key] = { state: "pending", percent: 0 };
+      activeBatchPaths.push(node.FilePath);
+    }
+    fileStatuses = nextStatuses;
+
     try {
-      const list = await api.startExtraction(nodes, outputDirectory.trim(), currentFlags());
+      const list = await api.startExtraction(
+        activeNodes,
+        outputDirectory.trim(),
+        currentFlags(),
+        saveAlongsideOriginal,
+      );
       results = list;
-      const errCount = list.filter((r) => !r.IsSuccess).length;
+      completedJobs = list.length;
       progressPercent = 100;
+      currentFilePercent = "";
+      const errCount = list.filter((r) => !r.IsSuccess).length;
+      currentFileTitle = errCount > 0 ? `Ошибок: ${errCount}` : "Извлечение завершено";
       statusText = errCount > 0 ? `Завершено с ошибками (${errCount})` : `Готово (${list.length})`;
+
+      const updatedStatuses = { ...fileStatuses };
+      list.forEach((res, idx) => {
+        const path = activeBatchPaths[idx];
+        if (!path) return;
+        const key = normalizePathKey(path, osFamily);
+        updatedStatuses[key] = {
+          state: res.IsSuccess ? "success" : "error",
+          percent: res.IsSuccess ? 100 : 0,
+          errorMessage: res.ErrorMessage,
+        };
+      });
+      fileStatuses = updatedStatuses;
     } catch (err) {
       statusText = `Остановлено: ${String(err)}`;
+      currentFileTitle = "Остановлено";
+      currentFilePercent = "";
     } finally {
       isExtracting = false;
+      isPaused = false;
+    }
+  }
+
+  async function copyErrors() {
+    if (failedMessages.length === 0) return;
+    try {
+      await navigator.clipboard.writeText(failedMessages.join("\n"));
+      copiedErrors = true;
+      setTimeout(() => (copiedErrors = false), 1500);
+    } catch {
+      // Буфер обмена может быть недоступен.
     }
   }
 
@@ -347,74 +709,67 @@
     <header class="col-header">
       <div class="title-wrap">
         <h2>Экстрактор</h2>
-        {#if nodes.length > 0}
-          <span class="count-pill tabular">{nodes.length}</span>
-        {/if}
       </div>
 
       <div class="header-actions">
         {#if nodes.length > 0}
           <button class="btn" disabled={isScanning || isExtracting} onclick={pickFiles}>
-            <SvgIcon name="Plus" size={13} />
+            <SvgIcon name="Plus" size={14} strokeWidth={2.2} />
             <span>Файлы</span>
           </button>
           <button class="btn" disabled={isScanning || isExtracting} onclick={pickFolder}>
-            <SvgIcon name="Folder" size={13} />
+            <SvgIcon name="Folder" size={14} strokeWidth={2.1} />
             <span>Папка</span>
           </button>
           <button
             type="button"
-            class="btn"
+            class="btn btn-icon"
             disabled={isExtracting || isScanning}
             title="Очистить список"
             aria-label="Очистить список файлов"
-            onclick={() => {
-              nodes = [];
-              selectedRules = [];
-              availableOptions = {};
-              results = [];
-              progressPercent = 0;
-              statusText = "";
-            }}
+            onclick={clearQueueState}
           >
-            <SvgIcon name="Trash" size={13} />
+            <SvgIcon name="Trash" size={15} strokeWidth={2.1} />
           </button>
         {/if}
 
-        <div class="segmented" use:slidingPill={leftPane}>
+        <div class="segmented pane-segmented" use:slidingPill={leftPane}>
           <button
-            class="seg-btn"
-            class:active={leftPane === "files"}
-            title="Список файлов"
-            onclick={() => (leftPane = "files")}
-          >
-            <SvgIcon name="List" size={13} />
-            <span>Файлы</span>
-          </button>
-          <button
-            class="seg-btn"
+            type="button"
+            class="seg-btn icon-seg-btn"
             class:active={leftPane === "tree"}
             title="Дерево потоков"
+            aria-label="Дерево потоков"
             onclick={() => (leftPane = "tree")}
           >
-            <SvgIcon name="Tree" size={13} />
-            <span>Потоки</span>
+            <SvgIcon name="Tree" size={16} strokeWidth={2.2} />
           </button>
           <button
-            class="seg-btn"
+            type="button"
+            class="seg-btn icon-seg-btn"
+            class:active={leftPane === "files"}
+            title="Список файлов"
+            aria-label="Список файлов"
+            onclick={() => (leftPane = "files")}
+          >
+            <SvgIcon name="List" size={16} strokeWidth={2.25} />
+          </button>
+          <button
+            type="button"
+            class="seg-btn icon-seg-btn"
             class:active={leftPane === "logs"}
             title="Журнал логов"
+            aria-label="Журнал логов"
             onclick={() => (leftPane = "logs")}
           >
-            <SvgIcon name="Logs" size={13} />
-            <span>Логи</span>
+            <SvgIcon name="Logs" size={16} strokeWidth={2.25} />
           </button>
         </div>
       </div>
     </header>
 
     <div class="work-area">
-      {#key leftPane === "logs"}
+      {#key leftPane}
         <div class="sub-pane-enter">
           {#if leftPane === "logs"}
             <ToolLogsPanel
@@ -423,20 +778,57 @@
               compact={true}
               emptyText="Логи извлечения потоков появятся здесь."
             />
+          {:else if leftPane === "files"}
+            <FileQueue
+              files={queueEntries}
+              {fileStatuses}
+              {fileBadges}
+              bind:selectedPaths={selectedFilePaths}
+              {osFamily}
+              disabled={isScanning || isExtracting}
+              emptyTitle="Перетащите видеофайлы или контейнеры сюда"
+              emptyHint="Анализ потоков выполняется через ffprobe. Поддерживаются MKV, MP4, MOV, AVI, WebM и аудиоконтейнеры."
+              singleActionLabel="Извлечь из файла"
+              selectedActionLabel="Извлечь из выбранных"
+              onPickFiles={pickFiles}
+              onPickFolder={pickFolder}
+              onClearQueue={clearQueueState}
+              onReorder={(fromPath, toPath) => {
+                if (isScanning || isExtracting || fromPath === toPath) return;
+                const fromIdx = nodes.findIndex((n) => n.FilePath === fromPath);
+                const toIdx = nodes.findIndex((n) => n.FilePath === toPath);
+                if (fromIdx >= 0 && toIdx >= 0) {
+                  nodes = moveArrayItem(nodes, fromIdx, toIdx);
+                }
+              }}
+              onRemove={(path) => removeFiles([path])}
+              onRemoveMany={removeFiles}
+              onConvertSingle={(item) => {
+                const target = nodes.find((n) => n.FilePath === item.path);
+                if (target) void runExtraction([target]);
+              }}
+              onConvertSelected={(items) => {
+                const set = new Set(items.map((i) => normalizePathKey(i.path, osFamily)));
+                const targets = nodes.filter((n) => set.has(normalizePathKey(n.FilePath, osFamily)));
+                if (targets.length > 0) void runExtraction(targets);
+              }}
+            />
           {:else}
             <StreamTree
               {nodes}
-              viewMode={leftPane}
               disabled={isScanning || isExtracting}
               onPickFiles={pickFiles}
               onPickFolder={pickFolder}
               onToggleExpand={(idx) => {
-                nodes[idx].IsExpanded = !nodes[idx].IsExpanded;
-                nodes = [...nodes];
+                const copy = [...nodes];
+                if (copy[idx]) copy[idx] = { ...copy[idx], IsExpanded: !copy[idx].IsExpanded };
+                nodes = copy;
               }}
+              onExpandAll={expandAllFiles}
               onToggleFile={toggleFileCheck}
               onToggleTrack={toggleTrackCheck}
-              onRemoveFile={removeFile}
+              onSelectAllTracks={selectAllTracks}
+              onRemoveFile={(path) => removeFiles([path])}
             />
           {/if}
         </div>
@@ -449,81 +841,250 @@
           id="extractor-target-dir"
           ariaLabel="Папка для сохранения потоков"
           bind:value={outputDirectory}
+          displayValueOverride={saveAlongsideOriginal ? "Сохранение в папку каждого оригинала" : undefined}
           placeholder="Выберите папку для сохранения потоков..."
-          disabled={isExtracting}
+          disabled={isExtracting || saveAlongsideOriginal}
           active={isExtracting || isScanning}
           indeterminate={isScanning}
           progress={progressPercent}
           {statusText}
         />
-        <button class="btn" disabled={isExtracting} onclick={pickOutDir}>Обзор...</button>
+        <button
+          class="btn"
+          disabled={isExtracting || saveAlongsideOriginal}
+          title={saveAlongsideOriginal ? "Отключите «Сохранять рядом с оригиналом» во вкладке спецнастроек" : undefined}
+          onclick={pickOutDir}
+        >
+          Обзор...
+        </button>
       </div>
 
       <div class="actions-line">
         <button
           class="btn btn-lg"
-          disabled={!outputDirectory.trim()}
-          onclick={() => api.openPathInShell(outputDirectory.trim(), false)}
+          disabled={!openableBottomFolder}
+          onclick={() => openableBottomFolder && api.openPathInShell(openableBottomFolder, false)}
         >
           <SvgIcon name="Folder" size={14} />
           <span>Открыть папку</span>
         </button>
 
-        {#if isExtracting || isScanning}
+        {#if isExtracting}
           <button
+            type="button"
+            class="btn btn-lg action-main"
+            class:btn-primary={isPaused}
+            onclick={togglePause}
+          >
+            <SvgIcon name={isPaused ? "Play" : "Pause"} size={15} strokeWidth={2.2} />
+            <span>{isPaused ? "Продолжить" : "Пауза"}</span>
+          </button>
+          <button
+            type="button"
             class="btn btn-lg btn-danger action-main"
             onclick={() => {
-              if (isScanning) {
-                scanCancelled = true;
-                void api.cancelOperation("extractor-probe");
-              } else {
-                void api.cancelOperation("extractor");
-              }
+              isPaused = false;
+              void api.cancelOperation("extractor");
             }}
           >
-            Отменить
+            <SvgIcon name="Close" size={15} strokeWidth={2.2} />
+            <span>Завершить</span>
+          </button>
+        {:else if isScanning}
+          <button
+            type="button"
+            class="btn btn-lg btn-danger action-main"
+            onclick={() => {
+              scanCancelled = true;
+              void api.cancelOperation("extractor-probe");
+            }}
+          >
+            <SvgIcon name="Close" size={15} strokeWidth={2.2} />
+            <span>Отменить</span>
           </button>
         {:else}
           <button
             class="btn btn-lg btn-primary action-main"
-            disabled={nodes.length === 0 || !outputDirectory.trim() || isScanning}
-            onclick={startExtraction}
+            disabled={nodes.length === 0 ||
+              selectedTrackCount === 0 ||
+              (!saveAlongsideOriginal && !outputDirectory.trim()) ||
+              isScanning}
+            onclick={() => runExtraction(nodes)}
           >
             Начать извлечение
           </button>
         {/if}
       </div>
-
-      {#if failedMessages.length > 0}
-        <div class="err-strip">{failedMessages[0]}</div>
-      {/if}
     </div>
   </section>
 
   <!-- ===== ПРАВАЯ КОЛОНКА (35%) ===== -->
   <aside class="right-col">
-    <header class="col-header">
-      <h2>Настройки</h2>
-    </header>
+    <div class="cat-switcher-wrap">
+      <div class="segmented cat-segmented" use:slidingPill={rightTab}>
+        <button
+          type="button"
+          class="seg-btn accent-active"
+          class:active={rightTab === "tracks"}
+          onclick={() => (rightTab = "tracks")}
+        >
+          <SvgIcon name="Tree" size={15} strokeWidth={2.15} />
+          <span>Настройка дорожек</span>
+        </button>
+        <button
+          type="button"
+          class="seg-btn accent-active"
+          class:active={rightTab === "special"}
+          onclick={() => (rightTab = "special")}
+        >
+          <SvgIcon name="Settings" size={15} strokeWidth={2.15} />
+          <span>Спецнастройки</span>
+        </button>
+      </div>
+    </div>
 
-    <ExtractorFilterSidebar
-      {availableOptions}
-      {selectedRules}
-      bind:extractVideo
-      bind:extractAudio
-      bind:extractSubtitles
-      bind:extractFonts
-      bind:packToContainers
-      bind:createSubfolder
-      disabled={isScanning || isExtracting}
-      onTypeFlagChange={onTypeFlagChange}
-      onOptionFlagChange={persistExtractorSettings}
-      onToggleRule={toggleRule}
-      onResetFilters={() => {
-        selectedRules = [];
-        applyFilters(null);
-      }}
-    />
+    <div class="right-cards-scroll scroll-area">
+      <ExtractorFilterSidebar
+        activeTab={rightTab}
+        {availableOptions}
+        {selectedRules}
+        bind:extractVideo
+        bind:extractAudio
+        bind:extractSubtitles
+        bind:extractFonts
+        bind:packToContainers
+        bind:createSubfolder
+        bind:saveAlongsideOriginal
+        disabled={isScanning || isExtracting}
+        onTypeFlagChange={onTypeFlagChange}
+        onOptionFlagChange={persistExtractorSettings}
+        onToggleRule={toggleRule}
+        onResetFilters={() => {
+          selectedRules = [];
+          void applyFilters(null);
+        }}
+      />
+
+      {#if planCategories.length > 0}
+        <div class="plan-card panel">
+          <div class="plan-head">
+            <span>План извлечения</span>
+            {#if selectedTrackCount > 0}
+              <span class="plan-sub tabular">Выбрано: {selectedTrackCount}</span>
+            {/if}
+          </div>
+
+          <div class="plan-list">
+            {#each planCategories as item (item.key)}
+              <div class="plan-row" class:plan-active={item.selected > 0}>
+                <span class="plan-ico cat-{item.catClass}">
+                  <SvgIcon name={item.icon} size={15} strokeWidth={2.1} />
+                </span>
+                <span class="plan-label">{item.label}</span>
+                <span class="plan-count tabular">{item.selected}/{item.visible}</span>
+                <span class="plan-arrow" aria-hidden="true">→</span>
+                <span class="plan-target">{item.targetLabel}</span>
+                {#if item.selected > 0}
+                  <button
+                    type="button"
+                    class="plan-clear"
+                    title={`Снять выбор: ${item.label}`}
+                    aria-label={`Снять выбор категории ${item.label}`}
+                    disabled={isScanning || isExtracting}
+                    onclick={() => clearCategorySelection(item.key)}
+                  >
+                    <SvgIcon name="Close" size={12} strokeWidth={2.2} />
+                  </button>
+                {/if}
+              </div>
+            {/each}
+          </div>
+        </div>
+      {/if}
+    </div>
+
+    <div class="summary-card panel" class:has-errors={failedMessages.length > 0}>
+      <div class="sum-top">
+        <div class="sum-title-group">
+          <span class="sum-badge sum-badge-{summaryStatus.kind}">{summaryStatus.label}</span>
+          <span class="sum-file" title={currentFileTitle}>
+            {#if isExtracting || isScanning}
+              {currentFileTitle}
+            {:else if nodes.length > 0}
+              {selectedTrackCount > 0 ? `К извлечению: ${selectedTrackCount} дор.` : "Выберите дорожки"}
+            {:else}
+              Добавьте файлы
+            {/if}
+          </span>
+        </div>
+        <span class="sum-pct tabular">
+          {#if isExtracting && currentFilePercent}
+            {currentFilePercent}
+          {:else if nodes.length > 0}
+            {isExtracting || results.length > 0
+              ? `${completedJobs}/${activeJobCount}`
+              : `${selectedFilesCount}/${nodes.length}`}
+          {/if}
+        </span>
+      </div>
+
+      <div class="sum-progress-track" aria-hidden="true">
+        <div
+          class="sum-progress-fill sum-fill-{summaryStatus.kind}"
+          style="width: {Math.min(100, Math.max(0, progressPercent))}%;"
+        ></div>
+      </div>
+
+      <div class="sum-metrics">
+        <div class="sum-metric">
+          <span class="sum-k">Файлы</span>
+          <strong class="sum-v tabular">
+            {isExtracting || results.length > 0
+              ? `${completedJobs} / ${activeJobCount}`
+              : `${selectedFilesCount} / ${nodes.length}`}
+          </strong>
+        </div>
+        <div class="sum-metric">
+          <span class="sum-k">Дорожки</span>
+          <strong class="sum-v tabular">{selectedTrackCount} / {totalTrackCount}</strong>
+        </div>
+        <div class="sum-metric">
+          <span class="sum-k">Размер</span>
+          <strong class="sum-v tabular">{formattedTotalSize}</strong>
+        </div>
+        <div class="sum-metric">
+          <span class="sum-k">Итог</span>
+          <strong class="sum-v sum-result tabular">
+            <span class="ok">{successCount}</span>
+            <span class="sep">/</span>
+            <span class:bad={errorCount > 0 || failedMessages.length > 0}>{errorCount}</span>
+          </strong>
+        </div>
+      </div>
+
+      {#if failedMessages.length > 0}
+        <div class="sum-errors">
+          <div class="sum-err-head">
+            <span>Ошибки ({failedMessages.length})</span>
+            <div class="sum-err-actions">
+              <button type="button" class="sum-err-btn" onclick={copyErrors}>
+                <SvgIcon name="Copy" size={11} />
+                <span>{copiedErrors ? "Скопировано" : "Копировать"}</span>
+              </button>
+              <button type="button" class="sum-err-btn" onclick={() => (leftPane = "logs")}>
+                <SvgIcon name="Logs" size={11} />
+                <span>Логи</span>
+              </button>
+            </div>
+          </div>
+          <div class="sum-err-list scroll-area">
+            {#each failedMessages as msg, i (`${i}-${msg.slice(0, 20)}`)}
+              <div class="sum-err-row">{msg}</div>
+            {/each}
+          </div>
+        </div>
+      {/if}
+    </div>
   </aside>
 </div>
 
@@ -532,7 +1093,7 @@
     height: 100%;
     padding: var(--layout-top) var(--layout-inset) var(--layout-inset);
     display: grid;
-    grid-template-columns: minmax(0, 1.85fr) minmax(300px, 1fr);
+    grid-template-columns: minmax(0, 1.85fr) minmax(332px, 1fr);
     gap: var(--card-gap);
     min-height: 0;
   }
@@ -570,19 +1131,15 @@
     letter-spacing: -0.02em;
   }
 
-  .count-pill {
-    padding: 1px 7px;
-    border-radius: 999px;
-    font-size: 11.5px;
-    font-weight: 600;
-    background: var(--accent-soft);
-    color: var(--text-primary);
-  }
-
   .header-actions {
     display: flex;
     align-items: center;
     gap: 6px;
+  }
+
+  .pane-segmented .icon-seg-btn {
+    width: 34px;
+    padding: 0;
   }
 
   .work-area {
@@ -594,7 +1151,7 @@
 
   .bottom-bar {
     padding: 12px 14px;
-    min-height: var(--bottom-card-height);
+    height: var(--bottom-card-height);
     display: flex;
     flex-direction: column;
     justify-content: space-between;
@@ -613,12 +1170,350 @@
     flex: 1;
   }
 
-  .err-strip {
-    padding: 6px 10px;
+  .cat-switcher-wrap {
+    display: flex;
+    justify-content: center;
+    height: var(--header-row-height);
+    min-height: var(--header-row-height);
+    align-items: center;
+    flex-shrink: 0;
+  }
+
+  .cat-segmented {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .cat-segmented .seg-btn {
+    flex: 1 1 0;
+    padding: 0 10px;
+    gap: 6px;
+    white-space: nowrap;
+  }
+
+  .right-cards-scroll {
+    flex: 0 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--card-gap);
+    overflow-y: auto;
+    overflow-x: hidden;
+  }
+
+  .plan-card {
+    flex-shrink: 0;
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .plan-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 13px;
+    font-weight: 600;
+  }
+
+  .plan-sub {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--accent-ink);
+  }
+
+  .plan-list {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+
+  .plan-row {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 6px 9px;
     border-radius: var(--radius-sm);
+    background: var(--surface-input);
+    font-size: 12px;
+    color: var(--text-secondary);
+  }
+
+  .plan-row.plan-active {
+    background: var(--surface-queue-card);
+    color: var(--text-primary);
+  }
+
+  .plan-ico {
+    display: inline-flex;
+    align-items: center;
+    flex-shrink: 0;
+  }
+
+  .cat-Video { color: var(--cat-video, #aba0d4); }
+  .cat-Audio { color: var(--cat-audio, #7fb4b6); }
+  .cat-Image { color: var(--cat-images, #c9b086); }
+  .cat-Document { color: var(--cat-documents, #7fae98); }
+
+  .plan-label {
+    font-weight: 600;
+    flex: 1;
+    min-width: 0;
+  }
+
+  .plan-count {
+    font-size: 11px;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: var(--surface-elevated);
+    color: var(--text-secondary);
+  }
+
+  .plan-row.plan-active .plan-count {
+    background: var(--accent-soft);
+    color: var(--accent-ink);
+  }
+
+  .plan-arrow {
+    color: var(--text-muted);
+    font-size: 11px;
+  }
+
+  .plan-target {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-secondary);
+    min-width: 34px;
+    text-align: right;
+  }
+
+  .plan-clear {
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    border: none;
+    border-radius: var(--radius-xs);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-muted);
+  }
+
+  .plan-clear:hover:not(:disabled) {
     background: var(--danger-soft);
     color: var(--danger-ink);
+  }
+
+  .summary-card {
+    margin-top: auto;
+    flex-shrink: 0;
+    padding: 12px 16px;
+    min-height: var(--bottom-card-height);
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 8px;
+    transition: border-color 220ms var(--ease-standard);
+  }
+
+  .summary-card.has-errors {
+    border-color: var(--danger-border);
+  }
+
+  .sum-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .sum-title-group {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+    flex: 1;
+  }
+
+  .sum-badge {
+    padding: 2px 7px;
+    border-radius: var(--radius-pill);
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    flex-shrink: 0;
+    background: var(--surface-input);
+    color: var(--text-secondary);
+  }
+
+  .sum-badge-running {
+    background: var(--accent-soft);
+    color: var(--accent-ink);
+  }
+
+  .sum-badge-paused {
+    background: color-mix(in srgb, #f59e0b 18%, transparent);
+    color: #f59e0b;
+  }
+
+  .sum-badge-success {
+    background: color-mix(in srgb, var(--success) 16%, transparent);
+    color: var(--success);
+  }
+
+  .sum-badge-error {
+    background: var(--danger-soft);
+    color: var(--danger-ink);
+  }
+
+  .sum-file {
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--text-secondary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .sum-pct {
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--accent-ink);
+    flex-shrink: 0;
+  }
+
+  .sum-progress-track {
+    width: 100%;
+    height: 3px;
+    border-radius: 999px;
+    background: var(--surface-input);
+    overflow: hidden;
+  }
+
+  .sum-progress-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: var(--accent);
+    transition: width 220ms var(--ease-standard), background-color 220ms var(--ease-standard);
+  }
+
+  .sum-fill-paused {
+    background: #f59e0b;
+  }
+
+  .sum-fill-success {
+    background: var(--success);
+  }
+
+  .sum-fill-error {
+    background: var(--danger);
+  }
+
+  .sum-metrics {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px 12px;
+  }
+
+  .sum-metric {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 3px 6px;
+    border-radius: var(--radius-xs);
+    background: color-mix(in srgb, var(--surface-input) 62%, transparent);
+    min-width: 0;
+  }
+
+  .sum-k {
+    font-size: 11px;
+    color: var(--text-muted);
+    white-space: nowrap;
+  }
+
+  .sum-v {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-primary);
+    white-space: nowrap;
+  }
+
+  .sum-result {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+  }
+
+  .sum-result .ok {
+    color: var(--success);
+  }
+
+  .sum-result .sep {
+    color: var(--text-muted);
+    font-weight: 400;
+  }
+
+  .sum-result .bad {
+    color: var(--danger-ink);
+  }
+
+  .sum-errors {
+    margin-top: 2px;
+    padding: 7px 9px;
+    border-radius: var(--radius-sm);
+    background: var(--danger-soft);
+    border: 1px solid var(--danger-border);
+    color: var(--danger-ink);
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+
+  .sum-err-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
     font-size: 11.5px;
+    font-weight: 600;
+  }
+
+  .sum-err-actions {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .sum-err-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 6px;
+    border-radius: var(--radius-xs);
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--danger-ink);
+    border: none;
+  }
+
+  .sum-err-btn:hover {
+    background: color-mix(in srgb, var(--danger) 20%, transparent);
+  }
+
+  .sum-err-list {
+    max-height: 76px;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    font-size: 11.5px;
+    user-select: text;
+  }
+
+  .sum-err-row {
+    line-height: 1.35;
+    word-break: break-word;
   }
 
   @media (max-width: 900px) {

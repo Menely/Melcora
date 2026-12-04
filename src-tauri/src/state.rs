@@ -10,24 +10,17 @@ use crate::ffmpeg::{
 };
 use crate::logging::{FileLogService, LogEntry, install_crash_hook};
 use crate::media_info::MediaProbe;
+use crate::operations::OperationRegistry;
 use crate::portable::{AppPaths, PortablePaths};
-use crate::process::{PauseController, ProcessRunner, SystemProcessRunner};
+use crate::process::{ProcessRunner, SystemProcessRunner};
 use crate::settings::SettingsStore;
 use crate::statistics::StatisticsStore;
 use crate::tools::{PortableToolLocator, SystemTaskbarProgress, ToolLocator};
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use tauri::{AppHandle, Emitter};
-use tokio_util::sync::CancellationToken;
 use tracing::warn;
-
-/// Контроллер активной операции с токеном отмены и управлением паузой.
-#[derive(Clone)]
-struct OperationControl {
-    token: CancellationToken,
-    pause: Arc<PauseController>,
-}
 
 const MAX_LOG_HISTORY: usize = 1000;
 
@@ -62,7 +55,7 @@ pub struct AppState {
     /// Буфер последних записей лога для UI (до 1000 строк).
     pub log_history: Arc<Mutex<VecDeque<LogEntry>>>,
     /// Активные контроллеры фоновых операций по ключу (`"converter"`, `"extractor"`, `"downloader"`).
-    active_operations: Mutex<HashMap<String, OperationControl>>,
+    pub operations: OperationRegistry,
     /// Время запуска приложения для расчёта длительности сессии.
     pub started_at: Instant,
 }
@@ -144,7 +137,7 @@ impl AppState {
             downloader,
             encoders,
             log_history: Arc::new(Mutex::new(VecDeque::with_capacity(MAX_LOG_HISTORY))),
-            active_operations: Mutex::new(HashMap::new()),
+            operations: OperationRegistry::default(),
             started_at: Instant::now(),
         }
     }
@@ -164,108 +157,5 @@ impl AppState {
                     warn!("Не удалось отправить запись лога в интерфейс: {err}");
                 }
             }));
-    }
-
-    /// Регистрирует новый токен отмены и контроллер паузы для операции,
-    /// предварительно отменяя предыдущую операцию с тем же ключом.
-    #[must_use]
-    pub fn begin_operation_with_pause(
-        &self,
-        key: &str,
-    ) -> (CancellationToken, Arc<PauseController>) {
-        let control = OperationControl {
-            token: CancellationToken::new(),
-            pause: PauseController::new(),
-        };
-        if let Ok(mut guard) = self.active_operations.lock()
-            && let Some(prev) = guard.insert(key.to_string(), control.clone())
-        {
-            prev.token.cancel();
-        }
-        (control.token, control.pause)
-    }
-
-    /// Регистрирует новый токен отмены для операции, предварительно отменяя предыдущую с тем же ключом.
-    #[must_use]
-    pub fn begin_operation(&self, key: &str) -> CancellationToken {
-        self.begin_operation_with_pause(key).0
-    }
-
-    /// Возвращает активный (не отменённый) токен для пакетной группы операций
-    /// или регистрирует новый, если группа ещё не запущена.
-    #[must_use]
-    pub fn begin_or_reuse_operation(&self, key: &str) -> CancellationToken {
-        if let Ok(mut guard) = self.active_operations.lock() {
-            if let Some(existing) = guard.get(key)
-                && !existing.token.is_cancelled()
-            {
-                return existing.token.clone();
-            }
-            let control = OperationControl {
-                token: CancellationToken::new(),
-                pause: PauseController::new(),
-            };
-            guard.insert(key.to_string(), control.clone());
-            return control.token;
-        }
-        CancellationToken::new()
-    }
-
-    /// Удаляет контроллер операции после её завершения.
-    pub fn finish_operation(&self, key: &str) {
-        if let Ok(mut guard) = self.active_operations.lock() {
-            guard.remove(key);
-        }
-    }
-
-    /// Ставит активную операцию на паузу и замораживает её дочерние процессы.
-    #[must_use]
-    pub fn pause_operation(&self, key: &str) -> bool {
-        let pause = {
-            let Ok(guard) = self.active_operations.lock() else {
-                return false;
-            };
-            guard
-                .get(key)
-                .filter(|ctrl| !ctrl.token.is_cancelled())
-                .map(|ctrl| Arc::clone(&ctrl.pause))
-        };
-        pause.is_some_and(|ctrl| ctrl.pause())
-    }
-
-    /// Снимает активную операцию с паузы и возобновляет её дочерние процессы.
-    #[must_use]
-    pub fn resume_operation(&self, key: &str) -> bool {
-        let pause = {
-            let Ok(guard) = self.active_operations.lock() else {
-                return false;
-            };
-            guard
-                .get(key)
-                .filter(|ctrl| !ctrl.token.is_cancelled())
-                .map(|ctrl| Arc::clone(&ctrl.pause))
-        };
-        pause.is_some_and(|ctrl| ctrl.resume())
-    }
-
-    /// Отменяет активную операцию по ключу и возвращает `true`, если она была активна.
-    #[must_use]
-    pub fn cancel_operation(&self, key: &str) -> bool {
-        if let Ok(mut guard) = self.active_operations.lock()
-            && let Some(ctrl) = guard.remove(key)
-        {
-            ctrl.token.cancel();
-            return true;
-        }
-        false
-    }
-
-    /// Отменяет все активные фоновые операции (например, при закрытии главного окна).
-    pub fn cancel_all_operations(&self) {
-        if let Ok(mut guard) = self.active_operations.lock() {
-            for (_key, ctrl) in guard.drain() {
-                ctrl.token.cancel();
-            }
-        }
     }
 }

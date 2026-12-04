@@ -130,6 +130,7 @@ impl StatisticsData {
 pub struct StatisticsStore {
     file_path: PathBuf,
     data: Mutex<StatisticsData>,
+    persistence: Mutex<()>,
 }
 
 impl std::fmt::Debug for StatisticsStore {
@@ -150,6 +151,7 @@ impl StatisticsStore {
         Self {
             file_path,
             data: Mutex::new(initial),
+            persistence: Mutex::new(()),
         }
     }
 
@@ -165,6 +167,7 @@ impl StatisticsStore {
     /// Регистрирует новую сессию при запуске приложения и сохраняет на диск.
     pub fn register_session(&self) -> Result<()> {
         let today = current_utc_date_iso();
+        let _persistence = self.persistence.lock().unwrap_or_else(|p| p.into_inner());
         let snapshot = self.update_and_clone(|data| {
             data.session_count = data.session_count.saturating_add(1);
             let _ = data.ensure_today_entry(&today);
@@ -181,6 +184,7 @@ impl StatisticsStore {
     pub fn register_tool_launch_for(&self, tag: Option<&str>) -> Result<()> {
         let today = current_utc_date_iso();
         let clean_tag = tag.map(str::trim).filter(|value| !value.is_empty());
+        let _persistence = self.persistence.lock().unwrap_or_else(|p| p.into_inner());
         let snapshot = self.update_and_clone(|data| {
             data.total_tool_launches = data.total_tool_launches.saturating_add(1);
             if let Some(tool_tag) = clean_tag {
@@ -202,6 +206,7 @@ impl StatisticsStore {
             return Ok(());
         }
         let today = current_utc_date_iso();
+        let _persistence = self.persistence.lock().unwrap_or_else(|p| p.into_inner());
         let snapshot = self.update_and_clone(|data| {
             data.total_processed_files = data.total_processed_files.saturating_add(count);
             data.total_success_jobs = data.total_success_jobs.saturating_add(count);
@@ -224,6 +229,7 @@ impl StatisticsStore {
             return Ok(());
         }
         let today = current_utc_date_iso();
+        let _persistence = self.persistence.lock().unwrap_or_else(|p| p.into_inner());
         let snapshot = self.update_and_clone(|data| {
             if success_count > 0 {
                 data.total_processed_files =
@@ -281,6 +287,7 @@ impl StatisticsStore {
         let delta_secs = i64::try_from(elapsed.as_secs()).unwrap_or(i64::MAX);
         let today = current_utc_date_iso();
 
+        let _persistence = self.persistence.lock().unwrap_or_else(|p| p.into_inner());
         let snapshot = self.update_and_clone(|data| {
             data.total_time_in_app_ticks = data.total_time_in_app_ticks.saturating_add(delta_ticks);
             if delta_secs > 0 {
@@ -294,6 +301,7 @@ impl StatisticsStore {
     /// Полностью сбрасывает накопленную статистику с сохранением текущей сессии.
     pub fn reset(&self) -> Result<StatisticsData> {
         let today = current_utc_date_iso();
+        let _persistence = self.persistence.lock().unwrap_or_else(|p| p.into_inner());
         let snapshot = self.update_and_clone(|data| {
             *data = StatisticsData {
                 session_count: 1,

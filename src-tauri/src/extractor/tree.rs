@@ -180,7 +180,7 @@ impl ExtractorTreeNode {
     }
 }
 
-/// Строит список [`ExtractionJob`] из дерева файлов для выбранных потоков.
+/// Строит список [`ExtractionJob`] из дерева файлов только для файлов с выбранными потоками.
 #[must_use]
 pub fn build_extraction_jobs(
     files: &[ExtractorTreeNode],
@@ -189,15 +189,18 @@ pub fn build_extraction_jobs(
 ) -> Vec<ExtractionJob> {
     files
         .iter()
-        .map(|file_node| {
+        .filter_map(|file_node| {
             let selected = file_node.collect_selected_stream_indices();
-            ExtractionJob::create(
+            if selected.is_empty() {
+                return None;
+            }
+            Some(ExtractionJob::create(
                 &file_node.file_path,
                 output_directory,
                 flags,
                 Some(selected),
                 file_node.known_streams.clone(),
-            )
+            ))
         })
         .collect()
 }

@@ -66,8 +66,10 @@ impl ConversionOrchestrator {
         self.taskbar.set_progress_percent(0.0);
 
         let completed_counter = Arc::new(AtomicUsize::new(0));
-        let progress_map: Arc<Mutex<HashMap<Uuid, f64>>> =
-            Arc::new(Mutex::new(HashMap::with_capacity(total_jobs)));
+        let progress_map: Arc<Mutex<JobProgress>> = Arc::new(Mutex::new(JobProgress {
+            jobs: HashMap::with_capacity(total_jobs),
+            sum: 0.0,
+        }));
         let mut all_results = Vec::with_capacity(total_jobs);
 
         let batches = [
@@ -151,7 +153,7 @@ impl ConversionOrchestrator {
         configured_parallelism: usize,
         total_jobs: usize,
         completed_counter: &Arc<AtomicUsize>,
-        progress_map: &Arc<Mutex<HashMap<Uuid, f64>>>,
+        progress_map: &Arc<Mutex<JobProgress>>,
         on_progress: &ProgressCallback<ConversionProgress>,
         token: &CancellationToken,
     ) -> Result<Vec<ConversionResult>> {
@@ -251,7 +253,7 @@ async fn execute_single_job(
     job: ConversionJob,
     total_jobs: usize,
     completed_counter: Arc<AtomicUsize>,
-    progress_map: Arc<Mutex<HashMap<Uuid, f64>>>,
+    progress_map: Arc<Mutex<JobProgress>>,
     on_progress: ProgressCallback<ConversionProgress>,
     taskbar: Arc<dyn TaskbarProgress>,
     token: CancellationToken,
@@ -375,8 +377,14 @@ fn resolve_parallelism(category: EncoderCategory, configured: usize) -> usize {
     }
 }
 
+#[derive(Default)]
+struct JobProgress {
+    jobs: HashMap<Uuid, f64>,
+    sum: f64,
+}
+
 fn record_job_progress(
-    progress_map: &Mutex<HashMap<Uuid, f64>>,
+    progress_map: &Mutex<JobProgress>,
     job_id: Uuid,
     percent: f64,
     total_jobs: usize,
@@ -394,13 +402,12 @@ fn record_job_progress(
     let Ok(mut guard) = progress_map.lock() else {
         return clamped / (total_jobs as f64);
     };
-    let entry = guard.entry(job_id).or_insert(0.0);
-    if clamped > *entry {
-        *entry = clamped;
+    let previous = guard.jobs.get(&job_id).copied().unwrap_or(0.0);
+    if clamped > previous {
+        guard.jobs.insert(job_id, clamped);
+        guard.sum += clamped - previous;
     }
-
-    let sum: f64 = guard.values().sum();
-    (sum / (total_jobs as f64)).clamp(0.0, 100.0)
+    (guard.sum / (total_jobs as f64)).clamp(0.0, 100.0)
 }
 
 fn job_file_name(job: &ConversionJob) -> String {
@@ -460,5 +467,21 @@ fn record_conversion_stats(
         &pairs,
     ) {
         warn!("Не удалось обновить подробную статистику конвертации: {err}");
+    }
+}
+
+#[cfg(test)]
+mod progress_tests {
+    use super::*;
+    #[test]
+    fn progress_aggregation_is_monotonic_and_ignores_nonfinite_values() {
+        let progress = Mutex::new(JobProgress::default());
+        let first = Uuid::new_v4();
+        let second = Uuid::new_v4();
+        assert_eq!(record_job_progress(&progress, first, 50.0, 2), 25.0);
+        assert_eq!(record_job_progress(&progress, first, 10.0, 2), 25.0);
+        assert_eq!(record_job_progress(&progress, second, f64::NAN, 2), 25.0);
+        assert_eq!(record_job_progress(&progress, second, 100.0, 2), 75.0);
+        assert_eq!(record_job_progress(&progress, first, 100.0, 2), 100.0);
     }
 }
