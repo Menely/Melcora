@@ -1,0 +1,68 @@
+import autoAnimate from "@formkit/auto-animate";
+import type { Action } from "svelte/action";
+
+/**
+ * Проверяет системную настройку уменьшения анимаций (`prefers-reduced-motion`).
+ */
+export function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches)
+  );
+}
+
+/**
+ * Переставляет элемент массива с позиции `fromIndex` на `toIndex` без мутации исходного списка.
+ */
+export function moveArrayItem<T>(items: readonly T[], fromIndex: number, toIndex: number): T[] {
+  if (
+    fromIndex === toIndex ||
+    fromIndex < 0 ||
+    toIndex < 0 ||
+    fromIndex >= items.length ||
+    toIndex >= items.length
+  ) {
+    return [...items];
+  }
+  const next = [...items];
+  const [moved] = next.splice(fromIndex, 1);
+  if (moved !== undefined) {
+    next.splice(toIndex, 0, moved);
+  }
+  return next;
+}
+
+/**
+ * Плавная анимация изменений DOM в списках и очередях на базе `@formkit/auto-animate`
+ * с учётом настройки ОС `prefers-reduced-motion`.
+ */
+export const animateList: Action<HTMLElement, { duration?: number; enabled?: boolean } | undefined> = (
+  node,
+  params,
+) => {
+  const prefersReduced = prefersReducedMotion();
+
+  const controller = autoAnimate(node, {
+    duration: prefersReduced ? 0 : (params?.duration ?? 260),
+    easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+  });
+
+  const syncState = (next?: { enabled?: boolean }) => {
+    if (prefersReduced || next?.enabled === false) {
+      controller.disable();
+    } else {
+      controller.enable();
+    }
+  };
+
+  syncState(params);
+
+  return {
+    update(nextParams) {
+      syncState(nextParams);
+    },
+    destroy() {
+      controller.disable();
+    },
+  };
+};

@@ -1,0 +1,393 @@
+export interface AppSettings {
+  SchemaVersion: number;
+  AppName: string;
+  SelectedThemeIndex: number;
+  SelectedBackdropIndex: number;
+  VideoFormatIndex: number;
+  VideoAudioCopyIndex: number;
+  VideoAudioFormatIndex: number;
+  VideoSubtitleModeIndex: number;
+  VideoSubtitleFormatIndex: number;
+  AudioFormatIndex: number;
+  AudioAacEncoderIndex: number;
+  QaacQualityIndex: number;
+  DocumentFormatIndex: number;
+  PhotoFormatIndex: number;
+  PhotoQualityIndex: number;
+  PngCompressionIndex: number;
+  WavBitDepthIndex: number;
+  FlacCompressionIndex: number;
+  BitrateIndex: number;
+  IsWebpLossless: boolean;
+  OverwriteExisting: boolean;
+  UseSuffixVideo: boolean;
+  OverwriteVideo: boolean;
+  SuffixVideo: string;
+  UseSuffixAudio: boolean;
+  OverwriteAudio: boolean;
+  SuffixAudio: string;
+  UseSuffixDocument: boolean;
+  OverwriteDocument: boolean;
+  SuffixDocument: string;
+  UseSuffixImage: boolean;
+  OverwriteImage: boolean;
+  SuffixImage: string;
+  ConverterActiveCategory: number;
+  ConverterLeftPane: string;
+  ConverterTargetDirectory: string;
+  ConverterSharedConcurrencyEnabled: boolean;
+  ConverterSharedConcurrency: number;
+  ConverterConcurrencyVideo: number;
+  ConverterConcurrencyAudio: number;
+  ConverterConcurrencyDocument: number;
+  ConverterConcurrencyImage: number;
+  ConverterSharedSuffixEnabled: boolean;
+  UseSuffixShared: boolean;
+  SuffixShared: string;
+  DownloadTypeIndex: number;
+  DownloadQualityIndex: number;
+  DownloadAudioFormatIndex: number;
+  UseBrowserCookies: boolean;
+  SelectedBrowserIndex: number;
+  EmbedMetadata: boolean;
+  IsAuthEnabled: boolean;
+  DownloaderPackSubsIntoMkv: boolean;
+  DownloaderInfoTab: string;
+  DownloaderOutputDirectory: string;
+  ExtractVideo: boolean;
+  ExtractAudio: boolean;
+  ExtractSubtitles: boolean;
+  ExtractFonts: boolean;
+  PackToContainers: boolean;
+  CreateSubfolder: boolean;
+  ExtractorLeftPane: string;
+  ExtractorOutputDirectory: string;
+  WindowWidth: number;
+  WindowHeight: number;
+  WindowX: number;
+  WindowY: number;
+  RememberWindowSize: boolean;
+}
+
+export interface DailyActivityPoint {
+  Date: string;
+  Launches: number;
+  Files: number;
+  Seconds: number;
+  Bytes: number;
+}
+
+export interface StatisticsData {
+  TotalToolLaunches: number;
+  TotalProcessedFiles: number;
+  TotalTimeInAppTicks: number;
+  SessionCount: number;
+  FirstSeenDate: string | null;
+  TotalProcessedBytes: number;
+  TotalConversions: number;
+  TotalExtractions: number;
+  TotalDownloads: number;
+  TotalSuccessJobs: number;
+  TotalFailedJobs: number;
+  ToolLaunchesByTag: Record<string, number>;
+  FilesByCategory: Record<string, number>;
+  DailyActivity: DailyActivityPoint[];
+}
+
+export interface ToolDefinition {
+  tag: string;
+  title: string;
+  description: string;
+  category: string;
+  isClosable: boolean;
+  isAvailable: boolean;
+}
+
+export interface ToolCategoryInfo {
+  tag: string;
+  title: string;
+  tools: ToolDefinition[];
+}
+
+export interface BootstrapState {
+  settings: AppSettings;
+  statistics: StatisticsData;
+  tools: ToolDefinition[];
+  categories: ToolCategoryInfo[];
+  hasQaac: boolean;
+  osFamily: string;
+  backdropActive: boolean;
+  appVersion: string;
+  tempDir: string;
+  logsDir: string;
+}
+
+export interface LogEntry {
+  FormattedTimestamp: string;
+  FullTimestamp: string;
+  Level: string;
+  Source: string;
+  Message: string;
+  ExceptionInfo: string;
+}
+
+export type FileCategory = "Video" | "Audio" | "Document" | "Image";
+
+export interface ScannedFileEntry {
+  path: string;
+  name: string;
+  sizeBytes: number;
+  sizeFormatted: string;
+  category: FileCategory;
+}
+
+export interface ConversionOptions {
+  TargetDirectory: string;
+  VideoFormatIndex: number;
+  VideoAudioCopyIndex: number;
+  VideoAudioFormatIndex?: number;
+  VideoSubtitleModeIndex?: number;
+  VideoSubtitleFormatIndex?: number;
+  AudioFormatIndex: number;
+  AudioAacEncoderIndex?: number;
+  QaacQualityIndex: number;
+  DocumentFormatIndex: number;
+  PhotoFormatIndex: number;
+  PhotoQualityIndex: number;
+  PngCompressionIndex?: number;
+  WavBitDepthIndex: number;
+  FlacCompressionIndex: number;
+  BitrateIndex: number;
+  IsWebpLossless: boolean;
+  OverwriteExisting?: boolean;
+  OverwriteVideo?: boolean;
+  SuffixVideo?: string;
+  OverwriteAudio?: boolean;
+  SuffixAudio?: string;
+  OverwriteDocument?: boolean;
+  SuffixDocument?: string;
+  OverwriteImage?: boolean;
+  SuffixImage?: string;
+  ConcurrencyVideo?: number;
+  ConcurrencyAudio?: number;
+  ConcurrencyDocument?: number;
+  ConcurrencyImage?: number;
+}
+
+export interface ConversionProgress {
+  JobId: string;
+  FileName: string;
+  PercentComplete: number;
+  CompletedJobs: number;
+  TotalJobs: number;
+  InputFilePath?: string | null;
+  OverallPercent?: number | null;
+}
+
+export interface ConversionResult {
+  JobId: string;
+  IsSuccess: boolean;
+  OutputFilePath: string | null;
+  ErrorMessage: string | null;
+  Duration: { secs: number; nanos: number } | number;
+  InputFilePath?: string | null;
+}
+
+export interface MediaStreamInfo {
+  Index: number;
+  Type: string;
+  Codec: string;
+  CodecLongName: string;
+  Profile: string;
+  Width: number;
+  Height: number;
+  Channels: number;
+  Language: string;
+  Filename: string;
+  Title: string;
+}
+
+export interface ExtractionFlags {
+  ExtractVideo: boolean;
+  ExtractAudio: boolean;
+  ExtractSubtitles: boolean;
+  ExtractFonts: boolean;
+  PackToContainers: boolean;
+  CreateSubfolder: boolean;
+}
+
+export interface ExtractorTreeNode {
+  DisplayText: string;
+  IconGlyph: string;
+  FilePath: string;
+  TrackIndex: number;
+  TrackType: string;
+  Codec: string;
+  Language: string;
+  TrackTitle: string;
+  FileSizeStr: string;
+  IsFileNode: boolean;
+  IsVisible: boolean;
+  CheckState: boolean | null;
+  IsExpanded: boolean;
+  KnownStreams: MediaStreamInfo[] | null;
+  Children: ExtractorTreeNode[];
+}
+
+export type FilterRuleMap = Record<string, Record<string, Record<string, string>>>;
+
+export interface ProbedExtractorFile {
+  node: ExtractorTreeNode;
+  availableOptions: FilterRuleMap;
+}
+
+export interface FilterRuleInput {
+  trackType: string;
+  property: string;
+  value: string;
+}
+
+export interface ExtractionProgress {
+  JobId: string;
+  FileName: string;
+  PercentComplete: number;
+  CompletedJobs: number;
+}
+
+export interface ExtractionResult {
+  JobId: string;
+  IsSuccess: boolean;
+  ErrorMessage: string;
+}
+
+export interface VideoFormat {
+  FormatId: string;
+  Extension: string;
+  Resolution: string;
+  FileSize: string;
+  VideoCodec: string;
+  AudioCodec: string;
+  Fps: string;
+  Note: string;
+  AudioStatus: string;
+  Hdr: string;
+  Bitrate: string;
+  Language: string;
+}
+
+export interface VideoFormatGroup {
+  Quality: string;
+  IsSeparator: boolean;
+  Formats: VideoFormat[];
+  SelectedIndex: number | null;
+  IsSelected: boolean;
+}
+
+export interface SubtitleFormat {
+  LanguageCode: string;
+  Name: string;
+  Ext: string;
+  IsAutoGenerated: boolean;
+}
+
+export interface SubtitleFormatGroup {
+  LanguageCode: string;
+  Formats: SubtitleFormat[];
+  SelectedIndex: number | null;
+  IsSelected: boolean;
+}
+
+export interface VideoMetadata {
+  Id: string;
+  Title: string;
+  Channel: string;
+  ViewCount: string;
+  Duration: string;
+  ThumbnailUrl: string;
+  Formats: VideoFormat[];
+  Subtitles: SubtitleFormat[];
+}
+
+export interface GroupedMediaFormats {
+  VideoGroups: VideoFormatGroup[];
+  AudioGroups: VideoFormatGroup[];
+  SubtitleGroups: SubtitleFormatGroup[];
+  DefaultVideoIndex: number | null;
+  DefaultAudioIndex: number | null;
+  DefaultSubtitleIndex: number | null;
+}
+
+export interface AnalyzedDownloadPayload {
+  metadata: VideoMetadata;
+  grouped: GroupedMediaFormats;
+}
+
+export interface DownloadProgress {
+  Percent: number;
+  Speed: string;
+  Eta: string;
+  TotalSize: string;
+  StatusLine: string;
+}
+
+export interface AuthPreset {
+  Name: string;
+  Url: string;
+  Login: string;
+  Password: string;
+}
+
+export interface AuthStateDto {
+  presets: AuthPreset[];
+  selectedIndex: number;
+}
+
+export interface MediaInfoVideoStream {
+  Index: number;
+  Codec: string;
+  CodecLongName: string;
+  Resolution: string;
+  AspectRatio: string;
+  Fps: string;
+  BitrateFormatted: string;
+  PixelFormat: string;
+  ColorSpace: string;
+  DynamicRange: string;
+}
+
+export interface MediaInfoAudioStream {
+  Index: number;
+  Codec: string;
+  CodecLongName: string;
+  ChannelsFormatted: string;
+  SampleRateFormatted: string;
+  BitrateFormatted: string;
+  Language: string;
+  Title: string;
+}
+
+export interface MediaInfoSubtitleStream {
+  Index: number;
+  Codec: string;
+  Language: string;
+  Title: string;
+}
+
+export interface MediaInfoDetails {
+  FilePath: string;
+  FileName: string;
+  FileSizeFormatted: string;
+  FormatName: string;
+  DurationFormatted: string;
+  OverallBitrateFormatted: string;
+  VideoStreams: MediaInfoVideoStream[];
+  AudioStreams: MediaInfoAudioStream[];
+  SubtitleStreams: MediaInfoSubtitleStream[];
+  RawJsonReport: string;
+  FormattedTextReport: string;
+}
+
+export interface NativeFileDropPayload {
+  windowLabel: string;
+  paths: string[];
+}

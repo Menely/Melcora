@@ -1,0 +1,97 @@
+name: Melcora CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  verify-ui:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+      - name: Проверка типов и сборка UI
+        run: |
+          npm ci
+          npm run check
+          npm run build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: melcora-ui-dist
+          path: dist
+
+  build-rust:
+    needs: verify-ui
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            artifact_name: melcora-win-x64
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            artifact_name: melcora-linux-x64
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            artifact_name: melcora-macos-arm64
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            artifact_name: melcora-macos-x64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Загрузка собранного UI
+        uses: actions/download-artifact@v4
+        with:
+          name: melcora-ui-dist
+          path: dist
+
+      - name: Установка системных зависимостей Linux для Tauri
+        if: startsWith(matrix.os, 'ubuntu-')
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Форматирование, Clippy и тесты
+        run: |
+          cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
+          cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+          cargo test --manifest-path src-tauri/Cargo.toml
+
+      - name: Сборка портативных бинарников Release
+        run: cargo build --manifest-path src-tauri/Cargo.toml --release --target ${{ matrix.target }}
+
+      - name: Подготовка архива артефактов
+        shell: bash
+        run: |
+          mkdir -p dist-artifact
+          if [ "${{ matrix.os }}" = "windows-latest" ]; then
+            cp src-tauri/target/${{ matrix.target }}/release/melcora.exe dist-artifact/melcora.exe
+          else
+            cp src-tauri/target/${{ matrix.target }}/release/melcora dist-artifact/melcora
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact_name }}
+          path: dist-artifact
