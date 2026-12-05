@@ -8,7 +8,7 @@
     "dev": "vite",
     "build": "vite build",
     "check": "svelte-check --tsconfig ./tsconfig.json",
-    "test:ui": "node --conditions=browser tests/ui/statistics-reactivity.mjs && node tests/ui/settings-draft.mjs && node --conditions=browser tests/ui/settings-effects.mjs && node tests/ui/tool-packages.mjs && node tests/ui/mediainfo-lazy.mjs && node tests/ui/tool-install-identity.mjs"
+    "test:ui": "node --conditions=browser tests/ui/statistics-reactivity.mjs && node tests/ui/settings-draft.mjs && node --conditions=browser tests/ui/settings-effects.mjs && node tests/ui/tool-packages.mjs && node tests/ui/mediainfo-lazy.mjs && node tests/ui/tool-install-identity.mjs && node tests/ui/analytics-donut.mjs && node tests/ui/transcoder-options.mjs && node --conditions=browser tests/ui/transcoder-lifecycle.mjs"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^5.0.0",

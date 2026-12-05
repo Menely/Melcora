@@ -19,6 +19,7 @@ pub mod settings;
 pub mod state;
 pub mod statistics;
 pub mod tools;
+pub mod transcoder;
 pub mod window;
 
 pub use auth::{AuthPreset, AuthStore};
@@ -146,6 +147,7 @@ pub fn run() {
             commands::downloader::save_auth_state_cmd,
             commands::downloader::format_download_summary_cmd,
             commands::mediainfo::analyze_media_info_cmd,
+            commands::transcoder::start_transcoding_cmd,
             commands::mediainfo::analyze_native_media_info_cmd,
         ]);
 

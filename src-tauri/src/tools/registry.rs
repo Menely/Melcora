@@ -1,5 +1,5 @@
 //! Centralized registry of all Melcora tools and categories
-//! (6 working sections + 9 upcoming placeholder tool pages).
+//! (8 working sections + 8 upcoming placeholder tool pages).
 
 use serde::{Deserialize, Serialize};
 
@@ -17,7 +17,7 @@ pub struct ToolDefinition {
     pub category: &'static str,
     /// Whether the tool tab can be closed (`false` for the home page).
     pub is_closable: bool,
-    /// Whether the tool implementation is currently available (`false` for the 9 placeholders).
+    /// Whether the tool implementation is currently available (`false` for the 8 placeholders).
     pub is_available: bool,
 }
 
@@ -72,7 +72,7 @@ const ALL_TOOLS: &[ToolDefinition] = &[
         description: "Re-encode video with custom codec and quality settings",
         category: "Video",
         is_closable: true,
-        is_available: false,
+        is_available: true,
     },
     ToolDefinition {
         tag: "Muxing",

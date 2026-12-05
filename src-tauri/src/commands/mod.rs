@@ -7,6 +7,7 @@ pub mod extractor;
 pub mod mediainfo;
 pub mod shell;
 pub mod tool_packages;
+pub mod transcoder;
 pub mod windows;
 
 use crate::portable::storage::{StorageReport, build_storage_report};

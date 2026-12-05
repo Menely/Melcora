@@ -86,6 +86,7 @@ export interface DailyActivityPoint {
 }
 
 export interface StatisticsData {
+  TotalTranscodes?: number;
   TotalToolLaunches: number;
   TotalProcessedFiles: number;
   TotalTimeInAppTicks: number;
@@ -222,6 +223,26 @@ export interface ConversionResult {
   ErrorMessage: string | null;
   Duration: { secs: number; nanos: number } | number;
   InputFilePath?: string | null;
+}
+
+export interface TranscoderOptions {
+  container: "mkv" | "mp4" | "webm";
+  codec: "h264" | "hevc" | "av1" | "vp9";
+  quality: number;
+  preset: string;
+  audioMode: "copy" | "aac" | "opus" | "remove";
+  audioBitrateKbps: number;
+  subtitleMode: "copy" | "text" | "remove";
+  outputDirectory: string;
+  saveAlongsideOriginal: boolean;
+  suffix: string;
+  overwrite: boolean;
+  maxConcurrent: number;
+}
+
+export interface TranscoderProgress {
+  operationId: string;
+  progress: ConversionProgress;
 }
 
 export interface MediaStreamInfo {

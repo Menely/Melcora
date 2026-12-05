@@ -5,6 +5,7 @@ import type { AppThemeId } from "./theme/palettes";
 import type { AppSettings, BootstrapState, LogEntry, ToolDefinition } from "./types";
 import AnalyticsView from "../views/AnalyticsView.svelte";
 import ConverterView from "../views/ConverterView.svelte";
+import TranscoderView from "../views/TranscoderView.svelte";
 import DownloaderView from "../views/DownloaderView.svelte";
 import ExtractorView from "../views/ExtractorView.svelte";
 import HomeView from "../views/HomeView.svelte";
@@ -31,7 +32,6 @@ export interface ToolWorkspaceContext {
   onSettingsChanged: (updated: AppSettings, backdropActive?: boolean) => void;
   onSelectAppTheme: (theme: AppThemeId) => void;
   onSelectAccentColor: (hex: string) => void;
-  onRefreshStatistics: () => void;
   onResetStatistics: () => Promise<void>;
   onClearAllLogs: () => void;
 }
@@ -58,6 +58,13 @@ function bindToolView<TProps extends Record<string, unknown>>(
  * To connect a new tool, add its `.svelte` view and register a factory here.
  */
 const TOOL_VIEW_REGISTRY = new Map<string, ToolViewFactory>([
+  ["transcoder", bindToolView(TranscoderView, (ctx) => ({
+    osFamily: ctx.bootstrap.osFamily,
+    logs: ctx.logs,
+    incomingPaths: ctx.incomingPaths,
+    isActive: ctx.isActive,
+    onConsumeIncoming: ctx.onConsumeIncoming,
+  }))],
   [
     "home",
     bindToolView(HomeView, (ctx) => ({
@@ -108,7 +115,6 @@ const TOOL_VIEW_REGISTRY = new Map<string, ToolViewFactory>([
     bindToolView(AnalyticsView, (ctx) => ({
       statistics: ctx.bootstrap.statistics,
       tools: ctx.bootstrap.tools,
-      onRefresh: ctx.onRefreshStatistics,
       onReset: ctx.onResetStatistics,
     })),
   ],

@@ -1,5 +1,6 @@
 <script lang="ts">
   import SvgIcon from "../components/SvgIcon.svelte";
+  import { donutSegments } from "../lib/donutGeometry";
   import {
     formatBytesLocalized,
     formatSecondsLocalized,
@@ -8,27 +9,29 @@
     type TranslationKey,
   } from "../lib/i18n/index.svelte";
   import { categoryAccent, formatTicksAsDuration } from "../lib/icons";
+  import { slidingPill } from "../lib/slidingPill";
   import type { DailyActivityPoint, StatisticsData, ToolDefinition } from "../lib/types";
 
-  type MetricMode = "files" | "launches" | "minutes";
+  type MetricMode = "files" | "launches" | "minutes" | "bytes";
+  type RangeDays = 14 | 30;
 
   let {
     statistics,
     tools = [],
-    onRefresh = () => {},
     onReset = async () => {},
   }: {
     statistics: StatisticsData;
     tools?: ToolDefinition[];
-    onRefresh?: () => void;
     onReset?: () => Promise<void> | void;
   } = $props();
 
   let chartMetric = $state<MetricMode>("files");
+  let rangeDays = $state<RangeDays>(14);
   let hoveredDayIndex = $state<number | null>(null);
   let hoveredCategoryKey = $state<string | null>(null);
   let confirmReset = $state(false);
   let resetting = $state(false);
+  let resetError = $state("");
 
   const CATEGORY_COLORS: Record<string, string> = {
     Video: "var(--cat-video, #aba0d4)",
@@ -92,15 +95,15 @@
       : null,
   );
 
-  // Continuous 14-day UTC timeline for accurate activity rendering.
-  let timeline14 = $derived.by(() => {
+  // Continuous 30-day UTC timeline for activity and insights.
+  let timeline30 = $derived.by(() => {
     const byDate = new Map<string, DailyActivityPoint>();
     for (const item of statistics.DailyActivity ?? []) {
       byDate.set(item.Date, item);
     }
     const today = new Date();
     const out: DailyActivityPoint[] = [];
-    for (let offset = 13; offset >= 0; offset -= 1) {
+    for (let offset = 29; offset >= 0; offset -= 1) {
       const dt = new Date(
         Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate() - offset),
       );
@@ -118,20 +121,31 @@
     return out;
   });
 
+  let timelineDays = $derived(rangeDays === 30 ? timeline30 : timeline30.slice(-14));
+
   function metricValue(day: DailyActivityPoint, mode: MetricMode): number {
     if (mode === "files") return day.Files;
     if (mode === "launches") return day.Launches;
+    if (mode === "bytes") return Math.round((day.Bytes / (1024 * 1024)) * 10) / 10;
     return Math.round((day.Seconds / 60) * 10) / 10;
   }
 
-  let metricSeries = $derived(timeline14.map((d) => metricValue(d, chartMetric)));
+  function formatAxisTick(value: number, mode: MetricMode): string {
+    if (value <= 0) return "0";
+    if (mode === "bytes") {
+      return value >= 1024 ? `${(value / 1024).toFixed(1)}G` : `${Math.round(value)}M`;
+    }
+    return String(Math.round(value));
+  }
+
+  let metricSeries = $derived(timelineDays.map((d) => metricValue(d, chartMetric)));
   let chartMax = $derived(Math.max(1, ...metricSeries));
   let hasTimelineActivity = $derived(metricSeries.some((v) => v > 0));
 
-  // SVG chart coordinates (620x190).
-  const CHART_W = 620;
-  const CHART_H = 190;
-  const PAD_L = 34;
+  // SVG chart coordinates (640x194).
+  const CHART_W = 640;
+  const CHART_H = 194;
+  const PAD_L = 42;
   const PAD_R = 14;
   const PAD_T = 16;
   const PAD_B = 26;
@@ -139,9 +153,11 @@
   const PLOT_H = CHART_H - PAD_T - PAD_B;
 
   let barGeometry = $derived.by(() => {
-    const slotW = PLOT_W / 14;
-    const barW = Math.min(24, slotW * 0.56);
-    return timeline14.map((day, idx) => {
+    const count = Math.max(1, timelineDays.length);
+    const slotW = PLOT_W / count;
+    const barW = Math.min(24, Math.max(8, slotW * 0.56));
+    const hitW = Math.max(14, slotW);
+    return timelineDays.map((day, idx) => {
       const val = metricSeries[idx];
       const ratio = chartMax > 0 ? val / chartMax : 0;
       const barH = val > 0 ? Math.max(4, ratio * PLOT_H) : 2;
@@ -149,9 +165,58 @@
       const cx = PAD_L + idx * slotW + slotW / 2;
       const y = PAD_T + PLOT_H - barH;
       const lineY = PAD_T + PLOT_H - ratio * PLOT_H;
-      return { day, idx, val, x, cx, y, lineY, barW, barH };
+      return { day, idx, val, x, cx, y, lineY, barW, hitW, barH };
     });
   });
+
+  // Derived activity insights from the 30-day history.
+  let todayActivity = $derived(timeline30[timeline30.length - 1]);
+  let activeDaysCount = $derived(
+    timeline30.filter((d) => d.Files > 0 || d.Launches > 0 || d.Seconds > 0).length,
+  );
+  let activeStreak = $derived.by(() => {
+    const hasActivity = (d: DailyActivityPoint) =>
+      d.Files > 0 || d.Launches > 0 || d.Seconds > 0;
+    let idx = timeline30.length - 1;
+    if (idx >= 0 && !hasActivity(timeline30[idx])) {
+      idx -= 1;
+    }
+    let streak = 0;
+    while (idx >= 0 && hasActivity(timeline30[idx])) {
+      streak += 1;
+      idx -= 1;
+    }
+    return streak;
+  });
+  let peakDay = $derived.by(() => {
+    let best: DailyActivityPoint | null = null;
+    for (const day of statistics.DailyActivity ?? []) {
+      if (day.Files <= 0 && day.Launches <= 0) continue;
+      if (
+        !best ||
+        day.Files > best.Files ||
+        (day.Files === best.Files && day.Bytes > best.Bytes)
+      ) {
+        best = day;
+      }
+    }
+    return best;
+  });
+  let activeFileDays = $derived(
+    (statistics.DailyActivity ?? []).filter((d) => d.Files > 0),
+  );
+  let avgFilesPerActiveDay = $derived(
+    activeFileDays.length > 0
+      ? Math.round(
+          activeFileDays.reduce((sum, d) => sum + d.Files, 0) / activeFileDays.length,
+        )
+      : 0,
+  );
+  let avgFileSizeText = $derived(
+    statistics.TotalProcessedFiles > 0 && statistics.TotalProcessedBytes > 0
+      ? formatBytes(statistics.TotalProcessedBytes / statistics.TotalProcessedFiles)
+      : "—",
+  );
 
   let trendPath = $derived.by(() => {
     if (barGeometry.length === 0) return "";
@@ -185,24 +250,18 @@
       if (ib !== -1) return 1;
       return b[1] - a[1];
     });
-    const radius = 52;
-    const circumference = 2 * Math.PI * radius;
-    let offset = 0;
-    return entries.map(([key, count]) => {
+    const arcs = donutSegments(entries.map(([, count]) => count));
+    return entries.map(([key, count], index) => {
       const color = CATEGORY_COLORS[key] ?? "var(--accent)";
       const ratio = total > 0 ? count / total : 0;
-      const dash = ratio * circumference;
       const item = {
         key,
         label: categoryTitle(key),
         color,
         count,
         percent: Math.round(ratio * 100),
-        dash,
-        gap: circumference - dash,
-        offset,
+        path: arcs[index].path,
       };
-      offset += dash;
       return item;
     });
   });
@@ -280,9 +339,12 @@
   async function handleConfirmReset() {
     if (resetting) return;
     resetting = true;
+    resetError = "";
     try {
       await onReset();
       confirmReset = false;
+    } catch (error) {
+      resetError = t("analytics.resetFailed", { error: String(error) });
     } finally {
       resetting = false;
     }
@@ -290,57 +352,9 @@
 </script>
 
 <div class="analytics-shell">
-  <!-- Header and quick actions -->
-  <header class="analytics-header panel">
-    <div class="header-title-block">
-      <span class="header-badge" aria-hidden="true">
-        <SvgIcon name="Analytics" size={20} strokeWidth={2.2} />
-      </span>
-      <div class="header-text">
-        <h1>{t("analytics.title")}</h1>
-        <p class="header-sub tabular">
-          {t("analytics.since", { date: formatHumanDate(statistics.FirstSeenDate), sessions: statistics.SessionCount })}
-        </p>
-      </div>
-    </div>
-
-    <div class="header-actions">
-      <button type="button" class="btn btn-sm" onclick={onRefresh}>
-        <SvgIcon name="Reset" size={14} strokeWidth={2} />
-        <span>{t("common.refresh")}</span>
-      </button>
-
-      {#if confirmReset}
-        <div class="reset-confirm-group">
-          <button
-            type="button"
-            class="btn btn-sm btn-danger"
-            disabled={resetting}
-            onclick={handleConfirmReset}
-          >
-            {resetting ? t("analytics.resetting") : t("analytics.confirmReset")}
-          </button>
-          <button
-            type="button"
-            class="btn btn-sm"
-            disabled={resetting}
-            onclick={() => (confirmReset = false)}
-          >
-            {t("common.cancel")}
-          </button>
-        </div>
-      {:else}
-        <button
-          type="button"
-          class="btn btn-icon"
-          title={t("analytics.resetTitle")}
-          aria-label={t("analytics.resetTitle")}
-          onclick={() => (confirmReset = true)}
-        >
-          <SvgIcon name="Reset" size={16} strokeWidth={2.25} />
-        </button>
-      {/if}
-    </div>
+  <div class="analytics-container">
+  <header class="analytics-header">
+    <h1>{t("nav.analytics")}</h1>
   </header>
 
   <!-- Key performance indicators (KPI) -->
@@ -389,18 +403,64 @@
     </article>
   </section>
 
-  <!-- Main chart row: 14-day activity and media category breakdown -->
+  <!-- Activity insights strip -->
+  <section class="insights-strip tabular" aria-label={t("analytics.insightsAria")}>
+    <div class="insight-tile panel">
+      <span class="insight-label">{t("analytics.todayLabel")}</span>
+      <strong class="insight-value">
+        {todayActivity && todayActivity.Bytes > 0 ? formatBytes(todayActivity.Bytes) : `${todayActivity?.Files ?? 0} ${t("analytics.filesShort")}`}
+      </strong>
+      <span class="insight-meta">
+        {t("analytics.todayMeta", {
+          files: todayActivity?.Files ?? 0,
+          time: formatSecondsCompact(todayActivity?.Seconds ?? 0),
+        })}
+      </span>
+    </div>
+
+    <div class="insight-tile panel">
+      <span class="insight-label">{t("analytics.activeDaysLabel")}</span>
+      <strong class="insight-value">{activeDaysCount} / 30</strong>
+      <span class="insight-meta">{t("analytics.streakMeta", { days: activeStreak })}</span>
+    </div>
+
+    <div class="insight-tile panel">
+      <span class="insight-label">{t("analytics.peakDayLabel")}</span>
+      <strong class="insight-value">
+        {peakDay ? `${peakDay.Files} ${t("analytics.filesShort")}` : "—"}
+      </strong>
+      <span class="insight-meta">
+        {#if peakDay}
+          {t("analytics.peakDayMeta", {
+            date: formatShortDate(peakDay.Date),
+            bytes: formatBytes(peakDay.Bytes),
+          })}
+        {:else}
+          {t("analytics.peakDayEmpty")}
+        {/if}
+      </span>
+    </div>
+
+    <div class="insight-tile panel">
+      <span class="insight-label">{t("analytics.avgFileLabel")}</span>
+      <strong class="insight-value">{avgFileSizeText}</strong>
+      <span class="insight-meta">{t("analytics.avgFileMeta", { avg: avgFilesPerActiveDay })}</span>
+    </div>
+  </section>
+
+  <!-- Main chart row: 14/30-day activity and media category breakdown -->
   <section class="charts-main-grid">
     <article class="chart-card panel timeline-card">
       <div class="card-head">
         <div>
-          <h2>{t("analytics.activity14Title")}</h2>
+          <h2>{t("analytics.activityTitle", { days: rangeDays })}</h2>
           <p class="card-sub">
             {#if activeDayInfo}
               <span class="tabular">
-                {t("analytics.dayTooltip", {
+                {t("analytics.dayTooltipFull", {
                   date: formatShortDate(activeDayInfo.day.Date),
                   files: activeDayInfo.day.Files,
+                  bytes: formatBytes(activeDayInfo.day.Bytes),
                   launches: activeDayInfo.day.Launches,
                   time: formatSecondsCompact(activeDayInfo.day.Seconds),
                 })}
@@ -411,31 +471,60 @@
           </p>
         </div>
 
-        <div class="metric-switch" role="tablist" aria-label={t("analytics.metricAria")}>
-          <button
-            type="button"
-            class="switch-btn"
-            class:active={chartMetric === "files"}
-            onclick={() => (chartMetric = "files")}
-          >
-            {t("analytics.metricFiles")}
-          </button>
-          <button
-            type="button"
-            class="switch-btn"
-            class:active={chartMetric === "launches"}
-            onclick={() => (chartMetric = "launches")}
-          >
-            {t("analytics.metricLaunches")}
-          </button>
-          <button
-            type="button"
-            class="switch-btn"
-            class:active={chartMetric === "minutes"}
-            onclick={() => (chartMetric = "minutes")}
-          >
-            {t("analytics.metricMinutes")}
-          </button>
+        <div class="chart-controls">
+          <div class="segmented range-segmented" use:slidingPill={rangeDays} role="tablist" aria-label={t("analytics.rangeAria")}>
+            <button
+              type="button"
+              class="seg-btn accent-active"
+              class:active={rangeDays === 14}
+              onclick={() => (rangeDays = 14)}
+            >
+              {t("analytics.range14")}
+            </button>
+            <button
+              type="button"
+              class="seg-btn accent-active"
+              class:active={rangeDays === 30}
+              onclick={() => (rangeDays = 30)}
+            >
+              {t("analytics.range30")}
+            </button>
+          </div>
+
+          <div class="segmented metric-segmented" use:slidingPill={chartMetric} role="tablist" aria-label={t("analytics.metricAria")}>
+            <button
+              type="button"
+              class="seg-btn accent-active"
+              class:active={chartMetric === "files"}
+              onclick={() => (chartMetric = "files")}
+            >
+              {t("analytics.metricFiles")}
+            </button>
+            <button
+              type="button"
+              class="seg-btn accent-active"
+              class:active={chartMetric === "launches"}
+              onclick={() => (chartMetric = "launches")}
+            >
+              {t("analytics.metricLaunches")}
+            </button>
+            <button
+              type="button"
+              class="seg-btn accent-active"
+              class:active={chartMetric === "minutes"}
+              onclick={() => (chartMetric = "minutes")}
+            >
+              {t("analytics.metricMinutes")}
+            </button>
+            <button
+              type="button"
+              class="seg-btn accent-active"
+              class:active={chartMetric === "bytes"}
+              onclick={() => (chartMetric = "bytes")}
+            >
+              {t("analytics.metricVolume")}
+            </button>
+          </div>
         </div>
       </div>
 
@@ -454,9 +543,9 @@
           </defs>
 
           <!-- Horizontal grid and Y-axis ticks -->
-          {#each [0, 0.5, 1] as step}
+          {#each [0, 0.5, 1] as step (step)}
             {@const gridY = PAD_T + PLOT_H * (1 - step)}
-            {@const labelVal = Math.round(chartMax * step)}
+            {@const labelVal = formatAxisTick(chartMax * step, chartMetric)}
             <line
               x1={PAD_L}
               y1={gridY}
@@ -499,9 +588,9 @@
             >
               <!-- Wide invisible hit target for easier hovering -->
               <rect
-                x={item.cx - 18}
+                x={item.cx - item.hitW / 2}
                 y={PAD_T}
-                width="36"
+                width={item.hitW}
                 height={PLOT_H + 18}
                 fill="transparent"
               />
@@ -524,7 +613,7 @@
                   stroke-width="2"
                 />
               {/if}
-              {#if item.idx % 2 === 0 || item.idx === 13 || isHovered}
+              {#if (rangeDays === 30 ? item.idx % 5 === 0 || item.idx === 29 : item.idx % 2 === 0 || item.idx === 13) || isHovered}
                 <text
                   x={item.cx}
                   y={CHART_H - 6}
@@ -554,26 +643,12 @@
         <div class="donut-layout">
           <div class="donut-svg-box">
             <svg viewBox="0 0 152 152" class="donut-svg" role="img" aria-label={t("analytics.donutAria")}>
-              <circle
-                cx="76"
-                cy="76"
-                r="52"
-                fill="none"
-                stroke="var(--border-subtle)"
-                stroke-width="18"
-              />
               {#each categoryItems as seg (seg.key)}
                 {@const isFocused = hoveredCategoryKey === seg.key}
-                <circle
-                  cx="76"
-                  cy="76"
-                  r="52"
-                  fill="none"
-                  stroke={seg.color}
-                  stroke-width={isFocused ? 21 : 18}
-                  stroke-dasharray="{seg.dash} {seg.gap}"
-                  stroke-dashoffset={-seg.offset}
-                  transform="rotate(-90 76 76)"
+                <path
+                  d={seg.path}
+                  fill={seg.color}
+                  class:focused={isFocused}
                   opacity={hoveredCategoryKey === null || isFocused ? 1 : 0.45}
                   class="donut-segment"
                   role="presentation"
@@ -729,82 +804,68 @@
           <div class="reliability-note tabular">
             <span>
               {t("analytics.avgOutputSize")}
-              <strong>
-                {statistics.TotalConversions > 0 && statistics.TotalProcessedBytes > 0
-                  ? formatBytes(statistics.TotalProcessedBytes / statistics.TotalConversions)
-                  : "—"}
-              </strong>
+              <strong>{avgFileSizeText}</strong>
             </span>
             <span>
               {t("analytics.avgPerActiveDay")}
-              <strong>
-                {statistics.DailyActivity.length > 0
-                  ? Math.round(
-                      statistics.DailyActivity.reduce((s, d) => s + d.Files, 0) /
-                        statistics.DailyActivity.length,
-                    )
-                  : 0} {t("analytics.filesShort")}
-              </strong>
+              <strong>{avgFilesPerActiveDay} {t("analytics.filesShort")}</strong>
             </span>
           </div>
         </div>
       </div>
     </article>
   </section>
+  <footer class="analytics-footer">
+    <div>
+      <p class="history-meta tabular">{t("analytics.since", { date: formatHumanDate(statistics.FirstSeenDate), sessions: statistics.SessionCount })}</p>
+      <p class="reset-description">{confirmReset ? t("analytics.resetWarning") : t("analytics.resetDescription")}</p>
+      {#if resetError}<p class="reset-error" role="alert">{resetError}</p>{/if}
+    </div>
+    <div class="reset-confirm-group">
+      {#if confirmReset}
+        <button type="button" class="btn btn-sm btn-danger" disabled={resetting} onclick={handleConfirmReset}>
+          {resetting ? t("analytics.resetting") : t("analytics.confirmReset")}
+        </button>
+        <button type="button" class="btn btn-sm" disabled={resetting} onclick={() => (confirmReset = false)}>{t("common.cancel")}</button>
+      {:else}
+        <button type="button" class="btn btn-sm" onclick={() => (confirmReset = true)}>{t("analytics.resetTitle")}</button>
+      {/if}
+    </div>
+  </footer>
+  </div>
 </div>
 
 <style>
   .analytics-shell {
     height: 100%;
     overflow-y: auto;
-    padding: 12px 16px 18px;
+    container-type: inline-size;
+    container-name: analytics;
+    padding: clamp(12px, 1.8vw, 20px) clamp(14px, 2.2vw, 26px) 22px;
+  }
+
+  .analytics-container {
+    width: 100%;
+    max-width: 1280px;
+    margin: 0 auto;
     display: flex;
     flex-direction: column;
     gap: 12px;
   }
 
   .analytics-header {
-    padding: 14px 18px;
-    border-radius: var(--radius-lg);
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    gap: 16px;
-    flex-wrap: wrap;
-  }
-
-  .header-title-block {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-  }
-
-  .header-badge {
-    width: 38px;
-    height: 38px;
-    border-radius: var(--radius-md);
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    background: var(--accent-soft);
-    color: var(--accent-ink);
-    border: 1px solid var(--accent-border);
+    min-height: var(--header-row-height);
   }
 
   h1 {
     margin: 0;
-    font-size: 17px;
+    font-size: 24px;
     font-weight: 700;
     color: var(--text-primary);
   }
 
-  .header-sub {
-    margin: 2px 0 0;
-    font-size: 12px;
-    color: var(--text-muted);
-  }
-
-  .header-actions,
   .reset-confirm-group {
     display: flex;
     align-items: center;
@@ -825,20 +886,60 @@
     color: var(--danger-ink);
   }
 
+  .analytics-footer { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; padding: 14px 0 2px; border-top: 1px solid var(--border-subtle); }
+  .history-meta, .reset-description, .reset-error { margin: 0; font-size: 11.5px; line-height: 1.5; color: var(--text-muted); }
+  .reset-description { margin-top: 3px; }
+  .reset-error { color: var(--danger-ink); margin-top: 6px; }
+
   .kpi-grid {
     display: grid;
-    grid-template-columns: repeat(4, minmax(190px, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 10px;
   }
 
   .kpi-card {
-    padding: 13px 15px;
+    padding: 14px 16px;
     border-radius: var(--radius-md);
     display: flex;
     flex-direction: column;
     gap: 5px;
     background: var(--tool-ready-bg);
-    border: 1px solid var(--border-subtle);
+    border: 1px solid transparent;
+  }
+
+  .insights-strip {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .insight-tile {
+    padding: 11px 14px;
+    border-radius: var(--radius-md);
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    background: var(--surface-card-muted);
+    border: 1px solid transparent;
+  }
+
+  .insight-label {
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--text-muted);
+  }
+
+  .insight-value {
+    font-size: 16px;
+    line-height: 1.25;
+    font-weight: 700;
+    color: var(--text-primary);
+  }
+
+  .insight-meta {
+    font-size: 11px;
+    line-height: 1.3;
+    color: var(--text-secondary);
   }
 
   .kpi-label {
@@ -883,7 +984,7 @@
 
   .charts-main-grid {
     display: grid;
-    grid-template-columns: minmax(0, 1.45fr) minmax(300px, 1fr);
+    grid-template-columns: minmax(0, 1.55fr) minmax(300px, 1fr);
     gap: 10px;
   }
 
@@ -922,42 +1023,34 @@
     color: var(--text-muted);
   }
 
-  .metric-switch {
-    display: inline-flex;
-    padding: 2px;
-    border-radius: var(--radius-sm);
-    background: var(--surface-input);
-    border: 1px solid var(--border-subtle);
-    gap: 2px;
+  .chart-controls {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
   }
 
-  .switch-btn {
-    padding: 4px 9px;
-    border-radius: 6px;
+  .range-segmented,
+  .metric-segmented {
+    padding: 3px;
+  }
+
+  .range-segmented :global(.seg-btn),
+  .metric-segmented :global(.seg-btn) {
+    height: 24px;
+    padding: 0 9px;
     font-size: 11.5px;
-    font-weight: 500;
-    color: var(--text-secondary);
-    transition: background-color 200ms var(--ease-standard), color 200ms var(--ease-standard);
-  }
-
-  .switch-btn:hover {
-    color: var(--text-primary);
-  }
-
-  .switch-btn.active {
-    background: var(--accent);
-    color: var(--accent-text);
-    font-weight: 650;
   }
 
   .svg-wrap {
     width: 100%;
-    min-height: 185px;
+    min-height: 165px;
   }
 
   .timeline-svg {
     width: 100%;
     height: auto;
+    max-height: 235px;
     display: block;
     overflow: visible;
   }
@@ -982,8 +1075,8 @@
 
   .donut-svg-box {
     position: relative;
-    width: 152px;
-    height: 152px;
+    width: 212px;
+    height: 212px;
     flex-shrink: 0;
   }
 
@@ -994,9 +1087,11 @@
   }
 
   .donut-segment {
-    transition: stroke-width 220ms var(--ease-standard), opacity 220ms var(--ease-standard);
+    transition: opacity 180ms var(--ease-standard), filter 180ms var(--ease-standard);
     cursor: pointer;
   }
+
+  .donut-segment.focused { filter: brightness(1.12); }
 
   .donut-center {
     position: absolute;
@@ -1010,7 +1105,7 @@
   }
 
   .donut-center strong {
-    font-size: 20px;
+    font-size: 25px;
     line-height: 1.1;
     color: var(--text-primary);
   }
@@ -1154,7 +1249,7 @@
   .bar-track {
     height: 7px;
     border-radius: var(--radius-pill);
-    background: var(--surface-input);
+    background: color-mix(in srgb, var(--surface-elevated) 68%, transparent);
     overflow: hidden;
   }
 
@@ -1187,7 +1282,7 @@
   .stacked-track {
     height: 11px;
     border-radius: var(--radius-pill);
-    background: var(--surface-input);
+    background: color-mix(in srgb, var(--surface-elevated) 68%, transparent);
     overflow: hidden;
     display: flex;
     gap: 2px;
@@ -1215,10 +1310,10 @@
     display: flex;
     align-items: center;
     gap: 6px;
-    padding: 6px 9px;
+    padding: 6px 10px;
     border-radius: var(--radius-sm);
-    background: var(--tool-ready-bg);
-    border: 1px solid var(--border-subtle);
+    background: var(--surface-elevated);
+    border: 1px solid transparent;
     font-size: 11.5px;
     color: var(--text-secondary);
   }
@@ -1242,8 +1337,9 @@
     color: var(--text-primary);
   }
 
-  @media (max-width: 1060px) {
-    .kpi-grid {
+  @container analytics (max-width: 980px) {
+    .kpi-grid,
+    .insights-strip {
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 
@@ -1252,4 +1348,27 @@
       grid-template-columns: 1fr;
     }
   }
+
+  @container analytics (max-width: 600px) {
+    .kpi-grid,
+    .insights-strip {
+      grid-template-columns: 1fr;
+    }
+
+    .donut-layout {
+      flex-direction: column;
+      align-items: center;
+    }
+
+    .donut-legend {
+      width: 100%;
+    }
+
+    .mod-pills {
+      grid-template-columns: 1fr;
+    }
+
+  }
+
+  @media (prefers-reduced-motion: reduce) { .donut-segment { transition: none; } }
 </style>

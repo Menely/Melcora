@@ -10,6 +10,8 @@ import type {
   ConversionOptions,
   ConversionProgress,
   ConversionResult,
+  TranscoderOptions,
+  TranscoderProgress,
   DownloadProgress,
   ExtractionFlags,
   ExtractionProgress,
@@ -84,8 +86,7 @@ async function installToolPackage(id: string): Promise<void> {
 }
 
 /** Bind an async backend command and its control operations to a per-window operation ID. */
-async function runOperation<T>(key: string, command: string, args: Record<string, unknown>): Promise<T> {
-  const operationId = crypto.randomUUID();
+async function runOperation<T>(key: string, command: string, args: Record<string, unknown>, operationId: string = crypto.randomUUID()): Promise<T> {
   const active = activeOperations.get(key) ?? new Set<string>();
   activeOperations.set(key, active);
   active.add(operationId);
@@ -105,6 +106,8 @@ export function acceptSettingsSnapshot(settings: AppSettings): void {
 }
 
 export const api = {
+  startTranscoding: (files: string[], options: TranscoderOptions, operationId: string) =>
+    runOperation<ConversionResult[]>("transcoder", "start_transcoding_cmd", { files, options }, operationId),
   analyzeNativeMediaInfo: (filePath: string): Promise<string> => invoke("analyze_native_media_info_cmd", { filePath }),
   getToolPackages: (): Promise<ToolPackagesCatalog> => invoke("get_tool_packages_cmd"),
   installToolPackage,
@@ -247,6 +250,8 @@ export const api = {
 };
 
 export const events = {
+  onTranscodingProgress: (cb: (progress: TranscoderProgress) => void): Promise<UnlistenFn> =>
+    listen<TranscoderProgress>("melcora://transcoding-progress", (event) => cb(event.payload)),
   onSettingsChanged: (cb: (settings: AppSettings) => void): Promise<UnlistenFn> =>
     listen<AppSettings>("melcora://settings-changed", (event) => cb(event.payload)),
   onLogEntry: (cb: (entry: LogEntry) => void): Promise<UnlistenFn> =>

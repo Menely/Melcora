@@ -27,6 +27,8 @@ const SECONDS_PER_DAY: u64 = 86_400;
 pub enum StatsOperationKind {
     /// File conversion in the Converter module.
     Conversion,
+    /// Video re-encoding in the Transcoder module.
+    Transcoding,
     /// Stream extraction in the Extractor module.
     Extraction,
     /// Media download in the Downloader module.
@@ -67,6 +69,8 @@ pub struct StatisticsData {
     pub total_processed_bytes: u64,
     /// Number of files successfully processed by Converter.
     pub total_conversions: i32,
+    /// Number of files successfully re-encoded by Transcoder.
+    pub total_transcodes: i32,
     /// Number of files successfully processed by Extractor.
     pub total_extractions: i32,
     /// Number of successful downloads in Downloader.
@@ -236,6 +240,9 @@ impl StatisticsStore {
                     data.total_processed_files.saturating_add(success_count);
                 data.total_success_jobs = data.total_success_jobs.saturating_add(success_count);
                 match kind {
+                    StatsOperationKind::Transcoding => {
+                        data.total_transcodes = data.total_transcodes.saturating_add(success_count);
+                    }
                     StatsOperationKind::Conversion => {
                         data.total_conversions =
                             data.total_conversions.saturating_add(success_count);

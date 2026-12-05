@@ -314,7 +314,7 @@
     const unDrop = subscribeSafe(events.onFileDrop, (payload) => {
       if (payload.windowLabel !== winLabel || payload.paths.length === 0) return;
       if (!detachedTag && !mediaInfoPath) {
-        if (activeTab?.tag !== "Converter" && activeTab?.tag !== "Extractor") {
+        if (!["Converter", "Extractor", "Transcoder"].includes(activeTab?.tag ?? "")) {
           openTool("Converter");
         }
       }
@@ -589,7 +589,6 @@
       onSettingsChanged: (updated, active) => syncUpdatedSettings(updated, active),
       onSelectAppTheme: selectAppTheme,
       onSelectAccentColor: selectAccentColor,
-      onRefreshStatistics: refreshStatistics,
       onResetStatistics: resetAllStatistics,
       onClearAllLogs: () => (logs = []),
     }}
