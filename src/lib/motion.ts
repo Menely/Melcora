@@ -62,7 +62,11 @@ export const animateList: Action<HTMLElement, { duration?: number; enabled?: boo
       syncState(nextParams);
     },
     destroy() {
-      controller.disable();
+      if (controller.destroy) {
+        controller.destroy();
+      } else {
+        controller.disable();
+      }
     },
   };
 };

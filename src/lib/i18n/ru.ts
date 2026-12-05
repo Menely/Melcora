@@ -640,6 +640,17 @@ export const ru = {
   "extractor.ctxSelectAllTracks": "Выбрать все дорожки файла",
   "extractor.ctxDeselectAllTracks": "Снять все дорожки файла",
   "extractor.ctxOpenInFolder": "Открыть в папке",
+  "extractor.ctxSelectTrack": "Выбрать дорожку",
+  "extractor.ctxDeselectTrack": "Снять отметку с дорожки",
+  "extractor.ctxOnlyThisTrack": "Выбрать только эту дорожку",
+  "extractor.ctxExtractTrack": "Извлечь только эту дорожку",
+  "extractor.ctxSelectAllKind": "Выбрать все «{kind}»",
+  "extractor.ctxDeselectAllKind": "Снять все «{kind}»",
+  "extractor.ctxSelectAllLang": "Выбрать все с языком {lang}",
+  "extractor.ctxExpandFile": "Развернуть потоки",
+  "extractor.ctxCollapseFile": "Свернуть потоки",
+  "extractor.ctxTreeMenuAria": "Действия со списком потоков",
+  "extractor.ctxTrackMenuAria": "Действия с дорожкой",
 
   // Downloader view & formats
   "downloader.title": "Загрузчик",

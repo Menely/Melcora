@@ -641,6 +641,17 @@ export const en: Record<TranslationKey, string> = {
   "extractor.ctxSelectAllTracks": "Select all tracks in file",
   "extractor.ctxDeselectAllTracks": "Deselect all tracks in file",
   "extractor.ctxOpenInFolder": "Open folder",
+  "extractor.ctxSelectTrack": "Select track",
+  "extractor.ctxDeselectTrack": "Deselect track",
+  "extractor.ctxOnlyThisTrack": "Select only this track",
+  "extractor.ctxExtractTrack": "Extract only this track",
+  "extractor.ctxSelectAllKind": "Select all \"{kind}\"",
+  "extractor.ctxDeselectAllKind": "Deselect all \"{kind}\"",
+  "extractor.ctxSelectAllLang": "Select all {lang} tracks",
+  "extractor.ctxExpandFile": "Expand streams",
+  "extractor.ctxCollapseFile": "Collapse streams",
+  "extractor.ctxTreeMenuAria": "Stream tree actions",
+  "extractor.ctxTrackMenuAria": "Track actions",
 
   // Downloader view & formats
   "downloader.title": "Downloader",

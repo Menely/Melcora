@@ -20,7 +20,6 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use tauri::{AppHandle, Emitter};
-use tracing::warn;
 
 const MAX_LOG_HISTORY: usize = 1000;
 
@@ -162,8 +161,8 @@ impl AppState {
                     }
                     guard.push_back(entry.clone());
                 }
-                if let Err(err) = app_handle.emit("melcora://log-entry", entry) {
-                    warn!("Failed to emit log entry to UI: {err}");
+                if app_handle.emit("melcora://log-entry", entry).is_err() {
+                    // Do not log via tracing inside a LogSink subscriber to avoid recursion.
                 }
             }));
     }

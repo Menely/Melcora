@@ -552,6 +552,60 @@
     nodes = copy;
   }
 
+  function selectOnlyTrack(fileIdx: number, trackIndex: number) {
+    const copy = [...nodes];
+    const file = copy[fileIdx];
+    if (!file) return;
+    for (const ch of file.Children) {
+      ch.CheckState = ch.TrackIndex === trackIndex;
+    }
+    refreshFileState(file);
+    nodes = copy;
+  }
+
+  function selectTracksByType(trackType: string, selected: boolean) {
+    const targetKind = trackType.toLowerCase();
+    const copy = [...nodes];
+    for (const file of copy) {
+      for (const ch of file.Children) {
+        if (ch.IsVisible && ch.TrackType.toLowerCase() === targetKind) {
+          ch.CheckState = selected;
+        }
+      }
+      refreshFileState(file);
+    }
+    nodes = copy;
+  }
+
+  function selectTracksByLanguage(language: string, selected = true) {
+    const targetLang = language.trim().toLowerCase();
+    if (!targetLang) return;
+    const copy = [...nodes];
+    for (const file of copy) {
+      for (const ch of file.Children) {
+        if (ch.IsVisible && ch.Language.trim().toLowerCase() === targetLang) {
+          ch.CheckState = selected;
+        }
+      }
+      refreshFileState(file);
+    }
+    nodes = copy;
+  }
+
+  function extractSingleTrack(fileIdx: number, trackIndex: number) {
+    const file = nodes[fileIdx];
+    if (!file) return;
+    const singleNode: ExtractorTreeNode = {
+      ...file,
+      Children: file.Children.map((ch) => ({
+        ...ch,
+        IsVisible: ch.TrackIndex === trackIndex,
+        CheckState: ch.TrackIndex === trackIndex,
+      })),
+    };
+    void runExtraction([singleNode]);
+  }
+
   function expandAllFiles(expanded: boolean) {
     nodes = nodes.map((file) => ({ ...file, IsExpanded: expanded }));
   }
@@ -750,27 +804,6 @@
       </div>
 
       <div class="header-actions">
-        {#if nodes.length > 0}
-          <button class="btn" disabled={isScanning || isExtracting} onclick={pickFiles}>
-            <SvgIcon name="Plus" size={14} strokeWidth={2.2} />
-            <span>{t("common.files")}</span>
-          </button>
-          <button class="btn" disabled={isScanning || isExtracting} onclick={pickFolder}>
-            <SvgIcon name="Folder" size={14} strokeWidth={2.1} />
-            <span>{t("common.folder")}</span>
-          </button>
-          <button
-            type="button"
-            class="btn btn-icon"
-            disabled={isExtracting || isScanning}
-            title={t("extractor.clearList")}
-            aria-label={t("extractor.clearListAria")}
-            onclick={clearQueueState}
-          >
-            <SvgIcon name="Trash" size={15} strokeWidth={2.1} />
-          </button>
-        {/if}
-
         <div class="segmented pane-segmented" use:slidingPill={leftPane}>
           <button
             type="button"
@@ -854,9 +887,12 @@
           {:else}
             <StreamTree
               {nodes}
+              {osFamily}
               disabled={isScanning || isExtracting}
+              canExtract={saveAlongsideOriginal || Boolean(outputDirectory.trim())}
               onPickFiles={pickFiles}
               onPickFolder={pickFolder}
+              onClearQueue={clearQueueState}
               onToggleExpand={(idx) => {
                 const copy = [...nodes];
                 if (copy[idx]) copy[idx] = { ...copy[idx], IsExpanded: !copy[idx].IsExpanded };
@@ -865,7 +901,12 @@
               onExpandAll={expandAllFiles}
               onToggleFile={toggleFileCheck}
               onToggleTrack={toggleTrackCheck}
+              onSelectOnlyTrack={selectOnlyTrack}
+              onSelectTracksByType={selectTracksByType}
+              onSelectTracksByLanguage={selectTracksByLanguage}
               onSelectAllTracks={selectAllTracks}
+              onExtractFile={(fileNode) => void runExtraction([fileNode])}
+              onExtractSingleTrack={extractSingleTrack}
               onRemoveFile={(path) => removeFiles([path])}
             />
           {/if}

@@ -109,6 +109,12 @@
     activeTriggerEl = null;
   }
 
+  $effect(() => {
+    if (activePopover && Object.keys(availableOptions).length === 0) {
+      closePopover();
+    }
+  });
+
   function handleWindowPointerDown(event: PointerEvent) {
     if (!activePopover) return;
     const target = event.target as Node | null;
