@@ -11,7 +11,7 @@
   import { formatBytesLocalized, t } from "../lib/i18n/index.svelte";
   import { mergeSettingsDraft } from "../lib/settingsDraft";
   import { slidingPill } from "../lib/slidingPill";
-  import { countActiveFilters, defaultTranscoderOptions, mergeVideoQueue, progressBelongsToRun } from "../lib/transcoder";
+  import { computeWeightedBatchProgress, countActiveFilters, defaultTranscoderOptions, elapsedActiveSeconds, estimateRemainingSeconds, formatDurationClock, mergeVideoQueue, progressBelongsToRun } from "../lib/transcoder";
   import type { AppSettings, LogEntry, ScannedFileEntry, TranscoderOptions, TranscoderProgress } from "../lib/types";
 
   let {
@@ -55,11 +55,17 @@
   let errorMessage = $state("");
   let completed = $state(0);
   let total = $state(0);
+  let etaText = $state("--");
   let copiedErrors = $state(false);
   let disposed = false;
   let scanTail: Promise<void> = Promise.resolve();
   // Operation-local lookup cache; it is not rendered state.
   let runPaths = new Set<string>();
+  let runWeights = new Map<string, number>();
+  let startedAtMs = 0;
+  let pausedMsAccumulated = 0;
+  let pauseStartedAtMs = 0;
+  let lastEtaSeconds: number | null = null;
 
   let running = $derived(activeOperation !== null);
   let disabled = $derived(running || scanning > 0);
@@ -161,6 +167,23 @@
     progress = Math.max(progress, Math.min(100, Math.max(0, report.OverallPercent ?? 0)));
     completed = report.CompletedJobs;
     currentFile = report.FileName;
+    if (!paused && startedAtMs > 0) {
+      const weightedPct =
+        runPaths.size > 0
+          ? computeWeightedBatchProgress(runPaths, runWeights, statuses)
+          : Math.min(100, Math.max(0, report.OverallPercent ?? 0));
+      const activeElapsed = elapsedActiveSeconds(
+        startedAtMs,
+        pausedMsAccumulated,
+        pauseStartedAtMs,
+        Date.now(),
+      );
+      const nextEta = estimateRemainingSeconds(activeElapsed, weightedPct, lastEtaSeconds);
+      if (nextEta !== null) {
+        lastEtaSeconds = nextEta;
+        etaText = formatDurationClock(nextEta);
+      }
+    }
   }
 
   function buildTranscoderSettings(): AppSettings | null {
@@ -359,6 +382,12 @@
     progress = 0;
     completed = 0;
     total = 0;
+    etaText = "--";
+    startedAtMs = 0;
+    pausedMsAccumulated = 0;
+    pauseStartedAtMs = 0;
+    lastEtaSeconds = null;
+    runWeights.clear();
     currentFile = "";
     message = "";
     errorMessage = "";
@@ -391,10 +420,19 @@
     progress = 0;
     completed = 0;
     total = paths.length;
+    etaText = "--";
+    startedAtMs = Date.now();
+    pausedMsAccumulated = 0;
+    pauseStartedAtMs = 0;
+    lastEtaSeconds = null;
     currentFile = "";
     message = "";
     errorMessage = "";
     runPaths = new Set(paths.map(key));
+    const sizeByKey = new Map(
+      files.map((file) => [key(file.path), file.sizeBytes > 0 ? file.sizeBytes : 1]),
+    );
+    runWeights = new Map(paths.map((path) => [key(path), sizeByKey.get(key(path)) ?? 1]));
     for (const path of paths) {
       statuses[key(path)] = { state: "pending", percent: 0 };
     }
@@ -423,9 +461,17 @@
             total: paths.length,
             errors: results.length - success,
           });
-      if (!cancelling) progress = 100;
+      if (!cancelling) {
+        progress = 100;
+        etaText = formatDurationClock(
+          elapsedActiveSeconds(startedAtMs, pausedMsAccumulated, pauseStartedAtMs, Date.now()),
+        );
+      } else {
+        etaText = "--";
+      }
     } catch (error) {
       if (!disposed) {
+        etaText = "--";
         errorMessage = cancelling
           ? t("transcoder.cancelled")
           : t("transcoder.failed", { error: String(error) });
@@ -444,7 +490,12 @@
         paused = false;
         cancelling = false;
         controlling = false;
+        startedAtMs = 0;
+        pausedMsAccumulated = 0;
+        pauseStartedAtMs = 0;
+        lastEtaSeconds = null;
         runPaths.clear();
+        runWeights.clear();
       }
     }
   }
@@ -464,8 +515,19 @@
       if (action === "cancel") {
         cancelling = true;
         paused = false;
+        if (pauseStartedAtMs > 0) {
+          pausedMsAccumulated += Math.max(0, Date.now() - pauseStartedAtMs);
+          pauseStartedAtMs = 0;
+        }
+      } else if (action === "pause") {
+        paused = true;
+        if (pauseStartedAtMs === 0) pauseStartedAtMs = Date.now();
       } else {
-        paused = action === "pause";
+        paused = false;
+        if (pauseStartedAtMs > 0) {
+          pausedMsAccumulated += Math.max(0, Date.now() - pauseStartedAtMs);
+          pauseStartedAtMs = 0;
+        }
       }
     } catch (error) {
       if (!disposed && activeOperation === operationId) {
@@ -619,7 +681,11 @@
               ? t("transcoder.scanning")
               : paused
                 ? t("transcoder.statusPaused")
-                : message || t("transcoder.running")
+                : running
+                  ? etaText !== "--"
+                    ? `${t("transcoder.running")} · ${t("common.remaining")}: ${etaText}`
+                    : t("transcoder.running")
+                  : message || t("transcoder.running")
           }
         />
         <button
@@ -766,9 +832,20 @@
           <span class="sum-k">{t("common.size")}</span>
           <strong class="sum-v tabular">{formatBytesLocalized(totalBytes)}</strong>
         </div>
-        <div class="sum-metric" title={profileBadge}>
-          <span class="sum-k">{t("transcoder.encodingLabel")}</span>
-          <strong class="sum-v tabular">{encodingBadge}</strong>
+        <div
+          class="sum-metric"
+          title={running ? t("common.remaining") : etaText !== "--" ? t("common.time") : profileBadge}
+        >
+          <span class="sum-k">
+            {running
+              ? t("common.remaining")
+              : etaText !== "--"
+                ? t("common.time")
+                : t("transcoder.encodingLabel")}
+          </span>
+          <strong class="sum-v tabular">
+            {running || etaText !== "--" ? etaText : encodingBadge}
+          </strong>
         </div>
         <div class="sum-metric">
           <span class="sum-k">{t("common.result")}</span>

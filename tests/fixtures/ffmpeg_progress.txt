@@ -1,5 +1,0 @@
-frame=  120 fps= 45 q=28.0 size=    1024KiB time=00:00:05.00 bitrate=1677.7kbits/s speed=1.88x
-frame=  600 fps= 60 q=28.0 size=    5120KiB time=00:00:25.50 bitrate=1645.1kbits/s speed=2.10x
-size=    1024KiB time=00:01:23.45 bitrate= 192.0kbits/s speed=12.4x
-invalid line without time
-time=badvalue

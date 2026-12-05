@@ -197,7 +197,6 @@
         <span class="row-ico cat-video"><SvgIcon name="Video" size={15} /></span>
         <div class="row-text">
           <div class="row-title">{t("extractor.videoStreamsTitle")}</div>
-          <div class="row-sub">{t("extractor.videoStreamsSub")}</div>
         </div>
         <label class="switch">
           <input type="checkbox" bind:checked={extractVideo} {disabled} onchange={onTypeFlagChange} />
@@ -216,7 +215,6 @@
         <span class="row-ico cat-audio"><SvgIcon name="Audio" size={15} /></span>
         <div class="row-text">
           <div class="row-title">{t("extractor.audioStreamsTitle")}</div>
-          <div class="row-sub">{t("extractor.audioStreamsSub")}</div>
         </div>
         <label class="switch">
           <input type="checkbox" bind:checked={extractAudio} {disabled} onchange={onTypeFlagChange} />
@@ -235,7 +233,6 @@
         <span class="row-ico cat-subtitle"><SvgIcon name="Subtitle" size={15} /></span>
         <div class="row-text">
           <div class="row-title">{t("extractor.subtitlesTitle")}</div>
-          <div class="row-sub">{t("extractor.subtitlesSub")}</div>
         </div>
         <label class="switch">
           <input type="checkbox" bind:checked={extractSubtitles} {disabled} onchange={onTypeFlagChange} />
@@ -254,7 +251,6 @@
         <span class="row-ico cat-attachment"><SvgIcon name="Font" size={15} /></span>
         <div class="row-text">
           <div class="row-title">{t("extractor.fontsTitle")}</div>
-          <div class="row-sub">{t("extractor.fontsSub")}</div>
         </div>
         <label class="switch">
           <input type="checkbox" bind:checked={extractFonts} {disabled} onchange={onTypeFlagChange} />
@@ -271,7 +267,6 @@
       <span class="row-ico"><SvgIcon name="Package" size={15} /></span>
       <div class="row-text">
         <div class="row-title">{t("extractor.packTitle")}</div>
-        <div class="row-sub">{t("extractor.packSub")}</div>
       </div>
       <label class="switch">
         <input type="checkbox" bind:checked={packToContainers} {disabled} onchange={onOptionFlagChange} />
@@ -283,7 +278,6 @@
       <span class="row-ico"><SvgIcon name="Folder" size={15} /></span>
       <div class="row-text">
         <div class="row-title">{t("extractor.subfolderTitle")}</div>
-        <div class="row-sub">{t("extractor.subfolderSub")}</div>
       </div>
       <label class="switch">
         <input type="checkbox" bind:checked={createSubfolder} {disabled} onchange={onOptionFlagChange} />
@@ -295,7 +289,6 @@
       <span class="row-ico"><SvgIcon name="FolderOpen" size={15} /></span>
       <div class="row-text">
         <div class="row-title">{t("extractor.alongsideTitle")}</div>
-        <div class="row-sub">{t("extractor.alongsideSub")}</div>
       </div>
       <label class="switch">
         <input
@@ -406,12 +399,6 @@
     font-size: 12.5px;
     font-weight: 500;
     color: var(--text-primary);
-  }
-
-  .row-sub {
-    font-size: 11px;
-    color: var(--text-secondary);
-    line-height: 1.3;
   }
 
   .filter-bar {

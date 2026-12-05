@@ -619,6 +619,7 @@ mod tests {
             cfg.extractor_left_pane = "guide".into();
             cfg.transcoder_options.rate_control = "lossless".into();
             cfg.transcoder_options.crop_black_bars = true;
+            cfg.transcoder_options.audio_normalize_mode = "ebu".into();
             cfg.transcoder_options.accelerator = "nvenc".into();
         })?;
 
@@ -629,6 +630,7 @@ mod tests {
         assert_eq!(reloaded.extractor_left_pane, "guide");
         assert_eq!(reloaded.transcoder_options.rate_control, "lossless");
         assert!(reloaded.transcoder_options.crop_black_bars);
+        assert_eq!(reloaded.transcoder_options.audio_normalize_mode, "ebu");
         assert_eq!(reloaded.transcoder_options.accelerator, "nvenc");
         Ok(())
     }

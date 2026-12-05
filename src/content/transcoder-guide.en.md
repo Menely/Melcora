@@ -13,7 +13,7 @@
 | Mathematical lossless (`Lossless`) | `Lossless` rate control (`CPU`: `H.264`/`HEVC`/`VP9`; `NVENC`: `H.264`/`HEVC`/`AV1`) |
 | Predictable file size | `Bitrate` rate control + target `kbps` (e.g. `4000`–`8000`) |
 | Keep each source extension | `Original` container (each video keeps `.mkv`, `.mp4`, `.mov`, etc.) |
-| Lossless stream archiving | `MKV` container, Audio `Copy lossless`, Subtitles `Copy lossless` |
+| Lossless stream archiving | `MKV` container, Audio `Copy`, Subtitles `Copy` |
 
 ---
 
@@ -77,7 +77,7 @@ Filters run in proper spatial/temporal order and remain cross-platform across al
 - **Deblock** — reduces macroblock artifacts on heavily compressed sources (`Weak`, `Strong`).
 - **Denoise (`hqdn3d`)** — smooths sensor noise/grain so encoders allocate bits cleanly (`Light`, `Medium`, `Strong`).
 - **Sharpen (`unsharp`)** — subtle post-scale edge clarity enhancement (`Light`, `Medium`).
-- **Remove black bars** — runs a fast two-point `cropdetect` pre-scan (`limit=24`, even-aligned bounding union), automatically crops `letterbox` / `pillarbox` borders prior to scaling, and skips cropping when no borders exist.
+- **Remove black bars** — runs a HandBrake-style duration-adaptive `cropdetect` pre-scan (`limit=24`, even 2 px bounding union across up to 5 evenly spaced points so dark intros don't clip real content). Automatically crops `letterbox` / `pillarbox` borders prior to scaling, and skips cropping when no borders exist.
 
 ### "Color & Tone" Card
 
@@ -90,17 +90,17 @@ Filters run in proper spatial/temporal order and remain cross-platform across al
 ### "Audio" Card
 
 - **Audio tracks**:
-  - `Copy lossless` — keeps original audio bitstreams untouched (`MKV` / compatible `Original` containers).
+  - `Copy` — keeps original audio bitstreams untouched (`MKV` / compatible `Original` containers).
   - `AAC (FFmpeg)` — broad compatibility (`MP4`, `MKV`).
   - `Opus` — transparent quality at low bitrates (`MKV`, `WebM`).
   - `Remove` — strips all audio streams (`-an`).
 - **Bitrate & Channels** *(when re-encoding)* — `96`–`320 kbps`; `Original`, `Stereo (2.0)`, or `Mono (1.0)`.
-- **Loudness normalization** — levels perceived volume via `EBU R128` (`loudnorm`) when re-encoding to `AAC` or `Opus`.
+- **Loudness (`loudnorm`)** — levels perceived volume when re-encoding to `AAC` or `Opus`: `EBU R128 Ref (-23 LUFS)`, `Balanced (-16 LUFS)`, or `Web / YouTube (-14 LUFS)`.
 
 ### "Subtitles" Card
 
 - **Subtitles**:
-  - `Copy lossless` — preserves subtitle streams and attached fonts (`MKV`).
+  - `Copy` — preserves subtitle streams and attached fonts (`MKV`).
   - `Convert to text` — transcodes text subtitles for the target container (`mov_text` in `MP4`, `webvtt` in `WebM`, `srt` in `MKV`).
   - `Remove` — strips subtitles (`-sn`).
 

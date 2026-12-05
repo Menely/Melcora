@@ -1,7 +1,7 @@
 //! Batch video transcoding built on the shared process and publication infrastructure.
 mod crop;
 mod options;
-pub use crop::{CropRect, parse_cropdetect_output};
+pub use crop::{CropRect, compute_sample_offsets, parse_cropdetect_output};
 pub use options::{TranscodeOptions, build_arguments, build_arguments_with_crop};
 
 use crate::ffmpeg::runner_base::run_ffmpeg_job;

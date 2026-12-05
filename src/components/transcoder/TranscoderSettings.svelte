@@ -52,6 +52,12 @@
   const DEBLOCK_MODES: TranscoderOptions["deblock"][] = ["off", "weak", "strong"];
   const DENOISE_MODES: TranscoderOptions["denoise"][] = ["off", "light", "medium", "strong"];
   const SHARPEN_MODES: TranscoderOptions["sharpen"][] = ["off", "light", "medium"];
+  const NORMALIZE_MODES: TranscoderOptions["audioNormalizeMode"][] = [
+    "off",
+    "ebu",
+    "balanced",
+    "web",
+  ];
   const AUDIO_CHANNELS: TranscoderOptions["audioChannels"][] = ["original", "stereo", "mono"];
 
   let accelList = $derived(availableAccelerators(osFamily));
@@ -214,6 +220,16 @@
     { value: 2, label: t("transcoder.sharpenMedium") },
   ]);
   let sharpenIndex = $derived(Math.max(0, SHARPEN_MODES.indexOf(options.sharpen)));
+
+  let normalizeModeOptions = $derived<SelectOption[]>([
+    { value: 0, label: t("transcoder.filterOff") },
+    { value: 1, label: t("transcoder.normEbu") },
+    { value: 2, label: t("transcoder.normBalanced") },
+    { value: 3, label: t("transcoder.normWeb") },
+  ]);
+  let normalizeModeIndex = $derived(
+    Math.max(0, NORMALIZE_MODES.indexOf(options.audioNormalizeMode)),
+  );
 
   let availableTunes = $derived(tuneChoices(options.accelerator, options.codec));
   let tuneLabels = $derived<Record<TranscoderOptions["tune"], string>>({
@@ -646,7 +662,7 @@
 
     <div class="cfg-divider"></div>
 
-    <div class="switch-row" title={t("transcoder.cropBlackBarsHint")}>
+    <div class="switch-row">
       <div class="switch-text">
         <div class="switch-title">{t("transcoder.cropBlackBars")}</div>
       </div>
@@ -655,8 +671,6 @@
         <span class="switch-track"></span>
       </label>
     </div>
-
-    <p class="cfg-note">{t("transcoder.cropBlackBarsHint")}</p>
   </div>
 
   <div class="settings-panel panel">
@@ -671,8 +685,6 @@
         <span class="switch-track"></span>
       </label>
     </div>
-
-    <p class="cfg-note">{t("transcoder.grayscaleHint")}</p>
   </div>
 {:else if activeTab === "streams"}
   <div class="settings-panel panel">
@@ -724,14 +736,19 @@
         />
       </div>
 
-      <div class="switch-row cfg-subrow" title={t("transcoder.audioNormalizeHint")}>
-        <div class="switch-text">
-          <div class="switch-title">{t("transcoder.audioNormalize")}</div>
-        </div>
-        <label class="switch">
-          <input type="checkbox" bind:checked={options.audioNormalize} {disabled} />
-          <span class="switch-track"></span>
-        </label>
+      <div class="cfg-row cfg-subrow">
+        <span>{t("transcoder.audioNormalizeMode")}</span>
+        <CustomSelect
+          ariaLabel={t("transcoder.audioNormalizeMode")}
+          options={normalizeModeOptions}
+          value={normalizeModeIndex}
+          {disabled}
+          width="172px"
+          onchange={(idx) => {
+            const next = NORMALIZE_MODES[idx];
+            if (next) options.audioNormalizeMode = next;
+          }}
+        />
       </div>
     {/if}
   </div>
@@ -753,8 +770,6 @@
         }}
       />
     </div>
-
-    <p class="cfg-note">{t("transcoder.streamHint")}</p>
   </div>
 {:else}
   <div class="settings-panel panel">
@@ -813,8 +828,6 @@
         width="140px"
       />
     </div>
-
-    <p class="cfg-note">{t("transcoder.safeOutput")}</p>
   </div>
 {/if}
 
@@ -988,12 +1001,5 @@
     padding: 0 9px;
     font-size: 12px;
     flex-shrink: 0;
-  }
-
-  .cfg-note {
-    margin: 2px 0 0;
-    font-size: 11px;
-    line-height: 1.4;
-    color: var(--text-muted);
   }
 </style>

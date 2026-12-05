@@ -383,7 +383,7 @@ fn handbrake_filters_profiles_cfr_and_loudnorm_order_cleanly() {
         sharpen: "light".into(),
         grayscale: true,
         audio_mode: "aac".into(),
-        audio_normalize: true,
+        audio_normalize_mode: "ebu".into(),
         ..Default::default()
     };
     assert!(options.validate().is_ok());
@@ -399,7 +399,10 @@ fn handbrake_filters_profiles_cfr_and_loudnorm_order_cleanly() {
     assert!(args.windows(2).any(|p| p == ["-profile:v", "main10"]));
     assert!(args.windows(2).any(|p| p == ["-pix_fmt", "yuv420p10le"]));
     assert!(args.windows(2).any(|p| p == ["-fps_mode", "cfr"]));
-    assert!(args.windows(2).any(|p| p == ["-af", "loudnorm"]));
+    assert!(
+        args.windows(2)
+            .any(|p| p == ["-af", "loudnorm=I=-23:TP=-2:LRA=7"])
+    );
 
     let amf_baseline = TranscodeOptions {
         accelerator: "amf".into(),
@@ -407,7 +410,7 @@ fn handbrake_filters_profiles_cfr_and_loudnorm_order_cleanly() {
         preset: "balanced".into(),
         encoder_profile: "baseline".into(),
         audio_mode: "copy".into(),
-        audio_normalize: true,
+        audio_normalize_mode: "web".into(),
         ..Default::default()
     };
     assert!(amf_baseline.validate().is_ok());
@@ -418,6 +421,25 @@ fn handbrake_filters_profiles_cfr_and_loudnorm_order_cleanly() {
             .any(|p| p == ["-profile:v", "constrained_baseline"])
     );
     assert!(!amf_args.iter().any(|a| a == "-af"));
+
+    let bad_h264_10bit = TranscodeOptions {
+        codec: "h264".into(),
+        pixel_format: "yuv420p10le".into(),
+        encoder_profile: "high".into(),
+        ..Default::default()
+    };
+    assert!(bad_h264_10bit.validate().is_err());
+
+    let avi_original = TranscodeOptions {
+        container: "original".into(),
+        ..Default::default()
+    };
+    let avi_args = build_arguments(
+        &avi_original,
+        Path::new("old.avi"),
+        Path::new("old_out.avi"),
+    );
+    assert!(avi_args.iter().any(|a| a == "-sn"));
 
     let bad_main10 = TranscodeOptions {
         codec: "hevc".into(),
@@ -436,7 +458,21 @@ fn handbrake_filters_profiles_cfr_and_loudnorm_order_cleanly() {
 
 #[test]
 fn cropdetect_parses_bounding_union_skips_full_frame_and_inserts_before_scale() {
-    use melcora_lib::transcoder::{CropRect, build_arguments_with_crop, parse_cropdetect_output};
+    use melcora_lib::transcoder::{
+        CropRect, build_arguments_with_crop, compute_sample_offsets, parse_cropdetect_output,
+    };
+
+    let offsets_long = compute_sample_offsets(std::time::Duration::from_secs(100));
+    assert_eq!(offsets_long.len(), 5);
+    for (got, expected) in offsets_long.iter().zip([10.0, 28.0, 50.0, 72.0, 88.0]) {
+        assert!((got - expected).abs() < 1e-6);
+    }
+    let offsets_short = compute_sample_offsets(std::time::Duration::from_secs(2));
+    assert_eq!(offsets_short.len(), 2);
+    for (got, expected) in offsets_short.iter().zip([0.5, 1.3]) {
+        assert!((got - expected).abs() < 1e-6);
+    }
+    assert_eq!(compute_sample_offsets(std::time::Duration::ZERO), vec![0.0]);
 
     let letterbox_stderr = "\
 Stream #0:0(und): Video: h264, yuv420p, 1920x1080 [SAR 1:1 DAR 16:9], 24 fps
@@ -555,6 +591,16 @@ async fn crop_black_bars_runs_cropdetect_and_passes_crop_to_encoder() -> melcora
             })
         })
     });
+    let seek_count = commands.lock().map_or(0, |recorded| {
+        recorded
+            .iter()
+            .filter(|args| {
+                args.iter()
+                    .any(|a| a == "cropdetect=limit=24:round=2:reset=0")
+            })
+            .count()
+    });
+    assert_eq!(seek_count, 5);
     assert!(has_crop_args);
     Ok(())
 }

@@ -1,6 +1,6 @@
 # Extractor Reference Guide
 
-> The Extractor inspects media containers (`MKV`, `MP4`, `MOV`, `WebM`, `TS`, etc.) using `ffprobe` and demuxes selected video, audio, subtitle, and font attachment streams without re-encoding (`FFmpeg`).
+> The Extractor inspects media containers (`MKV`, `MP4`, `MOV`, `WebM`, `TS`, etc.) with `ffprobe` and demuxes selected video streams, audio tracks, subtitles, and embedded fonts/attachments without re-encoding (`FFmpeg`), keeping original quality bit-for-bit.
 
 ---
 
@@ -8,48 +8,51 @@
 
 | Step | Action |
 |---|---|
-| 1 | Add media files or folders — streams are scanned automatically |
-| 2 | Select individual tracks in **Tree** or apply rules under **Tracks** |
-| 3 | Choose raw demuxing vs container wrapping under **Settings** |
-| 4 | Pick an output directory (or **Save alongside original**) and run extraction |
+| 1 | Add media files or folders — internal streams are probed automatically via `ffprobe` |
+| 2 | Check individual tracks in **Tree** or configure automatic rules under **Tracks** |
+| 3 | Choose container wrapping vs raw streams and folder structure under **Settings** |
+| 4 | Select an output folder (or **Save alongside original**) and run extraction |
 
 ---
 
-## 1. Stream Tree & Queue
+## 1. Stream Tree, Files & Extraction Plan
 
 ### Stream Tree
 
-- Lists every container and its internal streams (video, audio, subtitles, attachments/fonts) with language, codec, bitrate, and metadata.
-- Supports quick single-track extraction, isolate-track selection, and batch collapse/expand.
+- Expands each container into its internal video streams, audio tracks, subtitles, and attachments (`.ttf`/`.otf` fonts, cover art).
+- Displays codec, language tag, stream resolution/channels, track title, and stream index.
+- Quick row actions let you toggle all visible tracks in a file, isolate a single track, or immediately extract one track on the spot.
 
-### Files View & Plan Card
+### Files Queue & Extraction Plan
 
-- **Files** view displays the compact container queue with selected/total track counts per file.
-- **Extraction Plan** summarizes selected stream counts by type and shows target extensions (`RAW` vs `MP4`/`M4A`/`MKS`).
+- **Files** lists all loaded containers with selected/visible track counters.
+- **Extraction Plan** in the right sidebar totals selected streams by kind and previews their output format (`RAW` vs `MP4` / `M4A` / `MKS`).
 
 ---
 
-## 2. Track Filters & Rules
+## 2. "Tracks" Tab (Stream Types & Rule Filters)
 
 ### Stream Kind Toggles
 
-- Enable or hide **Video**, **Audio**, **Subtitles**, and **Fonts/Attachments** globally across the tree.
+- **Video streams**, **Audio tracks**, **Subtitles**, and **Attachments (fonts)** show or hide stream categories across the tree and control what gets included.
 
-### Language & Codec Rules
+### Automatic Filter Rules
 
-- Filter visible tracks by language (`rus`, `eng`, `jpn`, etc.) or codec to batch-select matching streams across large multi-file queues.
+- Beneath each enabled stream type, dropdown filters match **Language** (`rus`, `eng`, `jpn`, etc.), **Codec** (`hevc`, `aac`, `ac3`, `ass`, `subrip`, etc.), and **Title**.
+- Selecting rules automatically narrows visible tracks and checks matching streams across the entire multi-file queue (e.g. picking only English audio + English subtitles across a full season in one click).
+- The reset button above the stream switches clears active filter rules without removing queued files.
 
 ---
 
-## 3. Packaging & Output Options
+## 3. "Settings" Tab (Packaging & Output Layout)
 
 ### Stream Packaging
 
-- **Pack into containers** *(enabled)* — wraps extracted streams into playback/NLE-ready containers (`MP4` for video, `M4A` for audio, `MKS` for subtitles).
-- **Raw streams** *(disabled)* — extracts elementary bitstreams (`RAW`), native subtitle containers, and font files (`.ttf`/`.otf`).
+- **Pack streams *(enabled)*** — wraps demuxed streams into standard playback/NLE-ready containers (`MP4` for video, `M4A` for audio, `MKS` for subtitles) preserving timestamps cleanly.
+- **Raw streams *(disabled)*** — writes untouched elementary bitstreams (`RAW`: `.h264`, `.hevc`, `.aac`, `.ac3`, `.flac`), native subtitle streams, and attached fonts/images without container wrapping.
 
-### Output Folder Layout
+### Folders & Name Safety
 
-- **Create subfolder per file** — isolates extracted streams inside a folder named after each source file.
-- **Save alongside original** — writes outputs (or per-file subfolders) in each source file's parent directory.
-- Name collisions never overwrite existing files; unique suffixes are assigned automatically.
+- **Create subfolders** — creates a dedicated folder named after each source file so extracted streams and font files from batch queues never collide.
+- **Save alongside original** — outputs streams (or per-file subfolders) inside each source file's folder instead of the shared directory bar at the bottom.
+- Existing files on disk are never overwritten; conflicting filenames automatically receive a free numeric suffix.

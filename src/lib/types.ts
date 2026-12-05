@@ -253,7 +253,7 @@ export interface TranscoderOptions {
   audioMode: "copy" | "aac" | "opus" | "remove";
   audioBitrateKbps: number;
   audioChannels: "original" | "stereo" | "mono";
-  audioNormalize: boolean;
+  audioNormalizeMode: "off" | "ebu" | "balanced" | "web";
   subtitleMode: "copy" | "text" | "remove";
   outputDirectory: string;
   saveAlongsideOriginal: boolean;

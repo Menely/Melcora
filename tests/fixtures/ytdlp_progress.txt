@@ -1,6 +1,0 @@
-[youtube] dQw4w9WgXcQ: Downloading webpage
-[info] dQw4w9WgXcQ: Downloading 1 format(s): 137+140
-[download]   4.2% of ~  45.20MiB at  2.45MiB/s ETA 00:18
-[download]  52.8% of   45.20MiB at  8.10MiB/s ETA 00:02
-[download] 100% of 45.20MiB in 00:05 at 8.50MiB/s
-ERROR: [youtube] Private video. Sign in if you've been granted access to this video

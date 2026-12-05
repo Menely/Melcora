@@ -83,7 +83,6 @@
     hasQaac = false,
     osFamily = "windows",
     disabled = false,
-    onReset = () => {},
     videoFormatIndex = $bindable(0),
     videoAudioCopyIndex = $bindable(0),
     videoAudioFormatIndex = $bindable(0),
@@ -123,7 +122,6 @@
     hasQaac?: boolean;
     osFamily?: string;
     disabled?: boolean;
-    onReset?: () => void;
     videoFormatIndex?: number;
     videoAudioCopyIndex?: number;
     videoAudioFormatIndex?: number;
@@ -254,20 +252,6 @@
 </script>
 
 <div class="cfg-card">
-  <div class="cfg-head">
-    <button
-      type="button"
-      class="reset-btn"
-      title={t("convSet.resetTitle")}
-      aria-label={t("convSet.resetTitle")}
-      {disabled}
-      onclick={onReset}
-    >
-      <SvgIcon name="Reset" size={15} strokeWidth={2.2} />
-      <span>{t("convSet.resetTitle")}</span>
-    </button>
-  </div>
-
   <div
     bind:this={stageEl}
     class="cfg-stage"
@@ -905,31 +889,6 @@
     opacity: 0.45;
     cursor: not-allowed;
     pointer-events: none;
-  }
-
-  .cfg-head {
-    display: flex;
-    align-items: center;
-    justify-content: flex-end;
-    margin-bottom: -4px;
-  }
-
-  .reset-btn {
-    height: 24px;
-    padding: 0 8px;
-    gap: 5px;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    border: none;
-    border-radius: var(--radius-xs);
-    font-size: 11.5px;
-    color: var(--text-muted);
-  }
-
-  .reset-btn:hover:not(:disabled) {
-    background: var(--surface-hover-accent);
-    color: var(--text-primary);
   }
 
   .cfg-row {

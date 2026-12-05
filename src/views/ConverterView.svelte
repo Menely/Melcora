@@ -633,43 +633,6 @@
     }
   }
 
-  function resetCategorySettings() {
-    videoFormatIndex = 0;
-    videoAudioCopyIndex = 0;
-    videoAudioFormatIndex = 0;
-    videoSubtitleModeIndex = 0;
-    videoSubtitleFormatIndex = 0;
-    audioFormatIndex = 0;
-    audioAacEncoderIndex = osFamily === "windows" && hasQaac ? 1 : 0;
-    qaacQualityIndex = 2;
-    documentFormatIndex = 0;
-    photoFormatIndex = 0;
-    photoQualityIndex = 1;
-    pngCompressionIndex = 1;
-    wavBitDepthIndex = 1;
-    flacCompressionIndex = 2;
-    bitrateIndex = 2;
-    isWebpLossless = false;
-    useSuffixVideo = false;
-    suffixVideo = "_conv";
-    useSuffixAudio = false;
-    suffixAudio = "_conv";
-    useSuffixDocument = false;
-    suffixDocument = "_conv";
-    useSuffixImage = false;
-    suffixImage = "_conv";
-    sharedConcurrencyEnabled = false;
-    sharedConcurrency = 0;
-    concurrencyVideo = 0;
-    concurrencyAudio = 0;
-    concurrencyDocument = 0;
-    concurrencyImage = 0;
-    sharedSuffixEnabled = false;
-    useSuffixShared = false;
-    suffixShared = "_conv";
-    saveAlongsideOriginal = false;
-  }
-
   async function setCategoryOutputDir(category: FileCategory) {
     if (isConverting) return;
     const folder = await pickDirectoryDialog();
@@ -1226,7 +1189,6 @@
           {hasQaac}
           {osFamily}
           disabled={isConverting}
-          onReset={resetCategorySettings}
           bind:videoFormatIndex
           bind:videoAudioCopyIndex
           bind:videoAudioFormatIndex

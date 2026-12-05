@@ -61,7 +61,7 @@ pub struct TranscodeOptions {
     pub sharpen: String,
     /// Strip chroma saturation while preserving encoder-compatible pixel formats.
     pub grayscale: bool,
-    /// Automatically detect and crop letterbox/pillarbox black bars before scaling.
+    /// Automatically detect and crop letterbox/pillarbox black bars using reference thresholds.
     pub crop_black_bars: bool,
     /// Audio processing: copy, aac, opus or remove.
     pub audio_mode: String,
@@ -69,8 +69,8 @@ pub struct TranscodeOptions {
     pub audio_bitrate_kbps: u16,
     /// Audio channel layout when re-encoding: original, stereo or mono.
     pub audio_channels: String,
-    /// Normalize re-encoded audio loudness via EBU R128 (`loudnorm`).
-    pub audio_normalize: bool,
+    /// Loudness normalization profile via EBU R128 (`loudnorm`): off, ebu (-23), balanced (-16) or web (-14).
+    pub audio_normalize_mode: String,
     /// Subtitle processing: copy, text or remove.
     pub subtitle_mode: String,
     /// Shared output directory, unless saving beside each source.
@@ -112,7 +112,7 @@ impl Default for TranscodeOptions {
             audio_mode: "copy".into(),
             audio_bitrate_kbps: 192,
             audio_channels: "original".into(),
-            audio_normalize: false,
+            audio_normalize_mode: "off".into(),
             subtitle_mode: "copy".into(),
             output_directory: PathBuf::new(),
             save_alongside_original: true,
@@ -244,6 +244,9 @@ impl TranscodeOptions {
         if !["original", "stereo", "mono"].contains(&self.audio_channels.as_str()) {
             return Err(invalid("Unsupported audio channel layout"));
         }
+        if !["off", "ebu", "balanced", "web"].contains(&self.audio_normalize_mode.as_str()) {
+            return Err(invalid("Unsupported audio loudness normalization profile"));
+        }
         if (self.container == "webm" && !["opus", "remove"].contains(&self.audio_mode.as_str()))
             || (self.container == "mp4" && !["aac", "remove"].contains(&self.audio_mode.as_str()))
         {
@@ -317,6 +320,11 @@ fn validate_encoder_profile(codec: &str, pixel_format: &str, profile: &str) -> R
     };
     if !allowed {
         return Err(invalid("Unsupported encoder profile for selected codec"));
+    }
+    if codec == "h264" && pixel_format == "yuv420p10le" {
+        return Err(invalid(
+            "Baseline, Main and High profiles are only supported for 8-bit H.264",
+        ));
     }
     if profile == "main10" && pixel_format == "yuv420p" {
         return Err(invalid(
@@ -566,6 +574,7 @@ fn append_video_args(options: &TranscodeOptions, crop: Option<CropRect>, args: &
     }
 
     if !(options.rate_control == "lossless" && options.codec == "h264")
+        && !(options.codec == "h264" && options.pixel_format == "yuv420p10le")
         && let Some(profile_flag) = resolve_profile_flag(
             &options.accelerator,
             &options.codec,
@@ -667,14 +676,23 @@ fn append_audio_args(options: &TranscodeOptions, container: &str, args: &mut Vec
             "mono" => args.extend(["-ac".into(), "1".into()]),
             _ => {}
         }
-        if options.audio_normalize {
-            args.extend(["-af".into(), "loudnorm".into()]);
+        if let Some(loudnorm_filter) = resolve_loudnorm_filter(&options.audio_normalize_mode) {
+            args.extend(["-af".into(), loudnorm_filter.into()]);
         }
     }
 }
 
+fn resolve_loudnorm_filter(mode: &str) -> Option<&'static str> {
+    match mode {
+        "ebu" => Some("loudnorm=I=-23:TP=-2:LRA=7"),
+        "balanced" => Some("loudnorm=I=-16:TP=-1.5:LRA=11"),
+        "web" => Some("loudnorm=I=-14:TP=-1:LRA=9"),
+        _ => None,
+    }
+}
+
 fn append_subtitle_args(options: &TranscodeOptions, container: &str, args: &mut Vec<String>) {
-    if options.subtitle_mode == "remove" {
+    if options.subtitle_mode == "remove" || matches!(container, "avi" | "flv") {
         args.push("-sn".into());
         return;
     }

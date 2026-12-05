@@ -1,5 +1,6 @@
-//! Lightweight cross-platform black-bar (`cropdetect`) detection for video transcoding.
+//! HandBrake-style universal cross-platform black-bar (`cropdetect`) detection.
 
+use crate::ffmpeg::runner_base::probe_duration;
 use crate::portable::output_path::ensure_rooted;
 use crate::{ProcessRequest, ProcessRunner, ToolLocator};
 use std::path::Path;
@@ -7,7 +8,8 @@ use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
 const CROPDETECT_TIMEOUT: Duration = Duration::from_secs(20);
-const SAMPLE_OFFSETS_SECS: &[f64] = &[1.5, 8.0];
+const SAMPLE_RATIOS_LONG: &[f64] = &[0.10, 0.28, 0.50, 0.72, 0.88];
+const SAMPLE_RATIOS_SHORT: &[f64] = &[0.25, 0.65];
 const MIN_CROP_DIMENSION: u32 = 64;
 const MIN_BORDER_DELTA_PX: u32 = 4;
 
@@ -32,9 +34,30 @@ impl CropRect {
     }
 }
 
-/// Builds cross-platform FFmpeg arguments to sample black borders using `cropdetect`.
+/// Selects representative probe timestamps adapted to total video duration.
 #[must_use]
-pub fn build_cropdetect_args(input: &Path, seek_seconds: f64) -> Vec<String> {
+pub fn compute_sample_offsets(duration: Duration) -> Vec<f64> {
+    let secs = duration.as_secs_f64();
+    if secs >= 4.0 {
+        let max_seek = (secs - 0.5).max(0.0);
+        SAMPLE_RATIOS_LONG
+            .iter()
+            .map(|&ratio| (secs * ratio).min(max_seek))
+            .collect()
+    } else if secs > 0.4 {
+        let max_seek = (secs - 0.2).max(0.0);
+        SAMPLE_RATIOS_SHORT
+            .iter()
+            .map(|&ratio| (secs * ratio).min(max_seek))
+            .collect()
+    } else {
+        vec![0.0]
+    }
+}
+
+/// Builds cross-platform FFmpeg arguments to sample black borders using reference `cropdetect`.
+#[must_use]
+pub fn build_cropdetect_args(input: &Path, seek_seconds: f64, frames: u32) -> Vec<String> {
     vec![
         "-nostdin".into(),
         "-hide_banner".into(),
@@ -48,7 +71,7 @@ pub fn build_cropdetect_args(input: &Path, seek_seconds: f64) -> Vec<String> {
         "-sn".into(),
         "-dn".into(),
         "-frames:v".into(),
-        "12".into(),
+        frames.to_string(),
         "-vf".into(),
         "cropdetect=limit=24:round=2:reset=0".into(),
         "-f".into(),
@@ -57,7 +80,7 @@ pub fn build_cropdetect_args(input: &Path, seek_seconds: f64) -> Vec<String> {
     ]
 }
 
-/// Runs fast multi-point `cropdetect` sampling; returns `None` when no meaningful borders exist.
+/// Runs HandBrake-style duration-adaptive `cropdetect` sampling across the video.
 pub async fn detect_black_bars(
     locator: &dyn ToolLocator,
     runner: &dyn ProcessRunner,
@@ -67,13 +90,21 @@ pub async fn detect_black_bars(
     let Ok(ffmpeg_path) = locator.ffmpeg_path() else {
         return None;
     };
+    let duration = probe_duration(locator, runner, input, token)
+        .await
+        .unwrap_or(Duration::ZERO);
+    let offsets = compute_sample_offsets(duration);
+    let frames_per_point = if offsets.len() > 2 { 8 } else { 12 };
     let mut combined_stderr = String::new();
-    for &offset in SAMPLE_OFFSETS_SECS {
+
+    for offset in offsets {
         if token.is_cancelled() {
             return None;
         }
-        let mut request =
-            ProcessRequest::new(ffmpeg_path.clone(), build_cropdetect_args(input, offset));
+        let mut request = ProcessRequest::new(
+            ffmpeg_path.clone(),
+            build_cropdetect_args(input, offset, frames_per_point),
+        );
         request.timeout = Some(CROPDETECT_TIMEOUT);
         if let Ok(output) = runner.run(request, token.clone(), None).await {
             if !output.standard_error.is_empty() {
@@ -86,6 +117,7 @@ pub async fn detect_black_bars(
             }
         }
     }
+
     parse_cropdetect_output(&combined_stderr)
 }
 
@@ -93,6 +125,13 @@ pub async fn detect_black_bars(
 #[must_use]
 pub fn parse_cropdetect_output(stderr: &str) -> Option<CropRect> {
     let source_dims = parse_source_dimensions(stderr);
+    let (min_valid_w, min_valid_h) = match source_dims {
+        Some((src_w, src_h)) => (
+            (src_w / 8).max(MIN_CROP_DIMENSION),
+            (src_h / 8).max(MIN_CROP_DIMENSION),
+        ),
+        None => (MIN_CROP_DIMENSION, MIN_CROP_DIMENSION),
+    };
     let mut min_x = u32::MAX;
     let mut min_y = u32::MAX;
     let mut max_right = 0_u32;
@@ -120,7 +159,7 @@ pub fn parse_cropdetect_output(stderr: &str) -> Option<CropRect> {
         ) else {
             continue;
         };
-        if w < MIN_CROP_DIMENSION || h < MIN_CROP_DIMENSION {
+        if w < min_valid_w || h < min_valid_h {
             continue;
         }
         let x = u32::try_from(x_raw.max(0)).unwrap_or(0);
