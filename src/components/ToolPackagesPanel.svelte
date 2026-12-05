@@ -6,6 +6,14 @@
   import type { ToolPackageProgress, ToolPackagesCatalog, ToolPackageStatus } from "../lib/types";
   import { formatPackageSize, packageAction } from "../lib/toolPackages";
 
+  let {
+    embedded = false,
+    onCatalogSummary = (_summary: { installed: number; total: number }) => {},
+  }: {
+    embedded?: boolean;
+    onCatalogSummary?: (summary: { installed: number; total: number }) => void;
+  } = $props();
+
   let catalog = $state.raw<ToolPackagesCatalog | null>(null);
   let progress = $state.raw<ToolPackageProgress | null>(null);
   let activeId = $state<string | null>(null);
@@ -29,6 +37,13 @@
   );
   let progressPercent = $derived(progress && progress.total > 0
     ? Math.max(0, Math.min(100, progress.downloaded / progress.total * 100)) : undefined);
+
+  $effect(() => {
+    if (!catalog) return;
+    const total = catalog.packages.length;
+    const installed = catalog.packages.filter((p) => p.installed).length;
+    onCatalogSummary({ installed, total });
+  });
 
   function actionLabel(item: ToolPackageStatus): string {
     return t(`packages.action.${packageAction(item)}` as TranslationKey);
@@ -152,7 +167,13 @@
   });
 </script>
 
-<section class="tools-panel module-card" aria-label={t("packages.aria")} aria-busy={loading || Boolean(busyId)}>
+<section
+  class="tools-panel"
+  class:module-card={!embedded}
+  class:is-embedded={embedded}
+  aria-label={t("packages.aria")}
+  aria-busy={loading || Boolean(busyId)}
+>
   <div class="panel-head">
     <div>
       <h3>{t("packages.heading")}</h3>
@@ -242,6 +263,7 @@
 
 <style>
   .tools-panel { padding: 14px 16px; }
+  .tools-panel.is-embedded { padding: 0; }
   .panel-head, .package-row, .progress-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
   .head-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   h3 { margin: 0; font-size: 13px; font-weight: 600; }

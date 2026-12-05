@@ -88,6 +88,16 @@ class ArchiveSafety(unittest.TestCase):
             self.assertTrue((root / 'tool.exe').is_file())
             self.assertTrue(any(p.name == 'LICENSE' for p in (root / 'upstream-docs').rglob('*')))
 
+    def test_flatten_ignores_case_colliding_directories(self):
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parents[2] / 'temp') as tmp:
+            root = Path(tmp) / 'exiftool'
+            (root / 'Image-ExifTool/lib/Image/ExifTool').mkdir(parents=True)
+            (root / 'Image-ExifTool/exiftool').write_bytes(b'#!/usr/bin/env perl\n')
+            (root / 'Image-ExifTool/lib/Image/ExifTool/Exif.pm').write_bytes(b'package Exif;\n')
+            m.flatten(root, 'exiftool')
+            self.assertTrue((root / 'exiftool').is_file())
+            self.assertTrue((root / 'lib/Image/ExifTool/Exif.pm').is_file())
+
     def test_trim_mediainfo_windows_keeps_only_dll_and_docs(self):
         with tempfile.TemporaryDirectory(dir=Path(__file__).parents[2] / 'temp') as tmp:
             root = Path(tmp) / 'mediainfo'

@@ -115,7 +115,10 @@ def unpack(archive: Path, dest: Path, resolve_symlinks: bool = False) -> None:
 
 def flatten(dest: Path, executable: str) -> None:
     """Move the directory containing `executable` to package root and preserve root docs."""
-    matches = list(dest.rglob(executable))
+    matches = [p for p in dest.rglob('*') if p.is_file() and p.name == executable]
+    if not matches:
+        lowered = executable.lower()
+        matches = [p for p in dest.rglob('*') if p.is_file() and p.name.lower() == lowered]
     if len(matches) != 1:
         raise ValueError(f'Expected single {executable}, found {len(matches)}')
     root = matches[0].parent
