@@ -175,21 +175,21 @@
 
 <div class="ext-settings-panel panel scroll-area">
   {#if activeTab === "tracks"}
-    <div class="card-head">
-      <span>{t("extractor.rightTabTracks")}</span>
-      {#if selectedRules.length > 0}
+    {#if selectedRules.length > 0}
+      <div class="reset-filters-row">
         <button
           type="button"
-          class="btn btn-icon reset-filters-btn"
+          class="btn reset-filters-pill"
           title={t("extractor.resetFilters", { count: selectedRules.length })}
           aria-label={t("extractor.resetFilters", { count: selectedRules.length })}
           {disabled}
           onclick={onResetFilters}
         >
-          <SvgIcon name="Reset" size={16} strokeWidth={2.25} />
+          <SvgIcon name="Reset" size={14} strokeWidth={2.2} />
+          <span>{t("extractor.resetFilters", { count: selectedRules.length })}</span>
         </button>
-      {/if}
-    </div>
+      </div>
+    {/if}
 
     <!-- 1. Video streams -->
     <div class="stream-block">
@@ -267,10 +267,6 @@
       {/if}
     </div>
   {:else}
-    <div class="card-head">
-      <span>{t("extractor.rightTabSpecial")}</span>
-    </div>
-
     <div class="switch-row">
       <span class="row-ico"><SvgIcon name="Package" size={15} /></span>
       <div class="row-text">
@@ -356,23 +352,23 @@
     gap: 12px;
   }
 
-  .card-head {
+  .reset-filters-row {
     display: flex;
-    align-items: center;
-    justify-content: space-between;
-    font-size: 13px;
-    font-weight: 600;
+    justify-content: flex-end;
+    margin-bottom: -4px;
   }
 
-  .reset-filters-btn {
-    width: 28px;
-    height: 28px;
-    color: var(--text-secondary);
+  .reset-filters-pill {
+    height: 26px;
+    padding: 0 9px;
+    font-size: 11.5px;
+    gap: 5px;
+    color: var(--accent-ink);
+    background: var(--accent-soft);
   }
 
-  .reset-filters-btn:hover:not(:disabled) {
-    background: var(--surface-hover-accent);
-    color: var(--text-primary);
+  .reset-filters-pill:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--accent-soft) 80%, var(--accent) 20%);
   }
 
   .stream-block {

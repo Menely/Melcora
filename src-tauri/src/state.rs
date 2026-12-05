@@ -75,7 +75,7 @@ impl AppState {
 
         let settings = Arc::new(SettingsStore::load(&app_paths));
         let statistics = Arc::new(StatisticsStore::load(&app_paths));
-        let auth_store = Arc::new(AuthStore::load(&app_paths));
+        let auth_store = Arc::new(AuthStore::lazy(&app_paths));
 
         let locator = Arc::new(
             PortableToolLocator::from_executable()

@@ -160,21 +160,6 @@
     saveAlongsideOriginal?: boolean;
   } = $props();
 
-  let categoryTitle = $derived.by(() => {
-    switch (activeCategory) {
-      case 0:
-        return t("convSet.videoTitle");
-      case 1:
-        return t("convSet.audioTitle");
-      case 2:
-        return t("convSet.docTitle");
-      case 3:
-        return t("convSet.photoTitle");
-      default:
-        return t("convSet.generalTitle");
-    }
-  });
-
   let isSurroundAudio = $derived(audioFormatIndex === 6 || audioFormatIndex === 7);
   let usesStandardBitrate = $derived(
     audioFormatIndex === 0 || audioFormatIndex === 3 || audioFormatIndex === 4,
@@ -270,7 +255,6 @@
 
 <div class="cfg-card">
   <div class="cfg-head">
-    <h3 class="cfg-title">{categoryTitle}</h3>
     <button
       type="button"
       class="reset-btn"
@@ -279,7 +263,8 @@
       {disabled}
       onclick={onReset}
     >
-      <SvgIcon name="Reset" size={16} strokeWidth={2.25} />
+      <SvgIcon name="Reset" size={15} strokeWidth={2.2} />
+      <span>{t("convSet.resetTitle")}</span>
     </button>
   </div>
 
@@ -925,29 +910,21 @@
   .cfg-head {
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    padding-bottom: 8px;
-    border-bottom: 1px solid var(--border-subtle);
-  }
-
-  .cfg-title {
-    margin: 0;
-    font-size: 13.5px;
-    font-weight: 700;
-    color: var(--text-primary);
+    justify-content: flex-end;
+    margin-bottom: -4px;
   }
 
   .reset-btn {
-    width: 28px;
-    height: 28px;
-    padding: 0;
+    height: 24px;
+    padding: 0 8px;
+    gap: 5px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     border: none;
-    border-radius: var(--radius-sm);
-    color: var(--text-secondary);
+    border-radius: var(--radius-xs);
+    font-size: 11.5px;
+    color: var(--text-muted);
   }
 
   .reset-btn:hover:not(:disabled) {

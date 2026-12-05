@@ -18,9 +18,13 @@
     saveBackdropPreference,
   } from "./lib/theme/manager";
   import type { AppThemeId } from "./lib/theme/palettes";
-  import { resolveToolView, type ToolWorkspaceContext } from "./lib/toolRegistry";
+  import {
+    ensureToolViewLoaded,
+    hasToolView,
+    resolveToolView,
+    type ToolWorkspaceContext,
+  } from "./lib/toolRegistry";
   import type { AppSettings, BootstrapState, LogEntry } from "./lib/types";
-  import MediaInfoWindowView from "./views/MediaInfoWindowView.svelte";
 
   const params = new URLSearchParams(window.location.search);
   const detachedTag = params.get("detached");
@@ -59,7 +63,24 @@
   let activeTab = $derived(tabs.find((t) => t.id === activeTabId) ?? tabs[0]);
   let windowRevealed = $state(false);
   let tabMotionEnabled = $state(false);
+  let loadedToolVersion = $state(0);
+  let logsLoadedOnce = false;
   let windowShownOnce = false;
+
+  function preloadToolTag(tag: string) {
+    if (!hasToolView(tag)) return;
+    void ensureToolViewLoaded(tag).then((loaded) => {
+      if (loaded) loadedToolVersion += 1;
+    });
+  }
+
+  $effect(() => {
+    if (detachedTag) {
+      preloadToolTag(detachedTag);
+    } else if (activeTab?.tag) {
+      preloadToolTag(activeTab.tag);
+    }
+  });
 
   function activateTab(nextId: string) {
     if (nextId === activeTabId) return;
@@ -148,11 +169,31 @@
         } else {
           setBackdropDataUrl(null);
         }
-        void revealWindowOnce();
+        void revealWindowOnce().finally(() => {
+          loadInitialLogsDeferred();
+        });
       })
       .catch((err) => {
         bootError = err instanceof Error ? err.message : String(err);
         void revealWindowOnce();
+      });
+  }
+
+  function loadInitialLogsDeferred() {
+    if (logsLoadedOnce || mediaInfoPath) return;
+    logsLoadedOnce = true;
+    api
+      .getLogsHistory()
+      .then((history) => {
+        if (logs.length === 0) {
+          logs = history;
+        } else {
+          const merged = [...history, ...logs];
+          logs = merged.length > 1000 ? merged.slice(merged.length - 1000) : merged;
+        }
+      })
+      .catch(() => {
+        logs = [];
       });
   }
 
@@ -246,21 +287,6 @@
   });
 
   onMount(() => {
-
-    api
-      .getLogsHistory()
-      .then((history) => {
-        if (logs.length === 0) {
-          logs = history;
-        } else {
-          const merged = [...history, ...logs];
-          logs = merged.length > 1000 ? merged.slice(merged.length - 1000) : merged;
-        }
-      })
-      .catch(() => {
-        logs = [];
-      });
-
     const mediaQuery = window.matchMedia?.("(prefers-color-scheme: dark)");
     const onSchemeChange = () => {
       if (!bootstrap || bootstrap.settings.SelectedThemeIndex !== 2) return;
@@ -519,7 +545,10 @@
 
     {#if mediaInfoPath}
       <main class="single-content">
-        <MediaInfoWindowView filePath={mediaInfoPath} />
+        {#await import("./views/MediaInfoWindowView.svelte") then mod}
+          {@const MediaInfoView = mod.default}
+          <MediaInfoView filePath={mediaInfoPath} />
+        {/await}
       </main>
     {:else if detachedTag}
       <main class="single-content">
@@ -592,10 +621,14 @@
       onResetStatistics: resetAllStatistics,
       onClearAllLogs: () => (logs = []),
     }}
-    {@const resolved = resolveToolView(tag, ctx)}
+    {@const resolved = loadedToolVersion >= 0 ? resolveToolView(tag, ctx) : null}
     {#if resolved}
       {@const ActiveView = resolved.component}
       <ActiveView {...resolved.props} />
+    {:else if hasToolView(tag)}
+      <div class="boot-loading" role="status">
+        <span>{t("app.initializing")}</span>
+      </div>
     {:else if toolDef}
       <ToolStubView tool={toolDef} />
     {/if}

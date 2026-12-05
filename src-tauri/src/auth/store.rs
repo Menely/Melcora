@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use tracing::{error, warn};
 
 const AUTH_FILE_NAME: &str = "auth_data.json";
@@ -41,7 +41,7 @@ struct AuthState {
 pub struct AuthStore {
     auth_file_path: PathBuf,
     master_key_path: PathBuf,
-    state: Mutex<AuthState>,
+    state: OnceLock<Mutex<AuthState>>,
     persistence: Mutex<()>,
 }
 
@@ -57,27 +57,50 @@ impl AuthStore {
     /// Initializes the store from the default `auth_data.json` and `auth_data.key` files.
     #[must_use]
     pub fn load(app_paths: &Arc<dyn AppPaths>) -> Self {
+        let store = Self::lazy(app_paths);
+        let _ = store.state_mutex();
+        store
+    }
+
+    /// Creates a store whose disk read and key decryption run lazily on first access.
+    #[must_use]
+    pub fn lazy(app_paths: &Arc<dyn AppPaths>) -> Self {
         let auth_file_path = app_paths.data_directory().join(AUTH_FILE_NAME);
         let master_key_path = app_paths.data_directory().join(MASTER_KEY_FILE_NAME);
-        Self::load_from_paths(auth_file_path, master_key_path)
+        Self {
+            auth_file_path,
+            master_key_path,
+            state: OnceLock::new(),
+            persistence: Mutex::new(()),
+        }
     }
 
     /// Initializes the store from explicit data and master key file paths.
     #[must_use]
     pub fn load_from_paths(auth_file_path: PathBuf, master_key_path: PathBuf) -> Self {
-        let initial = load_auth_state(&auth_file_path, &master_key_path);
+        let state = OnceLock::new();
+        let _ = state.set(Mutex::new(load_auth_state(
+            &auth_file_path,
+            &master_key_path,
+        )));
         Self {
             auth_file_path,
             master_key_path,
-            state: Mutex::new(initial),
+            state,
             persistence: Mutex::new(()),
         }
+    }
+
+    fn state_mutex(&self) -> &Mutex<AuthState> {
+        self.state.get_or_init(|| {
+            Mutex::new(load_auth_state(&self.auth_file_path, &self.master_key_path))
+        })
     }
 
     /// Returns a snapshot of the preset list and selected preset index.
     #[must_use]
     pub fn snapshot(&self) -> (Vec<AuthPreset>, i32) {
-        self.state
+        self.state_mutex()
             .lock()
             .map(|guard| (guard.presets.clone(), guard.selected_index))
             .unwrap_or_else(|_| (Vec::new(), -1))
@@ -86,7 +109,7 @@ impl AuthStore {
     /// Returns the preset at the currently selected index if it is valid and decrypted.
     #[must_use]
     pub fn selected_preset(&self) -> Option<AuthPreset> {
-        let guard = self.state.lock().ok()?;
+        let guard = self.state_mutex().lock().ok()?;
         let idx = usize::try_from(guard.selected_index).ok()?;
         let preset = guard.presets.get(idx)?;
         if guard.undecryptable_passwords.contains(&preset.password)
@@ -104,7 +127,7 @@ impl AuthStore {
     }
 
     fn replace_in_memory(&self, presets: Vec<AuthPreset>, selected_index: i32) {
-        let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        let mut guard = self.state_mutex().lock().unwrap_or_else(|p| p.into_inner());
         guard.presets = presets;
         guard.selected_index = selected_index;
     }
@@ -126,7 +149,7 @@ impl AuthStore {
 
     fn save_locked(&self) -> Result<()> {
         let snapshot = {
-            let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
+            let mut guard = self.state_mutex().lock().unwrap_or_else(|p| p.into_inner());
             let mut encoded_presets = Vec::with_capacity(guard.presets.len());
 
             for preset in &guard.presets {

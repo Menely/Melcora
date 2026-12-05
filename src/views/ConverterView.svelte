@@ -9,6 +9,7 @@
   import FileQueue, { type FileQueueStatus } from "../components/FileQueue.svelte";
   import PathProgressField from "../components/PathProgressField.svelte";
   import SvgIcon from "../components/SvgIcon.svelte";
+  import ToolGuidePanel from "../components/ToolGuidePanel.svelte";
   import ToolLogsPanel from "../components/ToolLogsPanel.svelte";
   import { api, events, normalizePathKey, pickDirectoryDialog, pickFilesDialog, subscribeSafe } from "../lib/ipc";
   import { formatQueueMbLocalized, t } from "../lib/i18n/index.svelte";
@@ -59,7 +60,7 @@
   let files = $state<ScannedFileEntry[]>([]);
   let targetDirectory = $state("");
   let targetDirectoryManual = $state(false);
-  let leftPane = $state<"files" | "logs">("files");
+  let leftPane = $state<"files" | "logs" | "guide">("files");
   let activeCategory = $state(0);
 
   let videoFormatIndex = $state(0);
@@ -103,6 +104,7 @@
   let previousSettings: AppSettings | null = null;
   let lastSavedSig = "";
   let autoSaveTimer: ReturnType<typeof setTimeout> | null = null;
+  let pendingSettingsToSave: AppSettings | null = null;
 
   let isConverting = $state(false);
   let isPaused = $state(false);
@@ -148,7 +150,7 @@
     activeCategory = nextIdx;
   }
 
-  function selectLeftPane(nextPane: "files" | "logs") {
+  function selectLeftPane(nextPane: "files" | "logs" | "guide") {
     leftPane = nextPane;
   }
 
@@ -220,6 +222,7 @@
         clearTimeout(autoSaveTimer);
         autoSaveTimer = null;
       }
+      pendingSettingsToSave = null;
       previousSettings = settings;
 
       videoFormatIndex = effectiveSettings.VideoFormatIndex;
@@ -258,7 +261,10 @@
       useSuffixShared = effectiveSettings.UseSuffixShared ?? false;
       suffixShared = effectiveSettings.SuffixShared?.trim() ? effectiveSettings.SuffixShared : "_conv";
       activeCategory = Math.min(4, Math.max(0, effectiveSettings.ConverterActiveCategory ?? 0));
-      leftPane = effectiveSettings.ConverterLeftPane === "logs" ? "logs" : "files";
+      leftPane =
+        effectiveSettings.ConverterLeftPane === "logs" || effectiveSettings.ConverterLeftPane === "guide"
+          ? effectiveSettings.ConverterLeftPane
+          : "files";
       targetDirectory = effectiveSettings.ConverterTargetDirectory ?? "";
       targetDirectoryManual = false;
       saveAlongsideOriginal = effectiveSettings.ConverterSaveAlongsideOriginal ?? false;
@@ -272,13 +278,27 @@
     const next = buildConverterSettings();
     const sig = JSON.stringify(next);
     if (sig === lastSavedSig) return;
+    pendingSettingsToSave = next;
     if (autoSaveTimer !== null) clearTimeout(autoSaveTimer);
     autoSaveTimer = setTimeout(() => {
       autoSaveTimer = null;
+      pendingSettingsToSave = null;
       lastSavedSig = sig;
       api.saveSettings(next).then(([saved]) => onSettingsChanged(saved)).catch((err) => { statusText = t("converter.saveSettingsError", { error: String(err) }); lastSavedSig = ""; });
-    }, 250);
+    }, 150);
   });
+
+  function flushPendingSettings() {
+    if (autoSaveTimer !== null) {
+      clearTimeout(autoSaveTimer);
+      autoSaveTimer = null;
+    }
+    if (!pendingSettingsToSave) return;
+    const toSave = pendingSettingsToSave;
+    pendingSettingsToSave = null;
+    lastSavedSig = JSON.stringify(toSave);
+    void api.saveSettings(toSave).then(([saved]) => onSettingsChanged(saved)).catch(() => { lastSavedSig = ""; });
+  }
 
   $effect(() => {
     if (isActive && incomingPaths.length > 0) {
@@ -289,6 +309,9 @@
   });
 
   onMount(() => {
+    if (typeof window !== "undefined") {
+      window.addEventListener("beforeunload", flushPendingSettings);
+    }
     const unProg = subscribeSafe(events.onConversionProgress, (report: ConversionProgress) => {
       if (!isConverting) return;
       const prevJobPct = activeJobProgress.get(report.JobId) ?? 0;
@@ -350,12 +373,29 @@
     });
 
     return () => {
+      if (typeof window !== "undefined") {
+        window.removeEventListener("beforeunload", flushPendingSettings);
+      }
+      flushPendingSettings();
       unProg();
-      if (autoSaveTimer !== null) clearTimeout(autoSaveTimer);
     };
   });
 
   let presentCategories = $derived(new Set(files.map((f) => f.category)));
+  let summaryFormatLabel = $derived.by(() => {
+    const active =
+      activeCategory === 0
+        ? (VIDEO_LABELS[videoFormatIndex] ?? "MKV")
+        : activeCategory === 1
+          ? (AUDIO_LABELS[audioFormatIndex] ?? "AAC")
+          : activeCategory === 2
+            ? (DOC_LABELS[documentFormatIndex] ?? "PDF")
+            : activeCategory === 3
+              ? (PHOTO_LABELS[photoFormatIndex] ?? "PNG")
+              : "—";
+    if (planOutputState.items.length === 0) return active;
+    return planOutputState.items.map((item) => item.targetFormat).join(" · ");
+  });
 
   function resolveEffectiveOutputDir(file: ScannedFileEntry): string {
     const fileKey = normalizePathKey(file.path, osFamily);
@@ -1002,7 +1042,7 @@
             aria-label={t("converter.tabFiles")}
             onclick={() => selectLeftPane("files")}
           >
-            <SvgIcon name="List" size={16} strokeWidth={2.25} />
+            <SvgIcon name="List" size={18} strokeWidth={2.5} />
           </button>
           <button
             type="button"
@@ -1012,7 +1052,17 @@
             aria-label={t("converter.tabLogs")}
             onclick={() => selectLeftPane("logs")}
           >
-            <SvgIcon name="Logs" size={16} strokeWidth={2.25} />
+            <SvgIcon name="Logs" size={18} strokeWidth={2.5} />
+          </button>
+          <button
+            type="button"
+            class="seg-btn icon-seg-btn"
+            class:active={leftPane === "guide"}
+            title={t("transcoder.tabGuide")}
+            aria-label={t("transcoder.tabGuide")}
+            onclick={() => selectLeftPane("guide")}
+          >
+            <SvgIcon name="Guide" size={18} strokeWidth={2.5} />
           </button>
         </div>
       </div>
@@ -1052,12 +1102,17 @@
               onSetFilesOutputDir={setFilesOutputDir}
               onClearFilesOutputDir={clearFilesOutputDir}
             />
-          {:else}
+          {:else if leftPane === "logs"}
             <ToolLogsPanel
               {logs}
               source="Converter"
               compact={true}
               emptyText={t("converter.logsEmpty")}
+            />
+          {:else}
+            <ToolGuidePanel
+              loadRu={() => import("../content/converter-guide.ru.md?raw")}
+              loadEn={() => import("../content/converter-guide.en.md?raw")}
             />
           {/if}
         </div>
@@ -1147,7 +1202,7 @@
             title={cat.label}
             onclick={() => selectCategory(cat.idx)}
           >
-            <SvgIcon name={cat.icon} size={15} strokeWidth={2.15} />
+            <SvgIcon name={cat.icon} size={17} strokeWidth={2.45} />
             <span>{cat.label}</span>
           </button>
         {/each}
@@ -1159,7 +1214,7 @@
           aria-label={t("converter.generalSettings")}
           onclick={() => selectCategory(4)}
         >
-          <SvgIcon name="Settings" size={16} strokeWidth={2.15} />
+          <SvgIcon name="Settings" size={17} strokeWidth={2.45} />
         </button>
       </div>
     </div>
@@ -1240,13 +1295,6 @@
         </span>
       </div>
 
-      <div class="sum-progress-track" aria-hidden="true">
-        <div
-          class="sum-progress-fill sum-fill-{summaryStatus.kind}"
-          style="width: {Math.min(100, Math.max(0, progressPercent))}%;"
-        ></div>
-      </div>
-
       <div class="sum-metrics">
         <div class="sum-metric">
           <span class="sum-k">{t("common.files")}</span>
@@ -1256,9 +1304,17 @@
           <span class="sum-k">{t("common.size")}</span>
           <strong class="sum-v tabular">{formattedTotalSize}</strong>
         </div>
-        <div class="sum-metric">
-          <span class="sum-k">{isConverting && !isPaused ? t("common.remaining") : t("common.time")}</span>
-          <strong class="sum-v tabular">{etaText}</strong>
+        <div class="sum-metric" title={summaryFormatLabel}>
+          <span class="sum-k">
+            {isConverting
+              ? t("common.remaining")
+              : etaText !== "--"
+                ? t("common.time")
+                : t("converter.formatLabel")}
+          </span>
+          <strong class="sum-v tabular">
+            {isConverting || etaText !== "--" ? etaText : summaryFormatLabel}
+          </strong>
         </div>
         <div class="sum-metric">
           <span class="sum-k">{t("common.result")}</span>
@@ -1503,33 +1559,6 @@
     font-weight: 700;
     color: var(--accent-ink);
     flex-shrink: 0;
-  }
-
-  .sum-progress-track {
-    width: 100%;
-    height: 3px;
-    border-radius: 999px;
-    background: var(--surface-input);
-    overflow: hidden;
-  }
-
-  .sum-progress-fill {
-    height: 100%;
-    border-radius: 999px;
-    background: var(--accent);
-    transition: width 220ms var(--ease-standard), background-color 220ms var(--ease-standard);
-  }
-
-  .sum-fill-paused {
-    background: #f59e0b;
-  }
-
-  .sum-fill-success {
-    background: var(--success);
-  }
-
-  .sum-fill-error {
-    background: var(--danger);
   }
 
   .sum-metrics {

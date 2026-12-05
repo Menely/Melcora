@@ -36,7 +36,11 @@ impl PortablePaths {
         })?;
 
         if can_use_portable_exe_dir(&base_dir) {
-            return Ok(Self::from_base_dir(base_dir));
+            let temp_directory = base_dir.join(TEMP_FOLDER_NAME);
+            return Ok(Self {
+                data_directory: base_dir,
+                temp_directory,
+            });
         }
 
         let (data_directory, temp_directory) = resolve_user_data_and_temp_dirs();

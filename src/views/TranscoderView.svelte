@@ -4,34 +4,45 @@
   import FileQueue, { type FileQueueStatus } from "../components/FileQueue.svelte";
   import ToolLogsPanel from "../components/ToolLogsPanel.svelte";
   import PathProgressField from "../components/PathProgressField.svelte";
+  import TranscoderGuidePanel from "../components/transcoder/TranscoderGuidePanel.svelte";
   import TranscoderSettings from "../components/transcoder/TranscoderSettings.svelte";
   import SvgIcon from "../components/SvgIcon.svelte";
   import { api, events, normalizePathKey, pickFilesDialog, pickDirectoryDialog } from "../lib/ipc";
   import { formatBytesLocalized, t } from "../lib/i18n/index.svelte";
+  import { mergeSettingsDraft } from "../lib/settingsDraft";
   import { slidingPill } from "../lib/slidingPill";
-  import { defaultTranscoderOptions, mergeVideoQueue, progressBelongsToRun } from "../lib/transcoder";
-  import type { LogEntry, ScannedFileEntry, TranscoderOptions, TranscoderProgress } from "../lib/types";
+  import { countActiveFilters, defaultTranscoderOptions, mergeVideoQueue, progressBelongsToRun } from "../lib/transcoder";
+  import type { AppSettings, LogEntry, ScannedFileEntry, TranscoderOptions, TranscoderProgress } from "../lib/types";
 
   let {
+    settings,
     osFamily = "windows",
     logs = [],
     incomingPaths = [],
     isActive = true,
     onConsumeIncoming = () => {},
+    onSettingsChanged = (_s: AppSettings) => {},
   }: {
+    settings?: AppSettings;
     osFamily?: string;
     logs?: LogEntry[];
     incomingPaths?: string[];
     isActive?: boolean;
     onConsumeIncoming?: () => void;
+    onSettingsChanged?: (s: AppSettings) => void;
   } = $props();
 
   let options = $state<TranscoderOptions>(defaultTranscoderOptions());
   let files = $state.raw<ScannedFileEntry[]>([]);
   let statuses = $state<Record<string, FileQueueStatus>>({});
   let selected = $state<string[]>([]);
-  let pane = $state<"files" | "logs">("files");
-  let settingsTab = $state<"encoding" | "output">("encoding");
+  let pane = $state<"files" | "logs" | "guide">("files");
+  let settingsTab = $state<"encoding" | "filters" | "streams" | "output">("encoding");
+  let syncedSettings = false;
+  let previousSettings: AppSettings | null = null;
+  let lastSavedSig = "";
+  let autoSaveTimer: ReturnType<typeof setTimeout> | null = null;
+  let pendingSettingsToSave: AppSettings | null = null;
   let activeOperation = $state<string | null>(null);
   let paused = $state(false);
   let cancelling = $state(false);
@@ -78,13 +89,38 @@
     Object.values(statuses).filter((s) => s.state === "error").length,
   );
 
+  let accelPrefix = $derived(
+    options.accelerator === "cpu" ? "" : `${options.accelerator.toUpperCase()} `,
+  );
+  let activeFilterCount = $derived(countActiveFilters(options));
+  let containerShort = $derived(
+    options.container === "original" ? t("transcoder.containerOriginal") : options.container.toUpperCase(),
+  );
+  let encodingBadge = $derived(
+    `${accelPrefix}${options.codec.toUpperCase()} · ${
+      options.rateControl === "lossless"
+        ? "Lossless"
+        : options.rateControl === "bitrate"
+          ? `${options.videoBitrateKbps}k`
+          : `CRF ${options.quality}`
+    }`,
+  );
   let profileBadge = $derived(
-    `${options.container.toUpperCase()} · ${options.codec.toUpperCase()}`,
+    `${containerShort}${options.resolution !== "original" ? ` · ${options.resolution}` : ""}${
+      options.fps !== "original" ? ` · ${options.fps}fps` : ""
+    }${options.fpsMode === "cfr" ? " · CFR" : ""}${
+      activeFilterCount > 0 ? ` · +${activeFilterCount}` : ""
+    }`,
   );
   let fileBadges = $derived.by(() => {
     const map: Record<string, string> = {};
     for (const file of files) {
-      map[key(file.path)] = profileBadge;
+      let ext = options.container.toUpperCase();
+      if (options.container === "original") {
+        const dot = file.name.lastIndexOf(".");
+        ext = dot > 0 && dot < file.name.length - 1 ? file.name.slice(dot + 1).toUpperCase() : "MKV";
+      }
+      map[key(file.path)] = `${ext} · ${accelPrefix}${options.codec.toUpperCase()}`;
     }
     return map;
   });
@@ -127,8 +163,81 @@
     currentFile = report.FileName;
   }
 
+  function buildTranscoderSettings(): AppSettings | null {
+    if (!settings) return null;
+    return {
+      ...settings,
+      TranscoderOptions: { ...options },
+      TranscoderSettingsTab: settingsTab,
+      TranscoderLeftPane: pane,
+    };
+  }
+
+  $effect(() => {
+    if (!settings || settings === previousSettings) return;
+    const draft = buildTranscoderSettings() ?? settings;
+    const effectiveSettings = mergeSettingsDraft(previousSettings, settings, draft);
+    if (autoSaveTimer !== null) {
+      clearTimeout(autoSaveTimer);
+      autoSaveTimer = null;
+    }
+    pendingSettingsToSave = null;
+    previousSettings = settings;
+    if (effectiveSettings.TranscoderOptions) {
+      options = { ...defaultTranscoderOptions(), ...effectiveSettings.TranscoderOptions };
+    }
+    const nextTab = effectiveSettings.TranscoderSettingsTab;
+    settingsTab =
+      nextTab === "filters" || nextTab === "streams" || nextTab === "output" ? nextTab : "encoding";
+    const nextPane = effectiveSettings.TranscoderLeftPane;
+    pane = nextPane === "logs" || nextPane === "guide" ? nextPane : "files";
+    syncedSettings = true;
+    lastSavedSig = JSON.stringify(settings);
+  });
+
+  $effect(() => {
+    if (!syncedSettings || !settings) return;
+    const next = buildTranscoderSettings();
+    if (!next) return;
+    const sig = JSON.stringify(next);
+    if (sig === lastSavedSig) return;
+    pendingSettingsToSave = next;
+    if (autoSaveTimer !== null) clearTimeout(autoSaveTimer);
+    autoSaveTimer = setTimeout(() => {
+      autoSaveTimer = null;
+      pendingSettingsToSave = null;
+      lastSavedSig = sig;
+      api
+        .saveSettings(next)
+        .then(([saved]) => onSettingsChanged(saved))
+        .catch(() => {
+          lastSavedSig = "";
+        });
+    }, 150);
+  });
+
+  function flushPendingSettings() {
+    if (autoSaveTimer !== null) {
+      clearTimeout(autoSaveTimer);
+      autoSaveTimer = null;
+    }
+    if (!pendingSettingsToSave) return;
+    const toSave = pendingSettingsToSave;
+    pendingSettingsToSave = null;
+    lastSavedSig = JSON.stringify(toSave);
+    void api
+      .saveSettings(toSave)
+      .then(([saved]) => onSettingsChanged(saved))
+      .catch(() => {
+        lastSavedSig = "";
+      });
+  }
+
   onMount(() => {
     let stop: UnlistenFn | undefined;
+    if (typeof window !== "undefined") {
+      window.addEventListener("beforeunload", flushPendingSettings);
+    }
     void events
       .onTranscodingProgress(receiveProgress)
       .then((unlisten) => {
@@ -143,6 +252,10 @@
       });
     return () => {
       disposed = true;
+      if (typeof window !== "undefined") {
+        window.removeEventListener("beforeunload", flushPendingSettings);
+      }
+      flushPendingSettings();
       stop?.();
       if (activeOperation) {
         void api.cancelOperation("transcoder").catch((error) => {
@@ -425,7 +538,7 @@
             aria-label={t("common.files")}
             onclick={() => (pane = "files")}
           >
-            <SvgIcon name="List" size={16} strokeWidth={2.25} />
+            <SvgIcon name="List" size={18} strokeWidth={2.5} />
           </button>
           <button
             type="button"
@@ -435,7 +548,17 @@
             aria-label={t("common.logs")}
             onclick={() => (pane = "logs")}
           >
-            <SvgIcon name="Logs" size={16} strokeWidth={2.25} />
+            <SvgIcon name="Logs" size={18} strokeWidth={2.5} />
+          </button>
+          <button
+            type="button"
+            class="seg-btn icon-seg-btn"
+            class:active={pane === "guide"}
+            title={t("transcoder.tabGuide")}
+            aria-label={t("transcoder.tabGuide")}
+            onclick={() => (pane = "guide")}
+          >
+            <SvgIcon name="Guide" size={18} strokeWidth={2.5} />
           </button>
         </div>
       </div>
@@ -465,13 +588,15 @@
               onConvertSingle={(file) => start([file.path])}
               onConvertSelected={(items) => start(items.map((file) => file.path))}
             />
-          {:else}
+          {:else if pane === "logs"}
             <ToolLogsPanel
               {logs}
               source="Transcoder"
               compact={true}
               emptyText={t("transcoder.logsEmpty")}
             />
+          {:else}
+            <TranscoderGuidePanel />
           {/if}
         </div>
       {/key}
@@ -563,8 +688,26 @@
           class:active={settingsTab === "encoding"}
           onclick={() => (settingsTab = "encoding")}
         >
-          <SvgIcon name="Video" size={15} strokeWidth={2.15} />
+          <SvgIcon name="Video" size={17} strokeWidth={2.45} />
           <span>{t("transcoder.tabEncoding")}</span>
+        </button>
+        <button
+          type="button"
+          class="seg-btn accent-active"
+          class:active={settingsTab === "filters"}
+          onclick={() => (settingsTab = "filters")}
+        >
+          <SvgIcon name="Sliders" size={17} strokeWidth={2.45} />
+          <span>{t("transcoder.tabFilters")}</span>
+        </button>
+        <button
+          type="button"
+          class="seg-btn accent-active"
+          class:active={settingsTab === "streams"}
+          onclick={() => (settingsTab = "streams")}
+        >
+          <SvgIcon name="Audio" size={17} strokeWidth={2.45} />
+          <span>{t("transcoder.tabStreams")}</span>
         </button>
         <button
           type="button"
@@ -572,34 +715,32 @@
           class:active={settingsTab === "output"}
           onclick={() => (settingsTab = "output")}
         >
-          <SvgIcon name="Settings" size={15} strokeWidth={2.15} />
+          <SvgIcon name="Settings" size={17} strokeWidth={2.45} />
           <span>{t("transcoder.tabOutput")}</span>
         </button>
       </div>
     </div>
 
     <div class="right-cards-scroll scroll-area">
-      <div class="settings-panel panel">
-        <TranscoderSettings
-          bind:options
-          activeTab={settingsTab}
-          {disabled}
-          onReset={() => (options = defaultTranscoderOptions())}
-        />
-      </div>
+      <TranscoderSettings
+        bind:options
+        activeTab={settingsTab}
+        {osFamily}
+        {disabled}
+      />
     </div>
 
     <div class="summary-card panel" class:has-errors={errorMessages.length > 0}>
       <div class="sum-top">
         <div class="sum-title-group">
           <span class="sum-badge sum-badge-{summaryStatus.kind}">{summaryStatus.label}</span>
-          <span class="sum-file" title={currentFile || message || summaryStatus.label}>
+          <span class="sum-file" title={currentFile || message || profileBadge}>
             {#if running && currentFile}
               {currentFile}
             {:else if message}
               {message}
             {:else if files.length > 0}
-              {t("transcoder.inQueueCount", { count: files.length })}
+              {profileBadge}
             {:else}
               {t("transcoder.addFiles")}
             {/if}
@@ -608,17 +749,10 @@
         <span class="sum-pct tabular">
           {#if running}
             {Math.round(progress)}%
-          {:else if files.length > 0}
-            {completed}/{total > 0 ? total : files.length}
+          {:else if total > 0}
+            {completed}/{total}
           {/if}
         </span>
-      </div>
-
-      <div class="sum-progress-track" aria-hidden="true">
-        <div
-          class="sum-progress-fill sum-fill-{summaryStatus.kind}"
-          style="width: {Math.min(100, Math.max(0, progress))}%;"
-        ></div>
       </div>
 
       <div class="sum-metrics">
@@ -632,9 +766,9 @@
           <span class="sum-k">{t("common.size")}</span>
           <strong class="sum-v tabular">{formatBytesLocalized(totalBytes)}</strong>
         </div>
-        <div class="sum-metric">
-          <span class="sum-k">{t("transcoder.profileLabel")}</span>
-          <strong class="sum-v tabular">{profileBadge}</strong>
+        <div class="sum-metric" title={profileBadge}>
+          <span class="sum-k">{t("transcoder.encodingLabel")}</span>
+          <strong class="sum-v tabular">{encodingBadge}</strong>
         </div>
         <div class="sum-metric">
           <span class="sum-k">{t("common.result")}</span>

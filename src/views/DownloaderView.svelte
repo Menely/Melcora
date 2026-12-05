@@ -60,6 +60,7 @@
   let previousSettings: AppSettings | null = null;
   let lastSavedSig = "";
   let autoSaveTimer: ReturnType<typeof setTimeout> | null = null;
+  let pendingSettingsToSave: AppSettings | null = null;
 
   let authPresets = $state<AuthPreset[]>([]);
   let selectedAuthIdx = $state(-1);
@@ -132,6 +133,7 @@
         clearTimeout(autoSaveTimer);
         autoSaveTimer = null;
       }
+      pendingSettingsToSave = null;
       previousSettings = settings;
 
       downloadTypeIndex = effectiveSettings.DownloadTypeIndex;
@@ -162,15 +164,32 @@
     const next = buildDownloaderSettings();
     const sig = JSON.stringify(next);
     if (sig === lastSavedSig) return;
+    pendingSettingsToSave = next;
     if (autoSaveTimer !== null) clearTimeout(autoSaveTimer);
     autoSaveTimer = setTimeout(() => {
       autoSaveTimer = null;
+      pendingSettingsToSave = null;
       lastSavedSig = sig;
       api.saveSettings(next).then(([saved]) => onSettingsChanged(saved)).catch((err) => { statusCustom = t("converter.saveSettingsError", { error: String(err) }); statusKind = "custom"; lastSavedSig = ""; });
-    }, 250);
+    }, 150);
   });
 
+  function flushPendingSettings() {
+    if (autoSaveTimer !== null) {
+      clearTimeout(autoSaveTimer);
+      autoSaveTimer = null;
+    }
+    if (!pendingSettingsToSave) return;
+    const toSave = pendingSettingsToSave;
+    pendingSettingsToSave = null;
+    lastSavedSig = JSON.stringify(toSave);
+    void api.saveSettings(toSave).then(([saved]) => onSettingsChanged(saved)).catch(() => { lastSavedSig = ""; });
+  }
+
   onMount(() => {
+    if (typeof window !== "undefined") {
+      window.addEventListener("beforeunload", flushPendingSettings);
+    }
     api.getAuthState().then((auth) => {
       authPresets = auth.presets;
       selectedAuthIdx = auth.selectedIndex;
@@ -195,8 +214,11 @@
     });
 
     return () => {
+      if (typeof window !== "undefined") {
+        window.removeEventListener("beforeunload", flushPendingSettings);
+      }
+      flushPendingSettings();
       unProg();
-      if (autoSaveTimer !== null) clearTimeout(autoSaveTimer);
     };
   });
 
@@ -644,7 +666,7 @@
             class:active={infoTab === "info"}
             onclick={() => (infoTab = "info")}
           >
-            <SvgIcon name="Info" size={12} />
+            <SvgIcon name="Info" size={14} strokeWidth={2.45} />
             <span>{t("downloader.tabInfo")}</span>
           </button>
           <button
@@ -652,7 +674,7 @@
             class:active={infoTab === "logs"}
             onclick={() => (infoTab = "logs")}
           >
-            <SvgIcon name="Logs" size={12} />
+            <SvgIcon name="Logs" size={14} strokeWidth={2.45} />
             <span>{t("downloader.tabLogs")}</span>
           </button>
         </div>

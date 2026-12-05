@@ -3,8 +3,45 @@ import assert from 'node:assert/strict';
 import ts from 'typescript';
 const source = await readFile(new URL('../../src/lib/transcoder.ts', import.meta.url), 'utf8');
 const js = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ES2022 } }).outputText;
-const { defaultTranscoderOptions, changeContainer, changeCodec, mergeVideoQueue, progressBelongsToRun } = await import('data:text/javascript;base64,' + Buffer.from(js).toString('base64'));
+const {
+  defaultTranscoderOptions,
+  availableAccelerators,
+  changeAccelerator,
+  changeContainer,
+  changeCodec,
+  changePixelFormat,
+  changeRateControl,
+  profileChoices,
+  supportsLossless,
+  countActiveFilters,
+  presetChoices,
+  mergeVideoQueue,
+  progressBelongsToRun,
+} = await import('data:text/javascript;base64,' + Buffer.from(js).toString('base64'));
 const original = defaultTranscoderOptions();
+assert.deepEqual(availableAccelerators('windows'), ['cpu', 'nvenc', 'amf', 'qsv']);
+assert.deepEqual(availableAccelerators('linux'), ['cpu', 'nvenc', 'qsv', 'vaapi']);
+assert.deepEqual(availableAccelerators('macos'), ['cpu', 'videotoolbox']);
+const nvenc = changeAccelerator(original, 'nvenc');
+assert.equal(nvenc.preset, 'p4');
+assert.deepEqual(presetChoices('nvenc', 'h264'), ['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7']);
+assert.deepEqual(profileChoices('hevc', 'auto'), ['auto', 'main', 'main10']);
+assert.deepEqual(profileChoices('hevc', 'yuv420p'), ['auto', 'main']);
+const hevcMain10 = { ...changeCodec(original, 'hevc'), encoderProfile: 'main10' };
+assert.equal(changePixelFormat(hevcMain10, 'yuv420p').encoderProfile, 'auto');
+assert.equal(changeCodec(hevcMain10, 'av1').encoderProfile, 'auto');
+assert.equal(supportsLossless('cpu', 'h264'), true);
+assert.equal(supportsLossless('cpu', 'av1'), false);
+assert.equal(supportsLossless('nvenc', 'av1'), true);
+assert.equal(supportsLossless('amf', 'h264'), false);
+const losslessX264 = changeRateControl(original, 'lossless');
+assert.equal(losslessX264.rateControl, 'lossless');
+assert.deepEqual(profileChoices('h264', 'auto', 'lossless'), ['auto']);
+assert.equal(changeCodec(losslessX264, 'av1').rateControl, 'crf');
+assert.equal(changeAccelerator(losslessX264, 'amf').rateControl, 'crf');
+assert.equal(countActiveFilters({ ...original, deinterlace: 'yadif', grayscale: true, cropBlackBars: true }), 3);
+const originalContainer = changeContainer(nvenc, 'original');
+assert.equal(originalContainer.container, 'original');
 const webm = changeContainer(original, 'webm');
 assert.equal(webm.codec, 'vp9');
 assert.equal(webm.audioMode, 'opus');

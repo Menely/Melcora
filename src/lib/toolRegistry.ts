@@ -3,14 +3,7 @@ import { localizeToolTitle, t } from "./i18n/index.svelte";
 import { categoryAccent } from "./icons";
 import type { AppThemeId } from "./theme/palettes";
 import type { AppSettings, BootstrapState, LogEntry, ToolDefinition } from "./types";
-import AnalyticsView from "../views/AnalyticsView.svelte";
-import ConverterView from "../views/ConverterView.svelte";
-import TranscoderView from "../views/TranscoderView.svelte";
-import DownloaderView from "../views/DownloaderView.svelte";
-import ExtractorView from "../views/ExtractorView.svelte";
 import HomeView from "../views/HomeView.svelte";
-import LogsView from "../views/LogsView.svelte";
-import SettingsView from "../views/SettingsView.svelte";
 
 /**
  * Shared workspace context passed to any tool view rendered inside a tab or detached window.
@@ -58,13 +51,6 @@ function bindToolView<TProps extends Record<string, unknown>>(
  * To connect a new tool, add its `.svelte` view and register a factory here.
  */
 const TOOL_VIEW_REGISTRY = new Map<string, ToolViewFactory>([
-  ["transcoder", bindToolView(TranscoderView, (ctx) => ({
-    osFamily: ctx.bootstrap.osFamily,
-    logs: ctx.logs,
-    incomingPaths: ctx.incomingPaths,
-    isActive: ctx.isActive,
-    onConsumeIncoming: ctx.onConsumeIncoming,
-  }))],
   [
     "home",
     bindToolView(HomeView, (ctx) => ({
@@ -76,73 +62,155 @@ const TOOL_VIEW_REGISTRY = new Map<string, ToolViewFactory>([
       onDetachTool: ctx.onDetachTool,
     })),
   ],
+]);
+
+interface LazyToolDescriptor<TProps extends Record<string, unknown>> {
+  load: () => Promise<{ default: Component<TProps> }>;
+  buildProps: (ctx: ToolWorkspaceContext) => TProps;
+}
+
+function lazyTool<TProps extends Record<string, unknown>>(
+  load: () => Promise<{ default: Component<TProps> }>,
+  buildProps: (ctx: ToolWorkspaceContext) => TProps,
+): LazyToolDescriptor<Record<string, unknown>> {
+  return {
+    load: load as unknown as () => Promise<{ default: Component<Record<string, unknown>> }>,
+    buildProps: buildProps as unknown as (ctx: ToolWorkspaceContext) => Record<string, unknown>,
+  };
+}
+
+const LAZY_TOOL_LOADERS = new Map<string, LazyToolDescriptor<Record<string, unknown>>>([
+  [
+    "transcoder",
+    lazyTool(
+      () => import("../views/TranscoderView.svelte"),
+      (ctx) => ({
+        settings: ctx.bootstrap.settings,
+        osFamily: ctx.bootstrap.osFamily,
+        logs: ctx.logs,
+        incomingPaths: ctx.incomingPaths,
+        isActive: ctx.isActive,
+        onConsumeIncoming: ctx.onConsumeIncoming,
+        onSettingsChanged: (updated: AppSettings) => ctx.onSettingsChanged(updated),
+      }),
+    ),
+  ],
   [
     "converter",
-    bindToolView(ConverterView, (ctx) => ({
-      settings: ctx.bootstrap.settings,
-      hasQaac: ctx.bootstrap.hasQaac,
-      osFamily: ctx.bootstrap.osFamily,
-      logs: ctx.logs,
-      incomingPaths: ctx.incomingPaths,
-      isActive: ctx.isActive,
-      onConsumeIncoming: ctx.onConsumeIncoming,
-      onSettingsChanged: (updated) => ctx.onSettingsChanged(updated),
-    })),
+    lazyTool(
+      () => import("../views/ConverterView.svelte"),
+      (ctx) => ({
+        settings: ctx.bootstrap.settings,
+        hasQaac: ctx.bootstrap.hasQaac,
+        osFamily: ctx.bootstrap.osFamily,
+        logs: ctx.logs,
+        incomingPaths: ctx.incomingPaths,
+        isActive: ctx.isActive,
+        onConsumeIncoming: ctx.onConsumeIncoming,
+        onSettingsChanged: (updated: AppSettings) => ctx.onSettingsChanged(updated),
+      }),
+    ),
   ],
   [
     "extractor",
-    bindToolView(ExtractorView, (ctx) => ({
-      settings: ctx.bootstrap.settings,
-      osFamily: ctx.bootstrap.osFamily,
-      logs: ctx.logs,
-      incomingPaths: ctx.incomingPaths,
-      isActive: ctx.isActive,
-      onConsumeIncoming: ctx.onConsumeIncoming,
-      onSettingsChanged: (updated) => ctx.onSettingsChanged(updated),
-    })),
+    lazyTool(
+      () => import("../views/ExtractorView.svelte"),
+      (ctx) => ({
+        settings: ctx.bootstrap.settings,
+        osFamily: ctx.bootstrap.osFamily,
+        logs: ctx.logs,
+        incomingPaths: ctx.incomingPaths,
+        isActive: ctx.isActive,
+        onConsumeIncoming: ctx.onConsumeIncoming,
+        onSettingsChanged: (updated: AppSettings) => ctx.onSettingsChanged(updated),
+      }),
+    ),
   ],
   [
     "downloader",
-    bindToolView(DownloaderView, (ctx) => ({
-      settings: ctx.bootstrap.settings,
-      osFamily: ctx.bootstrap.osFamily,
-      logs: ctx.logs,
-      onSettingsChanged: (updated) => ctx.onSettingsChanged(updated),
-    })),
+    lazyTool(
+      () => import("../views/DownloaderView.svelte"),
+      (ctx) => ({
+        settings: ctx.bootstrap.settings,
+        osFamily: ctx.bootstrap.osFamily,
+        logs: ctx.logs,
+        onSettingsChanged: (updated: AppSettings) => ctx.onSettingsChanged(updated),
+      }),
+    ),
   ],
   [
     "analytics",
-    bindToolView(AnalyticsView, (ctx) => ({
-      statistics: ctx.bootstrap.statistics,
-      tools: ctx.bootstrap.tools,
-      onReset: ctx.onResetStatistics,
-    })),
+    lazyTool(
+      () => import("../views/AnalyticsView.svelte"),
+      (ctx) => ({
+        statistics: ctx.bootstrap.statistics,
+        tools: ctx.bootstrap.tools,
+        onReset: ctx.onResetStatistics,
+      }),
+    ),
   ],
   [
     "globallogs",
-    bindToolView(LogsView, (ctx) => ({
-      logs: ctx.logs,
-      tools: ctx.bootstrap.tools,
-      logsDir: ctx.bootstrap.logsDir,
-      onClearView: ctx.onClearAllLogs,
-    })),
+    lazyTool(
+      () => import("../views/LogsView.svelte"),
+      (ctx) => ({
+        logs: ctx.logs,
+        tools: ctx.bootstrap.tools,
+        logsDir: ctx.bootstrap.logsDir,
+        onClearView: ctx.onClearAllLogs,
+      }),
+    ),
   ],
   [
     "settings",
-    bindToolView(SettingsView, (ctx) => ({
-      settings: ctx.bootstrap.settings,
-      appVersion: ctx.bootstrap.appVersion,
-      storage: ctx.bootstrap.storage,
-      osFamily: ctx.bootstrap.osFamily,
-      backdropActive: ctx.backdropActive,
-      appThemeId: ctx.appThemeId,
-      accentColor: ctx.accentColor,
-      onSelectAppTheme: ctx.onSelectAppTheme,
-      onSelectAccentColor: ctx.onSelectAccentColor,
-      onSettingsSaved: (updated, active) => ctx.onSettingsChanged(updated, active),
-    })),
+    lazyTool(
+      () => import("../views/SettingsView.svelte"),
+      (ctx) => ({
+        settings: ctx.bootstrap.settings,
+        appVersion: ctx.bootstrap.appVersion,
+        storage: ctx.bootstrap.storage,
+        osFamily: ctx.bootstrap.osFamily,
+        backdropActive: ctx.backdropActive,
+        appThemeId: ctx.appThemeId,
+        accentColor: ctx.accentColor,
+        onSelectAppTheme: ctx.onSelectAppTheme,
+        onSelectAccentColor: ctx.onSelectAccentColor,
+        onSettingsSaved: (updated: AppSettings, active: boolean) =>
+          ctx.onSettingsChanged(updated, active),
+      }),
+    ),
   ],
 ]);
+
+const pendingToolLoads = new Map<string, Promise<boolean>>();
+
+/** Return whether the given tool tag has an implemented view (loaded or lazy). */
+export function hasToolView(tag: string): boolean {
+  const key = tag.trim().toLowerCase();
+  return TOOL_VIEW_REGISTRY.has(key) || LAZY_TOOL_LOADERS.has(key);
+}
+
+/** Dynamically load a lazy tool view chunk once and register its factory. */
+export async function ensureToolViewLoaded(tag: string): Promise<boolean> {
+  const key = tag.trim().toLowerCase();
+  if (TOOL_VIEW_REGISTRY.has(key)) return true;
+  const loader = LAZY_TOOL_LOADERS.get(key);
+  if (!loader) return false;
+  let pending = pendingToolLoads.get(key);
+  if (!pending) {
+    pending = loader
+      .load()
+      .then((mod) => {
+        TOOL_VIEW_REGISTRY.set(key, bindToolView(mod.default, loader.buildProps));
+        return true;
+      })
+      .finally(() => {
+        pendingToolLoads.delete(key);
+      });
+    pendingToolLoads.set(key, pending);
+  }
+  return pending;
+}
 
 /** Dynamically register a tool view in the registry by tag name. */
 export function registerToolView<TProps extends Record<string, unknown>>(

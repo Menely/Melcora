@@ -1,6 +1,7 @@
 //! User settings storage (`settings.json`) with v0->v3 schema migration,
 //! range sanitization, corrupted file backup, and atomic writes.
 
+use crate::transcoder::TranscodeOptions;
 use crate::write_atomic;
 use crate::{AppPaths, Result};
 use chrono::Local;
@@ -180,6 +181,13 @@ pub struct AppSettings {
     /// Whether to save extracted streams alongside each original file.
     pub extractor_save_alongside_original: bool,
 
+    /// Persisted Transcoder options and tab state.
+    pub transcoder_options: TranscodeOptions,
+    /// Active settings tab in Transcoder (`"encoding"`, `"filters"`, `"streams"`, `"output"`).
+    pub transcoder_settings_tab: String,
+    /// Active left pane in Transcoder (`"files"`, `"logs"`, `"guide"`).
+    pub transcoder_left_pane: String,
+
     /// Saved window width.
     pub window_width: i32,
     /// Saved window height.
@@ -266,6 +274,9 @@ impl Default for AppSettings {
             extractor_left_pane: "tree".to_owned(),
             extractor_output_directory: String::new(),
             extractor_save_alongside_original: false,
+            transcoder_options: default_persisted_transcode_options(),
+            transcoder_settings_tab: "encoding".to_owned(),
+            transcoder_left_pane: "files".to_owned(),
             window_width: 0,
             window_height: 0,
             window_x: -1,
@@ -354,19 +365,32 @@ impl AppSettings {
         self.converter_concurrency_audio = self.converter_concurrency_audio.clamp(0, 8);
         self.converter_concurrency_document = self.converter_concurrency_document.clamp(0, 8);
         self.converter_concurrency_image = self.converter_concurrency_image.clamp(0, 8);
-        if self.converter_left_pane != "files" && self.converter_left_pane != "logs" {
+        if !["files", "logs", "guide"].contains(&self.converter_left_pane.as_str()) {
             self.converter_left_pane = "files".to_owned();
         }
         if self.downloader_info_tab != "info" && self.downloader_info_tab != "logs" {
             self.downloader_info_tab = "info".to_owned();
         }
-        if self.extractor_left_pane != "files"
-            && self.extractor_left_pane != "tree"
-            && self.extractor_left_pane != "logs"
-        {
+        if !["files", "tree", "logs", "guide"].contains(&self.extractor_left_pane.as_str()) {
             self.extractor_left_pane = "tree".to_owned();
         }
+        if !["encoding", "filters", "streams", "output"]
+            .contains(&self.transcoder_settings_tab.as_str())
+        {
+            self.transcoder_settings_tab = "encoding".to_owned();
+        }
+        if !["files", "logs", "guide"].contains(&self.transcoder_left_pane.as_str()) {
+            self.transcoder_left_pane = "files".to_owned();
+        }
+        self.transcoder_options.max_concurrent = self.transcoder_options.max_concurrent.clamp(1, 4);
         self.selected_browser_index = self.selected_browser_index.clamp(0, 6);
+    }
+}
+
+fn default_persisted_transcode_options() -> TranscodeOptions {
+    TranscodeOptions {
+        save_alongside_original: false,
+        ..TranscodeOptions::default()
     }
 }
 
@@ -581,5 +605,31 @@ mod tests {
         settings.language = "   ".to_owned();
         settings.migrate_and_sanitize();
         assert_eq!(settings.language, "ru");
+    }
+
+    #[test]
+    fn transcoder_and_guide_pane_settings_roundtrip_across_reloads() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let paths: Arc<dyn AppPaths> = Arc::new(crate::PortablePaths::from_base_dir(dir.path()));
+        let store = SettingsStore::load(&paths);
+        store.update(|cfg| {
+            cfg.transcoder_settings_tab = "filters".into();
+            cfg.transcoder_left_pane = "guide".into();
+            cfg.converter_left_pane = "guide".into();
+            cfg.extractor_left_pane = "guide".into();
+            cfg.transcoder_options.rate_control = "lossless".into();
+            cfg.transcoder_options.crop_black_bars = true;
+            cfg.transcoder_options.accelerator = "nvenc".into();
+        })?;
+
+        let reloaded = SettingsStore::load(&paths).snapshot();
+        assert_eq!(reloaded.transcoder_settings_tab, "filters");
+        assert_eq!(reloaded.transcoder_left_pane, "guide");
+        assert_eq!(reloaded.converter_left_pane, "guide");
+        assert_eq!(reloaded.extractor_left_pane, "guide");
+        assert_eq!(reloaded.transcoder_options.rate_control, "lossless");
+        assert!(reloaded.transcoder_options.crop_black_bars);
+        assert_eq!(reloaded.transcoder_options.accelerator, "nvenc");
+        Ok(())
     }
 }

@@ -70,6 +70,9 @@ export interface AppSettings {
   ExtractorLeftPane: string;
   ExtractorOutputDirectory: string;
   ExtractorSaveAlongsideOriginal?: boolean;
+  TranscoderOptions?: TranscoderOptions;
+  TranscoderSettingsTab?: "encoding" | "filters" | "streams" | "output";
+  TranscoderLeftPane?: "files" | "logs" | "guide";
   WindowWidth: number;
   WindowHeight: number;
   WindowX: number;
@@ -225,18 +228,38 @@ export interface ConversionResult {
   InputFilePath?: string | null;
 }
 
+export type TranscoderAccelerator = "cpu" | "nvenc" | "amf" | "qsv" | "vaapi" | "videotoolbox";
+
 export interface TranscoderOptions {
-  container: "mkv" | "mp4" | "webm";
+  container: "original" | "mkv" | "mp4" | "webm";
+  accelerator: TranscoderAccelerator;
   codec: "h264" | "hevc" | "av1" | "vp9";
+  rateControl: "crf" | "bitrate" | "lossless";
   quality: number;
+  videoBitrateKbps: number;
   preset: string;
+  pixelFormat: "auto" | "yuv420p" | "yuv420p10le";
+  resolution: "original" | "2160p" | "1440p" | "1080p" | "720p" | "480p";
+  fps: "original" | "60" | "30" | "24";
+  fpsMode: "vfr" | "cfr";
+  encoderProfile: "auto" | "baseline" | "main" | "high" | "main10";
+  tune: "none" | "film" | "animation" | "grain" | "fastdecode";
+  deinterlace: "off" | "yadif" | "bwdif";
+  denoise: "off" | "light" | "medium" | "strong";
+  deblock: "off" | "weak" | "strong";
+  sharpen: "off" | "light" | "medium";
+  grayscale: boolean;
+  cropBlackBars: boolean;
   audioMode: "copy" | "aac" | "opus" | "remove";
   audioBitrateKbps: number;
+  audioChannels: "original" | "stereo" | "mono";
+  audioNormalize: boolean;
   subtitleMode: "copy" | "text" | "remove";
   outputDirectory: string;
   saveAlongsideOriginal: boolean;
   suffix: string;
   overwrite: boolean;
+  preserveMetadata: boolean;
   maxConcurrent: number;
 }
 

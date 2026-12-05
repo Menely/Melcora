@@ -10,7 +10,7 @@ const source = `import {untrack} from 'svelte';
 ${helpers}
 export function createHarness(deps){
 const {api,events,props}=deps;const normalizePathKey=(path,os)=>os==='windows'?path.toLowerCase():path;
-const t=(key)=>key;const pickFilesDialog=async()=>[];const pickDirectoryDialog=async()=>null;
+const t=(key)=>key;const mergeSettingsDraft=(_p,incoming,draft)=>incoming??draft;const pickFilesDialog=async()=>[];const pickDirectoryDialog=async()=>null;
 let unmount=()=>{};const onMount=fn=>{unmount=fn()};
 let controller;const stop=$effect.root(()=>{${script}
 controller={addPaths,start,control,receiveProgress,configure:patch=>{options={...options,...patch}},dispose:()=>unmount(),snapshot:()=>({files,statuses,activeOperation,paused,controlling,message,progress,completed,total})};});return {...controller,dispose:()=>{controller.dispose();stop()}};}

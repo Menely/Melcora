@@ -275,3 +275,337 @@ async fn cancelling_after_a_completed_job_preserves_its_output_result()
     assert!(!dir.path().join("second_transcoded.mkv").exists());
     Ok(())
 }
+
+#[test]
+fn validates_and_builds_extended_encoding_and_stream_arguments() {
+    let options = TranscodeOptions {
+        rate_control: "bitrate".into(),
+        video_bitrate_kbps: 5000,
+        pixel_format: "yuv420p10le".into(),
+        resolution: "1080p".into(),
+        fps: "60".into(),
+        tune: "animation".into(),
+        audio_mode: "aac".into(),
+        audio_channels: "stereo".into(),
+        preserve_metadata: false,
+        ..Default::default()
+    };
+    assert!(options.validate().is_ok());
+
+    let args = build_arguments(&options, Path::new("in.mkv"), Path::new("out.mkv"));
+    assert!(args.windows(2).any(|p| p == ["-b:v", "5000k"]));
+    assert!(!args.iter().any(|a| a == "-crf"));
+    assert!(args.windows(2).any(|p| p == ["-pix_fmt", "yuv420p10le"]));
+    assert!(
+        args.windows(2)
+            .any(|p| p == ["-vf", "scale=-2:'min(ih,1080)':flags=lanczos"])
+    );
+    assert!(args.windows(2).any(|p| p == ["-r", "60"]));
+    assert!(args.windows(2).any(|p| p == ["-tune", "animation"]));
+    assert!(args.windows(2).any(|p| p == ["-ac", "2"]));
+    assert!(args.windows(2).any(|p| p == ["-map_metadata", "-1"]));
+    assert!(args.windows(2).any(|p| p == ["-map_chapters", "-1"]));
+}
+
+#[test]
+fn hardware_accelerators_and_original_container_build_valid_arguments() {
+    let nvenc = TranscodeOptions {
+        container: "original".into(),
+        accelerator: "nvenc".into(),
+        codec: "hevc".into(),
+        preset: "p5".into(),
+        quality: 24,
+        ..Default::default()
+    };
+    assert!(nvenc.validate().is_ok());
+    let mp4_args = build_arguments(&nvenc, Path::new("clip.mp4"), Path::new("clip_out.mp4"));
+    assert!(mp4_args.windows(2).any(|p| p == ["-c:v", "hevc_nvenc"]));
+    assert!(mp4_args.windows(2).any(|p| p == ["-preset", "p5"]));
+    assert!(mp4_args.windows(2).any(|p| p == ["-cq", "24"]));
+    assert!(mp4_args.windows(2).any(|p| p == ["-tag:v", "hvc1"]));
+
+    let amf = TranscodeOptions {
+        accelerator: "amf".into(),
+        codec: "h264".into(),
+        preset: "quality".into(),
+        quality: 22,
+        ..Default::default()
+    };
+    assert!(amf.validate().is_ok());
+    let amf_args = build_arguments(&amf, Path::new("clip.mkv"), Path::new("out.mkv"));
+    assert!(amf_args.windows(2).any(|p| p == ["-c:v", "h264_amf"]));
+    assert!(amf_args.windows(2).any(|p| p == ["-quality", "quality"]));
+    assert!(amf_args.windows(2).any(|p| p == ["-rc", "cqp"]));
+
+    let vaapi = TranscodeOptions {
+        accelerator: "vaapi".into(),
+        codec: "h264".into(),
+        preset: "balanced".into(),
+        ..Default::default()
+    };
+    assert!(vaapi.validate().is_ok());
+    let vaapi_args = build_arguments(&vaapi, Path::new("clip.mkv"), Path::new("out.mkv"));
+    assert!(
+        vaapi_args
+            .windows(2)
+            .any(|p| p == ["-vaapi_device", "/dev/dri/renderD128"])
+    );
+    assert!(vaapi_args.windows(2).any(|p| p == ["-c:v", "h264_vaapi"]));
+
+    let vt = TranscodeOptions {
+        accelerator: "videotoolbox".into(),
+        codec: "hevc".into(),
+        preset: "balanced".into(),
+        ..Default::default()
+    };
+    assert!(vt.validate().is_ok());
+    let vt_args = build_arguments(&vt, Path::new("clip.mkv"), Path::new("out.mkv"));
+    assert!(
+        vt_args
+            .windows(2)
+            .any(|p| p == ["-c:v", "hevc_videotoolbox"])
+    );
+}
+
+#[test]
+fn handbrake_filters_profiles_cfr_and_loudnorm_order_cleanly() {
+    let options = TranscodeOptions {
+        accelerator: "cpu".into(),
+        codec: "hevc".into(),
+        preset: "slow".into(),
+        resolution: "1080p".into(),
+        fps: "30".into(),
+        fps_mode: "cfr".into(),
+        encoder_profile: "main10".into(),
+        deinterlace: "yadif".into(),
+        deblock: "weak".into(),
+        denoise: "medium".into(),
+        sharpen: "light".into(),
+        grayscale: true,
+        audio_mode: "aac".into(),
+        audio_normalize: true,
+        ..Default::default()
+    };
+    assert!(options.validate().is_ok());
+    let args = build_arguments(
+        &options,
+        Path::new("interlaced.mkv"),
+        Path::new("clean.mkv"),
+    );
+    assert!(args.windows(2).any(|p| p == [
+        "-vf",
+        "yadif=mode=0,deblock=filter=weak:block=4,hqdn3d=3:2:6:4,scale=-2:'min(ih,1080)':flags=lanczos,unsharp=5:5:0.4:5:5:0.0,hue=s=0"
+    ]));
+    assert!(args.windows(2).any(|p| p == ["-profile:v", "main10"]));
+    assert!(args.windows(2).any(|p| p == ["-pix_fmt", "yuv420p10le"]));
+    assert!(args.windows(2).any(|p| p == ["-fps_mode", "cfr"]));
+    assert!(args.windows(2).any(|p| p == ["-af", "loudnorm"]));
+
+    let amf_baseline = TranscodeOptions {
+        accelerator: "amf".into(),
+        codec: "h264".into(),
+        preset: "balanced".into(),
+        encoder_profile: "baseline".into(),
+        audio_mode: "copy".into(),
+        audio_normalize: true,
+        ..Default::default()
+    };
+    assert!(amf_baseline.validate().is_ok());
+    let amf_args = build_arguments(&amf_baseline, Path::new("in.mkv"), Path::new("out.mkv"));
+    assert!(
+        amf_args
+            .windows(2)
+            .any(|p| p == ["-profile:v", "constrained_baseline"])
+    );
+    assert!(!amf_args.iter().any(|a| a == "-af"));
+
+    let bad_main10 = TranscodeOptions {
+        codec: "hevc".into(),
+        pixel_format: "yuv420p".into(),
+        encoder_profile: "main10".into(),
+        ..Default::default()
+    };
+    assert!(bad_main10.validate().is_err());
+
+    let bad_filter = TranscodeOptions {
+        deinterlace: "unknown".into(),
+        ..Default::default()
+    };
+    assert!(bad_filter.validate().is_err());
+}
+
+#[test]
+fn cropdetect_parses_bounding_union_skips_full_frame_and_inserts_before_scale() {
+    use melcora_lib::transcoder::{CropRect, build_arguments_with_crop, parse_cropdetect_output};
+
+    let letterbox_stderr = "\
+Stream #0:0(und): Video: h264, yuv420p, 1920x1080 [SAR 1:1 DAR 16:9], 24 fps
+[Parsed_cropdetect_0] x1:0 x2:1919 y1:140 y2:939 w:1920 h:800 x:0 y:140 crop=1920:800:0:140
+[Parsed_cropdetect_0] x1:0 x2:1919 y1:138 y2:941 w:1920 h:804 x:0 y:138 crop=1920:804:0:138";
+    let crop = CropRect {
+        width: 1920,
+        height: 804,
+        x: 0,
+        y: 138,
+    };
+    assert_eq!(parse_cropdetect_output(letterbox_stderr), Some(crop));
+
+    let full_frame_stderr = "\
+Stream #0:0(und): Video: h264, yuv420p, 1920x1080, 24 fps
+[Parsed_cropdetect_0] crop=1920:1080:0:0";
+    assert_eq!(parse_cropdetect_output(full_frame_stderr), None);
+
+    let options = TranscodeOptions {
+        deinterlace: "yadif".into(),
+        resolution: "720p".into(),
+        crop_black_bars: true,
+        ..Default::default()
+    };
+    let args = build_arguments_with_crop(
+        &options,
+        Path::new("movie.mkv"),
+        Path::new("movie_out.mkv"),
+        Some(crop),
+    );
+    assert!(args.windows(2).any(|p| p
+        == [
+            "-vf",
+            "yadif=mode=0,crop=1920:804:0:138,scale=-2:'min(ih,720)':flags=lanczos"
+        ]));
+}
+
+#[tokio::test]
+async fn crop_black_bars_runs_cropdetect_and_passes_crop_to_encoder() -> melcora_lib::Result<()> {
+    struct CropFakeRunner {
+        seen_commands: Arc<Mutex<Vec<Vec<String>>>>,
+    }
+    #[async_trait]
+    impl ProcessRunner for CropFakeRunner {
+        async fn run(
+            &self,
+            request: ProcessRequest,
+            _token: CancellationToken,
+            _callback: Option<OutputCallback>,
+        ) -> melcora_lib::Result<ProcessOutput> {
+            if let Ok(mut guard) = self.seen_commands.lock() {
+                guard.push(request.arguments.clone());
+            }
+            let is_probe = request
+                .executable_path
+                .file_stem()
+                .is_some_and(|s| s.to_string_lossy().contains("ffprobe"));
+            let is_cropdetect = request.arguments.iter().any(|a| a.contains("cropdetect="));
+            if !is_probe && !is_cropdetect {
+                let output = request.arguments.last().ok_or_else(|| {
+                    melcora_lib::MelcoraError::InvalidInput("Missing output".into())
+                })?;
+                tokio::fs::write(output, b"cropped video").await?;
+            }
+            Ok(ProcessOutput {
+                exit_code: 0,
+                standard_output: if is_probe {
+                    "10.0".into()
+                } else {
+                    String::new()
+                },
+                standard_error: if is_cropdetect {
+                    "Stream #0:0: Video: h264, yuv420p, 1920x1080\n\
+                     [Parsed_cropdetect_0] crop=1440:1080:240:0"
+                        .into()
+                } else {
+                    String::new()
+                },
+                is_output_truncated: false,
+            })
+        }
+    }
+
+    let root = tempfile::tempdir()?;
+    let tools = fixture_tools(root.path())?;
+    let input = root.path().join("pillarbox.mkv");
+    std::fs::write(&input, b"video")?;
+    let commands = Arc::new(Mutex::new(Vec::new()));
+    let runner = Arc::new(CropFakeRunner {
+        seen_commands: commands.clone(),
+    });
+    let transcoder = Transcoder::new(Arc::new(tools), runner, None);
+    let options = TranscodeOptions {
+        crop_black_bars: true,
+        resolution: "720p".into(),
+        save_alongside_original: true,
+        ..Default::default()
+    };
+    let results = transcoder
+        .execute(
+            vec![input],
+            options,
+            Arc::new(|_| {}),
+            CancellationToken::new(),
+        )
+        .await?;
+    assert_eq!(results.len(), 1);
+    assert!(results[0].is_success);
+    let has_crop_args = commands.lock().is_ok_and(|recorded| {
+        recorded.iter().any(|args| {
+            args.windows(2).any(|p| {
+                p == [
+                    "-vf",
+                    "crop=1440:1080:240:0,scale=-2:'min(ih,720)':flags=lanczos",
+                ]
+            })
+        })
+    });
+    assert!(has_crop_args);
+    Ok(())
+}
+
+#[test]
+fn lossless_rate_control_validates_supported_encoders_and_builds_expected_flags() {
+    let x264 = TranscodeOptions {
+        accelerator: "cpu".into(),
+        codec: "h264".into(),
+        rate_control: "lossless".into(),
+        encoder_profile: "high".into(),
+        ..Default::default()
+    };
+    assert!(x264.validate().is_ok());
+    let x264_args = build_arguments(&x264, Path::new("in.mkv"), Path::new("out.mkv"));
+    assert!(x264_args.windows(2).any(|p| p == ["-qp", "0"]));
+    assert!(!x264_args.iter().any(|a| a == "-profile:v"));
+
+    let x265 = TranscodeOptions {
+        accelerator: "cpu".into(),
+        codec: "hevc".into(),
+        rate_control: "lossless".into(),
+        ..Default::default()
+    };
+    assert!(x265.validate().is_ok());
+    let x265_args = build_arguments(&x265, Path::new("in.mkv"), Path::new("out.mkv"));
+    assert!(
+        x265_args
+            .windows(2)
+            .any(|p| p == ["-x265-params", "lossless=1"])
+    );
+
+    let nvenc = TranscodeOptions {
+        accelerator: "nvenc".into(),
+        codec: "hevc".into(),
+        preset: "p4".into(),
+        rate_control: "lossless".into(),
+        ..Default::default()
+    };
+    assert!(nvenc.validate().is_ok());
+    let nvenc_args = build_arguments(&nvenc, Path::new("in.mkv"), Path::new("out.mkv"));
+    assert!(nvenc_args.windows(2).any(|p| p == ["-tune", "lossless"]));
+    assert!(nvenc_args.windows(2).any(|p| p == ["-rc", "constqp"]));
+    assert!(nvenc_args.windows(2).any(|p| p == ["-qp", "0"]));
+
+    let unsupported_av1 = TranscodeOptions {
+        accelerator: "cpu".into(),
+        codec: "av1".into(),
+        preset: "6".into(),
+        rate_control: "lossless".into(),
+        ..Default::default()
+    };
+    assert!(unsupported_av1.validate().is_err());
+}

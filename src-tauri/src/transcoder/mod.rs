@@ -1,6 +1,8 @@
 //! Batch video transcoding built on the shared process and publication infrastructure.
+mod crop;
 mod options;
-pub use options::{TranscodeOptions, build_arguments};
+pub use crop::{CropRect, parse_cropdetect_output};
+pub use options::{TranscodeOptions, build_arguments, build_arguments_with_crop};
 
 use crate::ffmpeg::runner_base::run_ffmpeg_job;
 use crate::portable::output_path::build_output_path_with_suffix;
@@ -85,6 +87,7 @@ impl Transcoder {
             } else {
                 std::path::absolute(&options.output_directory)?
             };
+            let job_container = options::resolve_output_container(&options.container, &path);
             let settings = BTreeMap::from([
                 ("overwriteExisting".into(), options.overwrite.to_string()),
                 ("outputSuffix".into(), options.suffix.clone()),
@@ -92,7 +95,7 @@ impl Transcoder {
             jobs.push(ConversionJob::create(
                 path,
                 directory,
-                &options.container,
+                &job_container,
                 Some(settings),
             ));
         }
@@ -149,8 +152,22 @@ impl Transcoder {
                         let inner: ProgressCallback<ConversionProgress> =
                             Arc::new(move |event| report(&p, index, event, &input, false, &cb));
                         let suffix = config.suffix.clone();
-                        let extension = config.container.clone();
+                        let extension = options::resolve_output_container(&config.container, &path);
                         let overwrite = config.overwrite;
+                        let detected_crop = if config.crop_black_bars {
+                            crop::detect_black_bars(
+                                locator.as_ref(),
+                                runner.as_ref(),
+                                &path,
+                                &token,
+                            )
+                            .await
+                        } else {
+                            None
+                        };
+                        if token.is_cancelled() {
+                            return Err(MelcoraError::Cancelled);
+                        }
                         let outcome = run_ffmpeg_job(
                             locator.as_ref(),
                             runner.as_ref(),
@@ -167,7 +184,12 @@ impl Transcoder {
                                 )
                             },
                             move |job, output| {
-                                build_arguments(&config, &job.input_file_path, output)
+                                build_arguments_with_crop(
+                                    &config,
+                                    &job.input_file_path,
+                                    output,
+                                    detected_crop,
+                                )
                             },
                         )
                         .await;

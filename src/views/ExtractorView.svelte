@@ -5,6 +5,7 @@
   import PathProgressField from "../components/PathProgressField.svelte";
   import StreamTree from "../components/StreamTree.svelte";
   import SvgIcon from "../components/SvgIcon.svelte";
+  import ToolGuidePanel from "../components/ToolGuidePanel.svelte";
   import ToolLogsPanel from "../components/ToolLogsPanel.svelte";
   import {
     api,
@@ -53,7 +54,7 @@
   let selectedFilePaths = $state<string[]>([]);
   let availableOptions = $state<FilterRuleMap>({});
   let selectedRules = $state<FilterRuleInput[]>([]);
-  let leftPane = $state<"files" | "tree" | "logs">("tree");
+  let leftPane = $state<"files" | "tree" | "logs" | "guide">("tree");
   let rightTab = $state<"tracks" | "special">("tracks");
   let outputDirectory = $state("");
   let extractVideo = $state(true);
@@ -67,6 +68,7 @@
   let previousSettings: AppSettings | null = null;
   let lastSavedSig = "";
   let autoSaveTimer: ReturnType<typeof setTimeout> | null = null;
+  let pendingSettingsToSave: AppSettings | null = null;
 
   let isScanning = $state(false);
   let isExtracting = $state(false);
@@ -256,6 +258,7 @@
         clearTimeout(autoSaveTimer);
         autoSaveTimer = null;
       }
+      pendingSettingsToSave = null;
       previousSettings = settings;
 
       extractVideo = effectiveSettings.ExtractVideo;
@@ -266,7 +269,9 @@
       createSubfolder = effectiveSettings.CreateSubfolder;
       saveAlongsideOriginal = effectiveSettings.ExtractorSaveAlongsideOriginal ?? false;
       leftPane =
-        effectiveSettings.ExtractorLeftPane === "files" || effectiveSettings.ExtractorLeftPane === "logs"
+        effectiveSettings.ExtractorLeftPane === "files" ||
+        effectiveSettings.ExtractorLeftPane === "logs" ||
+        effectiveSettings.ExtractorLeftPane === "guide"
           ? effectiveSettings.ExtractorLeftPane
           : "tree";
       outputDirectory = effectiveSettings.ExtractorOutputDirectory ?? "";
@@ -280,9 +285,11 @@
     const next = buildExtractorSettings();
     const sig = JSON.stringify(next);
     if (sig === lastSavedSig) return;
+    pendingSettingsToSave = next;
     if (autoSaveTimer !== null) clearTimeout(autoSaveTimer);
     autoSaveTimer = setTimeout(() => {
       autoSaveTimer = null;
+      pendingSettingsToSave = null;
       lastSavedSig = sig;
       api
         .saveSettings(next)
@@ -291,8 +298,25 @@
           statusText = t("converter.saveSettingsError", { error: String(err) });
           lastSavedSig = "";
         });
-    }, 250);
+    }, 150);
   });
+
+  function flushPendingSettings() {
+    if (autoSaveTimer !== null) {
+      clearTimeout(autoSaveTimer);
+      autoSaveTimer = null;
+    }
+    if (!pendingSettingsToSave) return;
+    const toSave = pendingSettingsToSave;
+    pendingSettingsToSave = null;
+    lastSavedSig = JSON.stringify(toSave);
+    void api
+      .saveSettings(toSave)
+      .then(([saved]) => onSettingsChanged(saved))
+      .catch(() => {
+        lastSavedSig = "";
+      });
+  }
 
   $effect(() => {
     if (isActive && incomingPaths.length > 0) {
@@ -303,6 +327,9 @@
   });
 
   onMount(() => {
+    if (typeof window !== "undefined") {
+      window.addEventListener("beforeunload", flushPendingSettings);
+    }
     const unProg = subscribeSafe(events.onExtractionProgress, (report: ExtractionProgress) => {
       if (!isExtracting) return;
       const total = Math.max(1, activeJobCount);
@@ -367,8 +394,11 @@
     });
 
     return () => {
+      if (typeof window !== "undefined") {
+        window.removeEventListener("beforeunload", flushPendingSettings);
+      }
+      flushPendingSettings();
       unProg();
-      if (autoSaveTimer !== null) clearTimeout(autoSaveTimer);
     };
   });
 
@@ -813,7 +843,7 @@
             aria-label={t("extractor.tabTree")}
             onclick={() => (leftPane = "tree")}
           >
-            <SvgIcon name="Tree" size={16} strokeWidth={2.2} />
+            <SvgIcon name="Tree" size={18} strokeWidth={2.5} />
           </button>
           <button
             type="button"
@@ -823,7 +853,7 @@
             aria-label={t("extractor.tabFiles")}
             onclick={() => (leftPane = "files")}
           >
-            <SvgIcon name="List" size={16} strokeWidth={2.25} />
+            <SvgIcon name="List" size={18} strokeWidth={2.5} />
           </button>
           <button
             type="button"
@@ -833,7 +863,17 @@
             aria-label={t("extractor.tabLogs")}
             onclick={() => (leftPane = "logs")}
           >
-            <SvgIcon name="Logs" size={16} strokeWidth={2.25} />
+            <SvgIcon name="Logs" size={18} strokeWidth={2.5} />
+          </button>
+          <button
+            type="button"
+            class="seg-btn icon-seg-btn"
+            class:active={leftPane === "guide"}
+            title={t("transcoder.tabGuide")}
+            aria-label={t("transcoder.tabGuide")}
+            onclick={() => (leftPane = "guide")}
+          >
+            <SvgIcon name="Guide" size={18} strokeWidth={2.5} />
           </button>
         </div>
       </div>
@@ -848,6 +888,11 @@
               source="Extractor"
               compact={true}
               emptyText={t("extractor.logsEmpty")}
+            />
+          {:else if leftPane === "guide"}
+            <ToolGuidePanel
+              loadRu={() => import("../content/extractor-guide.ru.md?raw")}
+              loadEn={() => import("../content/extractor-guide.en.md?raw")}
             />
           {:else if leftPane === "files"}
             <FileQueue
@@ -1007,7 +1052,7 @@
           class:active={rightTab === "tracks"}
           onclick={() => (rightTab = "tracks")}
         >
-          <SvgIcon name="Tree" size={15} strokeWidth={2.15} />
+          <SvgIcon name="Tree" size={17} strokeWidth={2.45} />
           <span>{t("extractor.rightTabTracks")}</span>
         </button>
         <button
@@ -1016,7 +1061,7 @@
           class:active={rightTab === "special"}
           onclick={() => (rightTab = "special")}
         >
-          <SvgIcon name="Settings" size={15} strokeWidth={2.15} />
+          <SvgIcon name="Settings" size={17} strokeWidth={2.45} />
           <span>{t("extractor.rightTabSpecial")}</span>
         </button>
       </div>
@@ -1101,19 +1146,12 @@
         <span class="sum-pct tabular">
           {#if isExtracting && currentFilePercent}
             {currentFilePercent}
+          {:else if isExtracting || results.length > 0}
+            {completedJobs}/{activeJobCount}
           {:else if nodes.length > 0}
-            {isExtracting || results.length > 0
-              ? `${completedJobs}/${activeJobCount}`
-              : `${selectedFilesCount}/${nodes.length}`}
+            {packToContainers ? t("extractor.modePackedShort") : t("extractor.modeRawShort")}
           {/if}
         </span>
-      </div>
-
-      <div class="sum-progress-track" aria-hidden="true">
-        <div
-          class="sum-progress-fill sum-fill-{summaryStatus.kind}"
-          style="width: {Math.min(100, Math.max(0, progressPercent))}%;"
-        ></div>
       </div>
 
       <div class="sum-metrics">
@@ -1462,33 +1500,6 @@
     font-weight: 700;
     color: var(--accent-ink);
     flex-shrink: 0;
-  }
-
-  .sum-progress-track {
-    width: 100%;
-    height: 3px;
-    border-radius: 999px;
-    background: var(--surface-input);
-    overflow: hidden;
-  }
-
-  .sum-progress-fill {
-    height: 100%;
-    border-radius: 999px;
-    background: var(--accent);
-    transition: width 220ms var(--ease-standard), background-color 220ms var(--ease-standard);
-  }
-
-  .sum-fill-paused {
-    background: #f59e0b;
-  }
-
-  .sum-fill-success {
-    background: var(--success);
-  }
-
-  .sum-fill-error {
-    background: var(--danger);
   }
 
   .sum-metrics {
