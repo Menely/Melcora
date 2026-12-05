@@ -127,14 +127,24 @@ pub trait ProcessRunner: Send + Sync {
 }
 
 /// Реализация [`ProcessRunner`] на базе `tokio::process::Command`.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct SystemProcessRunner;
+#[derive(Debug, Default, Clone)]
+pub struct SystemProcessRunner {
+    temp_directory: Option<PathBuf>,
+}
 
 impl SystemProcessRunner {
     /// Создаёт новый экземпляр запускателя процессов.
     #[must_use]
     pub const fn new() -> Self {
-        Self
+        Self {
+            temp_directory: None,
+        }
+    }
+    /// Создаёт запускатель с изолированным временным окружением дочерних инструментов.
+    pub fn with_temp_directory(directory: PathBuf) -> Self {
+        Self {
+            temp_directory: Some(directory),
+        }
     }
 }
 
@@ -146,7 +156,14 @@ impl ProcessRunner for SystemProcessRunner {
         cancellation_token: CancellationToken,
         on_output: Option<OutputCallback>,
     ) -> Result<ProcessOutput> {
-        run_process(request, cancellation_token, on_output, false).await
+        run_process(
+            request,
+            cancellation_token,
+            on_output,
+            false,
+            self.temp_directory.as_deref(),
+        )
+        .await
     }
 
     async fn run_structured(
@@ -154,7 +171,14 @@ impl ProcessRunner for SystemProcessRunner {
         request: ProcessRequest,
         cancellation_token: CancellationToken,
     ) -> Result<ProcessOutput> {
-        run_process(request, cancellation_token, None, true).await
+        run_process(
+            request,
+            cancellation_token,
+            None,
+            true,
+            self.temp_directory.as_deref(),
+        )
+        .await
     }
 }
 
@@ -163,6 +187,7 @@ async fn run_process(
     cancellation_token: CancellationToken,
     on_output: Option<OutputCallback>,
     structured_stdout: bool,
+    temp_directory: Option<&std::path::Path>,
 ) -> Result<ProcessOutput> {
     let exe_display = request.executable_path.display().to_string();
     let exe_name = request
@@ -181,7 +206,14 @@ async fn run_process(
         ctrl.wait_if_paused(&cancellation_token).await?;
     }
 
-    let mut command = Command::new(&request.executable_path);
+    let executable = if request.executable_path.is_relative()
+        && request.executable_path.components().count() > 1
+    {
+        std::path::absolute(&request.executable_path)?
+    } else {
+        request.executable_path.clone()
+    };
+    let mut command = Command::new(&executable);
     command
         .args(&request.arguments)
         .stdin(Stdio::null())
@@ -193,6 +225,17 @@ async fn run_process(
         command.env(key, value);
     }
 
+    let workspace = temp_directory
+        .map(crate::portable::environment::ProcessWorkspace::create)
+        .transpose()?;
+    if let (Some(root), Some(workspace)) = (temp_directory, workspace.as_ref()) {
+        command.current_dir(workspace.path());
+        command.env_remove("FFREPORT");
+        command.envs(crate::portable::environment::child_environment(
+            root,
+            workspace.path(),
+        ));
+    }
     let mut child = match command.spawn() {
         Ok(child) => child,
         Err(err) => {

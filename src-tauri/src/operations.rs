@@ -73,6 +73,17 @@ impl OperationRegistry {
     pub fn reserve_cleanup(&self) -> Result<OperationLease, String> {
         self.acquire_operation("__temp_cleanup__", true)
     }
+    /// Исключительно резервирует инструменты до окончания установки.
+    pub fn reserve_tool_install(
+        &self,
+        window_label: &str,
+        operation_id: uuid::Uuid,
+    ) -> Result<OperationLease, String> {
+        self.acquire_operation(
+            &format!("__tool_install__:{window_label}:{operation_id}"),
+            true,
+        )
+    }
     fn acquire_operation(&self, key: &str, cleanup: bool) -> Result<OperationLease, String> {
         let mut registry = self
             .active_operations
@@ -92,6 +103,9 @@ impl OperationRegistry {
             || (cleanup && !registry.is_empty())
             || registry.contains_key(key)
             || registry.contains_key("__temp_cleanup__")
+            || registry
+                .keys()
+                .any(|key| key.starts_with("__tool_install__:"))
         {
             return Err("Операция уже выполняется или временные ресурсы заняты".to_owned());
         }

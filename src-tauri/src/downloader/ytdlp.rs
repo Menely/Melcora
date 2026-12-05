@@ -65,13 +65,15 @@ impl YtdlpDownloader {
     /// Формирует список аргументов загрузки для `yt-dlp`.
     #[must_use]
     pub fn build_download_arguments(request: &DownloadRequest, shim_folder: &Path) -> Vec<String> {
-        let output_template = request
-            .output_directory
-            .join("%(title).150B [%(id)s].%(ext)s")
-            .to_string_lossy()
-            .into_owned();
+        let output_template = crate::portable::ensure_rooted(
+            &request
+                .output_directory
+                .join("%(title).150B [%(id)s].%(ext)s"),
+        );
 
         let mut args = vec![
+            "--ignore-config".to_owned(),
+            "--no-cache-dir".to_owned(),
             "-f".to_owned(),
             request.format_selector.clone(),
             "--ffmpeg-location".to_owned(),
@@ -279,6 +281,11 @@ impl MediaDownloader for YtdlpDownloader {
             .and_then(|p| p.parent().map(Path::to_path_buf));
 
         let mut args = vec![
+            "--ignore-config".to_owned(),
+            "--cache-dir".to_owned(),
+            crate::portable::ensure_rooted(
+                &self.app_paths.temp_directory().join("cache").join("yt-dlp"),
+            ),
             "--dump-json".to_owned(),
             "--no-warnings".to_owned(),
             "--no-playlist".to_owned(),

@@ -11,6 +11,7 @@ pub mod extractor;
 pub mod ffmpeg;
 pub mod logging;
 pub mod media_info;
+pub mod mediainfo_native;
 pub mod operations;
 pub mod portable;
 pub mod process;
@@ -109,6 +110,9 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::get_bootstrap_state_cmd,
+            commands::tool_packages::get_tool_packages_cmd,
+            commands::tool_packages::install_tool_package_cmd,
+            commands::tool_packages::cancel_tool_package_cmd,
             commands::save_settings_cmd,
             commands::apply_appearance_cmd,
             commands::set_backdrop_image_cmd,
@@ -142,6 +146,7 @@ pub fn run() {
             commands::downloader::save_auth_state_cmd,
             commands::downloader::format_download_summary_cmd,
             commands::mediainfo::analyze_media_info_cmd,
+            commands::mediainfo::analyze_native_media_info_cmd,
         ]);
 
     let app = match builder.build(tauri::generate_context!()) {

@@ -6,8 +6,10 @@ pub mod downloader;
 pub mod extractor;
 pub mod mediainfo;
 pub mod shell;
+pub mod tool_packages;
 pub mod windows;
 
+use crate::portable::storage::{StorageReport, build_storage_report};
 use crate::portable::{
     load_portable_backdrop_data_url, remove_portable_backdrop_images, store_portable_backdrop_image,
 };
@@ -47,6 +49,8 @@ pub struct BootstrapState {
     pub temp_dir: String,
     /// Путь к каталогу журналов.
     pub logs_dir: String,
+    /// Фактические каталоги и границы переносимости текущего запуска.
+    pub storage: StorageReport,
 }
 
 /// Возвращает полный начальный пакет данных для инициализации оболочки UI.
@@ -73,6 +77,7 @@ pub fn get_bootstrap_state_cmd(app: AppHandle, state: State<'_, AppState>) -> Bo
         app_version: crate::app_version(),
         temp_dir: state.app_paths.temp_directory().display().to_string(),
         logs_dir: state.paths.logs_directory().display().to_string(),
+        storage: build_storage_report(&state.paths, state.tool_locator.tools_root(), &app),
     }
 }
 

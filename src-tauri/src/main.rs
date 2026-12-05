@@ -31,6 +31,9 @@ fn configure_linux_webkit_env() {
 }
 
 fn main() {
+    if let Some(code) = melcora_lib::mediainfo_native::run_helper_if_requested() {
+        std::process::exit(code);
+    }
     #[cfg(target_os = "linux")]
     configure_linux_webkit_env();
 

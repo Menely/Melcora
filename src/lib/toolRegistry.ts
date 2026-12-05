@@ -126,7 +126,7 @@ const TOOL_VIEW_REGISTRY = new Map<string, ToolViewFactory>([
     bindToolView(SettingsView, (ctx) => ({
       settings: ctx.bootstrap.settings,
       appVersion: ctx.bootstrap.appVersion,
-      tempDir: ctx.bootstrap.tempDir,
+      storage: ctx.bootstrap.storage,
       osFamily: ctx.bootstrap.osFamily,
       backdropActive: ctx.backdropActive,
       appThemeId: ctx.appThemeId,

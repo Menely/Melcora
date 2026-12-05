@@ -12,6 +12,7 @@ use tracing::{debug, error, info, warn};
 pub struct PortableToolLocator {
     base_dir: PathBuf,
     tools_root: OnceLock<Option<PathBuf>>,
+    fallback_tools: Option<PathBuf>,
     cached_paths: Mutex<HashMap<&'static str, PathBuf>>,
 }
 
@@ -34,7 +35,22 @@ impl PortableToolLocator {
         Self {
             base_dir: base_dir.into(),
             tools_root: OnceLock::new(),
+            fallback_tools: None,
             cached_paths: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// Добавляет записываемый каталог установленных пакетов, имеющий приоритет.
+    #[must_use]
+    pub fn with_fallback_tools_directory(mut self, directory: PathBuf) -> Self {
+        self.fallback_tools = Some(directory);
+        self
+    }
+
+    /// Сбрасывает найденные пути после установки или обновления пакета.
+    pub fn invalidate_cache(&self) {
+        if let Ok(mut cache) = self.cached_paths.lock() {
+            cache.clear();
         }
     }
 
@@ -59,6 +75,7 @@ impl PortableToolLocator {
         }
 
         if let Some(found) = self.probe_tool_candidates(sub_dir, candidate_base_names) {
+            let found = std::path::absolute(found)?;
             if let Ok(mut guard) = self.cached_paths.lock() {
                 guard.insert(tool_label, found.clone());
             }
@@ -86,7 +103,12 @@ impl PortableToolLocator {
         sub_dir: &str,
         candidate_base_names: &[&str],
     ) -> Option<PathBuf> {
-        if let Some(root) = self.tools_root() {
+        for root in self
+            .fallback_tools
+            .as_deref()
+            .into_iter()
+            .chain(self.tools_root())
+        {
             let dir_path = root.join(sub_dir);
             for base_name in candidate_base_names {
                 let candidate = dir_path.join(exe_file_name(base_name));
@@ -121,14 +143,18 @@ impl PortableToolLocator {
 
 impl ToolLocator for PortableToolLocator {
     fn ffmpeg_path(&self) -> Result<PathBuf> {
-        self.resolve_tool_candidates("ffmpeg", "ffmpeg", &["a-ffmpeg", "lif-ffmpeg", "ffmpeg"])
+        self.resolve_tool_candidates(
+            "ffmpeg",
+            "ffmpeg",
+            &["m-ffmpeg", "a-ffmpeg", "lif-ffmpeg", "ffmpeg"],
+        )
     }
 
     fn ffprobe_path(&self) -> Result<PathBuf> {
         self.resolve_tool_candidates(
             "ffprobe",
             "ffmpeg",
-            &["a-ffprobe", "lif-ffprobe", "ffprobe"],
+            &["m-ffprobe", "a-ffprobe", "lif-ffprobe", "ffprobe"],
         )
     }
 
@@ -144,6 +170,35 @@ impl ToolLocator for PortableToolLocator {
         self.resolve_single_tool("mkvmerge", "mkvmerge", "mkvmerge")
     }
 
+    fn mkvextract_path(&self) -> Result<PathBuf> {
+        self.resolve_single_tool("mkvextract", "mkvmerge", "mkvextract")
+    }
+
+    fn mkvpropedit_path(&self) -> Result<PathBuf> {
+        self.resolve_single_tool("mkvpropedit", "mkvmerge", "mkvpropedit")
+    }
+
+    fn qpdf_path(&self) -> Result<PathBuf> {
+        for root in self
+            .fallback_tools
+            .as_deref()
+            .into_iter()
+            .chain(self.tools_root())
+        {
+            for directory in [root.join("qpdf"), root.join("qpdf").join("bin")] {
+                let candidate = directory.join(exe_file_name("qpdf"));
+                if is_usable_executable(&candidate) {
+                    return Ok(std::path::absolute(candidate)?);
+                }
+            }
+        }
+        self.resolve_single_tool("qpdf", "qpdf", "qpdf")
+    }
+
+    fn exiftool_path(&self) -> Result<PathBuf> {
+        self.resolve_single_tool("exiftool", "exiftool", "exiftool")
+    }
+
     fn image_magick_path(&self) -> Result<PathBuf> {
         self.resolve_single_tool("magick", "imagemagick", "magick")
     }
@@ -151,7 +206,12 @@ impl ToolLocator for PortableToolLocator {
     fn libre_office_path(&self) -> Result<PathBuf> {
         let exe_name = exe_file_name("soffice");
 
-        if let Some(root) = self.tools_root() {
+        for root in self
+            .fallback_tools
+            .as_deref()
+            .into_iter()
+            .chain(self.tools_root())
+        {
             let local_path = root.join("libreoffice").join("program").join(&exe_name);
             if is_usable_executable(&local_path) {
                 return Ok(local_path);
@@ -278,7 +338,13 @@ fn find_in_system_path(file_name: &str) -> Option<PathBuf> {
     for dir in std::env::split_paths(&path_var) {
         let candidate = dir.join(file_name);
         if is_usable_executable(&candidate) {
-            return Some(candidate);
+            return match std::path::absolute(candidate) {
+                Ok(path) => Some(path),
+                Err(error) => {
+                    warn!(error=%error,"Не удалось разрешить путь инструмента из PATH");
+                    None
+                }
+            };
         }
     }
     None

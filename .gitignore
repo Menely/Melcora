@@ -3,14 +3,22 @@
 /src-tauri/target/
 /src-tauri/gen/
 **/*.rs.bk
+**/__pycache__/
+*.pyc
+*.pyo
 
 # Сборка и зависимости UI (Svelte + Vite)
 /node_modules/
 /dist/
 /.svelte-kit/
+/.vite/
+/coverage/
+*.tsbuildinfo
 
 # Секреты и окружение
 *.env
+.env.*
+!.env.example
 secrets.json
 *.local.json
 
@@ -33,19 +41,21 @@ $RECYCLE.BIN/
 /temp/
 /tmp/
 /logs/
-dist-artifact/
+*.log
+/dist-artifact/
+/docs/
 
 # Локальные файлы настроек и статистики пользователя
 settings.json
 statistics.json
 auth_data.json
 auth_data.key
+backdrop.*
 
 # Локальная конфигурация агентных навыков и тестовая папка сборки
 .agents/
 SKILL.md
-PROJECT_STATE.md
-AGENTS.md
 skills-lock.json
-Portable-Melcora/
-docs
+AGENTS.md
+PROJECT_STATE.md
+/Portable-Melcora/

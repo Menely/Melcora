@@ -42,6 +42,8 @@ pub struct AppState {
     pub tool_locator: Arc<PortableToolLocator>,
     /// Исполнитель внешних CLI-процессов с контролем дерева.
     pub process_runner: Arc<SystemProcessRunner>,
+    /// Каталог и установка доверенных пакетов инструментов.
+    pub tool_packages: Arc<crate::tools::packages::ToolPackageManager>,
     /// Индикатор прогресса в панели задач ОС.
     pub taskbar: Arc<SystemTaskbarProgress>,
     /// Сервис анализа медиафайлов через `ffprobe`.
@@ -78,11 +80,14 @@ impl AppState {
 
         let locator = Arc::new(
             PortableToolLocator::from_executable()
-                .unwrap_or_else(|_| PortableToolLocator::from_base_dir(paths.data_directory())),
+                .unwrap_or_else(|_| PortableToolLocator::from_base_dir(paths.data_directory()))
+                .with_fallback_tools_directory(paths.data_directory().join("tools")),
         );
         let tool_trait: Arc<dyn ToolLocator> = locator.clone();
 
-        let process_runner = Arc::new(SystemProcessRunner::new());
+        let process_runner = Arc::new(SystemProcessRunner::with_temp_directory(
+            paths.temp_directory().to_path_buf(),
+        ));
         let runner_trait: Arc<dyn ProcessRunner> = process_runner.clone();
 
         let taskbar = Arc::new(SystemTaskbarProgress::new());
@@ -122,7 +127,11 @@ impl AppState {
             )),
         ];
 
+        let tool_packages = Arc::new(crate::tools::packages::ToolPackageManager::new(
+            paths.data_directory().join("tools"),
+        ));
         Self {
+            tool_packages,
             paths,
             app_paths,
             settings,

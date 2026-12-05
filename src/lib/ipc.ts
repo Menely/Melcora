@@ -23,6 +23,8 @@ import type {
   ScannedFileEntry,
   StatisticsData,
   VideoFormat,
+  ToolPackagesCatalog,
+  ToolPackageProgress,
 } from "./types";
 
 export function currentWindowLabel(): string {
@@ -67,6 +69,19 @@ function cloneSettings(settings: AppSettings): AppSettings {
 let settingsBaseline: AppSettings | undefined;
 let settingsSaveTail: Promise<unknown> = Promise.resolve();
 const activeOperations = new Map<string, Set<string>>();
+let activeToolInstallId: string | null = null;
+
+/** Идентификатор отмены принадлежит только текущему запуску в этом окне. */
+async function installToolPackage(id: string): Promise<void> {
+  if (activeToolInstallId) throw new Error("В этом окне уже выполняется установка инструмента");
+  const operationId = crypto.randomUUID();
+  activeToolInstallId = operationId;
+  try {
+    await invoke<void>("install_tool_package_cmd", { id, operationId });
+  } finally {
+    if (activeToolInstallId === operationId) activeToolInstallId = null;
+  }
+}
 
 /** Связывает запрос и команды управления с одним запуском в текущем окне. */
 async function runOperation<T>(key: string, command: string, args: Record<string, unknown>): Promise<T> {
@@ -90,6 +105,17 @@ export function acceptSettingsSnapshot(settings: AppSettings): void {
 }
 
 export const api = {
+  analyzeNativeMediaInfo: (filePath: string): Promise<string> => invoke("analyze_native_media_info_cmd", { filePath }),
+  getToolPackages: (): Promise<ToolPackagesCatalog> => invoke("get_tool_packages_cmd"),
+  installToolPackage,
+  cancelToolPackage: (): Promise<boolean> => activeToolInstallId
+    ? invoke("cancel_tool_package_cmd", { operationId: activeToolInstallId }) : Promise.resolve(false),
+  onToolPackageProgress: (cb: (progress: ToolPackageProgress) => void): Promise<UnlistenFn> =>
+    listen<ToolPackageProgress>("melcora://tool-package-progress", (event) => {
+      if (event.payload.operation_id === activeToolInstallId) cb(event.payload);
+    }),
+  onToolPackagesChanged: (cb: () => void): Promise<UnlistenFn> =>
+    listen("melcora://tool-packages-changed", cb),
   getBootstrapState: async () => {
     const state = await invoke<BootstrapState>("get_bootstrap_state_cmd");
     settingsBaseline = cloneSettings(state.settings);

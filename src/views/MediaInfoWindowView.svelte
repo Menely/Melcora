@@ -8,29 +8,60 @@
   let details: MediaInfoDetails | null = $state(null);
   let loading = $state(true);
   let errorText = $state("");
-  let activeView: "summary" | "text" | "json" = $state("summary");
+  let activeView: "summary" | "text" | "json" | "native" = $state("summary");
   let copiedMsg = $state("");
+  let nativeReport = $state("");
+  let nativeError = $state("");
+  let nativeLoading = $state(false);
+  let nativeRequested = false;
+  let disposed = false;
+  let copyTimer: ReturnType<typeof setTimeout> | undefined;
 
-  onMount(async () => {
-    try {
-      details = await api.analyzeMediaInfo(filePath);
-    } catch (err) {
-      errorText = String(err);
-    } finally {
-      loading = false;
-    }
+  onMount(() => {
+    void loadSummary();
+    return () => { disposed = true; if (copyTimer) clearTimeout(copyTimer); };
   });
 
+  async function loadSummary() {
+    try {
+      const report = await api.analyzeMediaInfo(filePath);
+      if (!disposed) details = report;
+    } catch (err) {
+      if (!disposed) errorText = String(err);
+    } finally {
+      if (!disposed) loading = false;
+    }
+  }
+
+  async function loadNativeReport() {
+    activeView = "native";
+    if (nativeRequested || nativeLoading) return;
+    nativeRequested = true;
+    nativeLoading = true;
+    nativeError = "";
+    try {
+      const report = await api.analyzeNativeMediaInfo(filePath);
+      if (!disposed) nativeReport = report;
+    } catch (error) {
+      if (!disposed) nativeError = String(error);
+    } finally {
+      if (!disposed) nativeLoading = false;
+    }
+  }
+
   async function copyCurrent() {
-    if (!details) return;
     const text =
-      activeView === "json" ? details.RawJsonReport : details.FormattedTextReport;
+      activeView === "native" ? nativeReport :
+      activeView === "json" ? details?.RawJsonReport : details?.FormattedTextReport;
+    if (!text) return;
     try {
       await navigator.clipboard.writeText(text);
+      if (disposed) return;
       copiedMsg = "Скопировано";
-      setTimeout(() => (copiedMsg = ""), 1800);
+      if (copyTimer) clearTimeout(copyTimer);
+      copyTimer = setTimeout(() => (copiedMsg = ""), 1800);
     } catch {
-      copiedMsg = "Не удалось скопировать";
+      if (!disposed) copiedMsg = "Не удалось скопировать";
     }
   }
 </script>
@@ -51,17 +82,29 @@
           Текст
         </button>
         <button class="seg-btn" class:active={activeView === "json"} onclick={() => (activeView = "json")}>
-          JSON
+          JSON ffprobe
+        </button>
+        <button class="seg-btn" class:active={activeView === "native"} onclick={loadNativeReport}>
+          MediaInfo
         </button>
       </div>
-      <button class="btn" disabled={!details} onclick={copyCurrent}>
+      <button class="btn" disabled={activeView === "native" ? !nativeReport : !details} onclick={copyCurrent}>
         {copiedMsg || "Копировать отчёт"}
       </button>
     </div>
   </header>
 
   <div class="mi-body panel scroll-area">
-    {#if loading}
+    {#if activeView === "native"}
+      {#if nativeLoading}
+        <div class="mi-state" role="status">Анализ файла через MediaInfo…</div>
+      {:else if nativeError}
+        <div class="mi-state err" role="alert">{nativeError}</div>
+        <button type="button" class="btn" onclick={() => { nativeRequested = false; void loadNativeReport(); }}>Повторить анализ MediaInfo</button>
+      {:else}
+        <pre class="report-pre mono">{nativeReport}</pre>
+      {/if}
+    {:else if loading}
       <div class="mi-state">Анализ файла через ffprobe...</div>
     {:else if errorText}
       <div class="mi-state err">{errorText}</div>

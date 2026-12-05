@@ -3,6 +3,8 @@
   import BrandMark from "../components/BrandMark.svelte";
   import CustomSelect, { type SelectOption } from "../components/CustomSelect.svelte";
   import SvgIcon from "../components/SvgIcon.svelte";
+  import StoragePathsPanel from "../components/StoragePathsPanel.svelte";
+  import ToolPackagesPanel from "../components/ToolPackagesPanel.svelte";
   import { api, pickFilesDialog } from "../lib/ipc";
   import { animateList } from "../lib/motion";
   import { slidingPill } from "../lib/slidingPill";
@@ -22,12 +24,12 @@
     STANDARD_PRESETS,
     type AppThemeId,
   } from "../lib/theme/palettes";
-  import type { AppSettings, AuthPreset } from "../lib/types";
+  import type { AppSettings, AuthPreset, StorageReport } from "../lib/types";
 
   let {
     settings,
     appVersion = "0.0.1",
-    tempDir = "",
+    storage,
     osFamily = "windows",
     backdropActive = false,
     appThemeId = DEFAULT_APP_THEME,
@@ -38,7 +40,7 @@
   }: {
     settings: AppSettings;
     appVersion?: string;
-    tempDir?: string;
+    storage?: StorageReport;
     osFamily?: string;
     backdropActive?: boolean;
     appThemeId?: AppThemeId;
@@ -810,31 +812,10 @@
     </section>
 
     <div class="section-label">Портативность и хранение</div>
-    <section class="settings-card module-card">
-      <div class="row-control">
-        <div class="min-w-0">
-          <div class="row-title">Временная директория</div>
-          <div class="row-sub mono">{tempDir || "temp/ рядом с программой"}</div>
-        </div>
-        {#if tempDir}
-          <button class="btn" onclick={() => api.openPathInShell(tempDir, false)}>
-            <SvgIcon name="Folder" size={14} />
-            <span>Открыть</span>
-          </button>
-        {/if}
-      </div>
+    <StoragePathsPanel {storage} onClearTemp={handleClearTemp} />
 
-      <div class="row-control">
-        <div>
-          <div class="row-title">Очистить временные файлы</div>
-          <div class="row-sub">Удаляет остаточные профили утилит, не трогая профиль WebView2</div>
-        </div>
-        <button class="btn" onclick={handleClearTemp}>
-          <SvgIcon name="Trash" size={14} />
-          <span>Очистить temp/</span>
-        </button>
-      </div>
-    </section>
+    <div class="section-label">Внешние инструменты</div>
+    <ToolPackagesPanel />
 
     <div class="section-label">Учётные пресеты (AES-256-GCM)</div>
     <section class="settings-card module-card">
