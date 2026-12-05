@@ -1,4 +1,4 @@
-//! Портативное хранение, проверка и выдача пользовательского фонового изображения (`backdrop.*`).
+//! Portable storage, validation, and serving of custom backdrop images (`backdrop.*`).
 
 use crate::error::{MelcoraError, Result};
 use crate::portable::{AppPaths, write_atomic};
@@ -12,31 +12,31 @@ const BACKDROP_STEM: &str = "backdrop";
 const MAX_BACKDROP_BYTES: u64 = 25 * 1024 * 1024;
 const ALLOWED_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "webp", "avif", "gif", "bmp"];
 
-/// Импортирует выбранное изображение в портативный каталог данных (`backdrop.<ext>`),
-/// удаляя прежние копии, и возвращает пару `(имя_файла, data_url)`.
+/// Imports the selected image into the portable data directory (`backdrop.<ext>`),
+/// removing previous copies, and returns `(file_name, data_url)`.
 pub fn store_portable_backdrop_image(
     paths: &dyn AppPaths,
     source_path: &Path,
 ) -> Result<(String, String)> {
     let meta = fs::metadata(source_path).map_err(|err| {
         MelcoraError::InvalidInput(format!(
-            "Не удалось прочитать выбранное изображение «{}»: {err}",
+            "Failed to read selected image '{}': {err}",
             source_path.display()
         ))
     })?;
     if !meta.is_file() {
         return Err(MelcoraError::InvalidInput(
-            "Указанный путь не является файлом изображения".to_owned(),
+            "The specified path is not an image file".to_owned(),
         ));
     }
     if meta.len() == 0 {
         return Err(MelcoraError::InvalidInput(
-            "Выбранный файл изображения пуст".to_owned(),
+            "The selected image file is empty".to_owned(),
         ));
     }
     if meta.len() > MAX_BACKDROP_BYTES {
         return Err(MelcoraError::InvalidInput(
-            "Размер фонового изображения не должен превышать 25 МБ".to_owned(),
+            "Backdrop image size must not exceed 25 MB".to_owned(),
         ));
     }
 
@@ -54,7 +54,7 @@ pub fn store_portable_backdrop_image(
     Ok((file_name, data_url))
 }
 
-/// Читает сохранённое фоновое изображение по имени/пути из настроек и кодирует в `data:` URL.
+/// Reads the stored backdrop image by name/path from settings and encodes it as a `data:` URL.
 pub fn load_portable_backdrop_data_url(
     paths: &dyn AppPaths,
     stored_ref: &str,
@@ -89,7 +89,7 @@ pub fn load_portable_backdrop_data_url(
     Ok(Some(encode_data_url(mime, &bytes)))
 }
 
-/// Удаляет все портативные файлы `backdrop.*` из каталога данных приложения.
+/// Removes all portable `backdrop.*` files from the application data directory.
 pub fn remove_portable_backdrop_images(paths: &dyn AppPaths) {
     remove_other_backdrop_files(paths.data_directory(), "");
 }
@@ -117,7 +117,7 @@ fn remove_other_backdrop_files(data_dir: &Path, keep_file_name: &str) {
             warn!(
                 error = %err,
                 path = %path.display(),
-                "Не удалось удалить прежний файл фонового изображения"
+                "Failed to remove previous backdrop image file"
             );
         }
     }
@@ -138,7 +138,7 @@ fn resolve_normalized_extension(path: &Path) -> Result<String> {
         Ok(normalized)
     } else {
         Err(MelcoraError::InvalidInput(
-            "Поддерживаются только изображения PNG, JPG, WebP, AVIF, GIF и BMP".to_owned(),
+            "Only PNG, JPG, WebP, AVIF, GIF, and BMP images are supported".to_owned(),
         ))
     }
 }
@@ -156,7 +156,7 @@ fn validate_and_resolve_mime(ext: &str, bytes: &[u8]) -> Result<&'static str> {
 
     if !valid {
         return Err(MelcoraError::InvalidInput(
-            "Содержимое файла не соответствует поддерживаемому формату изображения".to_owned(),
+            "File contents do not match a supported image format".to_owned(),
         ));
     }
 
@@ -214,7 +214,7 @@ mod tests {
             assert!(loaded.is_ok_and(|opt| opt.as_deref() == Some(url.as_str())));
         }
 
-        // Замена на JPG должна удалить прежний PNG
+        // Replacing with JPG should remove the previous PNG
         let jpg_src = ext_dir.join("photo.jpeg");
         let jpg_bytes = [0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10];
         assert!(fs::write(&jpg_src, jpg_bytes).is_ok());
@@ -223,7 +223,7 @@ mod tests {
         assert!(!app_dir.join("backdrop.png").exists());
         assert!(app_dir.join("backdrop.jpg").is_file());
 
-        // Поддельный файл отклоняется без порчи текущих обоев
+        // A spoofed file is rejected without corrupting the current backdrop
         let fake_png = ext_dir.join("bad.png");
         assert!(fs::write(&fake_png, b"not-an-image").is_ok());
         assert!(store_portable_backdrop_image(&paths, &fake_png).is_err());

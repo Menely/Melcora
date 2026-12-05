@@ -1,4 +1,4 @@
-//! Tauri-команды инструмента «Экстрактор»: анализ потоков, фильтрация и извлечение.
+//! Tauri commands for the Extractor tool: stream inspection, filtering, and extraction.
 
 use crate::state::AppState;
 use crate::{
@@ -13,29 +13,29 @@ use std::sync::Arc;
 use tauri::{AppHandle, Emitter, State};
 use tracing::{error, info};
 
-/// Результат сканирования файла для дерева экстрактора.
+/// Result of scanning a file for the extractor stream tree.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProbedExtractorFile {
-    /// Построенный корневой узел дерева с найденными дорожками.
+    /// Constructed root tree node containing discovered tracks.
     pub node: ExtractorTreeNode,
-    /// Доступные значения фильтров (`Language`, `Codec`, `Title`) по категориям.
+    /// Available filter values (`Language`, `Codec`, `Title`) grouped by category.
     pub available_options: FilterRuleMap,
 }
 
-/// Правило фильтра для применения из интерфейса.
+/// Filter rule supplied from the UI.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FilterRuleInput {
-    /// Тип потока (`video`, `audio`, `subtitle`, `attachment`).
+    /// Stream type (`video`, `audio`, `subtitle`, `attachment`).
     pub track_type: String,
-    /// Свойство (`Language`, `Codec`, `Title`).
+    /// Property (`Language`, `Codec`, `Title`).
     pub property: String,
-    /// Значение правила.
+    /// Rule value.
     pub value: String,
 }
 
-/// Сканирует медиафайл через `ffprobe` и строит дерево потоков.
+/// Probes a media file using `ffprobe` and builds its stream tree.
 #[tauri::command]
 pub async fn probe_extractor_file_cmd(
     window: tauri::WebviewWindow,
@@ -50,7 +50,7 @@ pub async fn probe_extractor_file_cmd(
             .and_then(|n| n.to_str())
             .unwrap_or(&file_path)
             .to_owned();
-        info!("Анализ потоков файла «{file_name}»");
+        info!("Inspecting streams for \"{file_name}\"");
 
         let operation = state.operations.try_register_operation(&format!(
             "{}::extractor-probe:{operation_id}",
@@ -62,7 +62,7 @@ pub async fn probe_extractor_file_cmd(
             .inspect_streams(&path, token)
             .await
             .map_err(|err| {
-                error!("Ошибка чтения потоков «{file_name}»: {err}");
+                error!("Failed to read streams for \"{file_name}\": {err}");
                 err.to_string()
             })?;
 
@@ -70,7 +70,7 @@ pub async fn probe_extractor_file_cmd(
         let node = ExtractorTreeNode::from_probed_streams(path, streams);
         let available_options =
             ExtractorFilterEngine::collect_available_options(std::slice::from_ref(&node));
-        info!("Файл «{file_name}» проанализирован (дорожек: {stream_count})");
+        info!("Analyzed \"{file_name}\" (tracks: {stream_count})");
 
         Ok(ProbedExtractorFile {
             node,
@@ -80,7 +80,7 @@ pub async fn probe_extractor_file_cmd(
     .await
 }
 
-/// Применяет набор правил фильтрации и флагов видимости к дереву узлов экстрактора.
+/// Applies filter rules and visibility flags to the extractor node tree.
 #[tauri::command]
 pub fn apply_extractor_filters_cmd(
     mut nodes: Vec<ExtractorTreeNode>,
@@ -98,7 +98,7 @@ pub fn apply_extractor_filters_cmd(
     nodes
 }
 
-/// Запускает пакетное извлечение выбранных потоков.
+/// Starts batch extraction of the selected streams.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn start_extraction_cmd(
@@ -139,7 +139,7 @@ pub async fn start_extraction_cmd(
             TaskbarProgressState::Normal,
         );
 
-        info!("Старт извлечения потоков (файлов в очереди: {total_jobs})");
+        info!("Starting stream extraction (queued files: {total_jobs})");
 
         let app_for_progress = app.clone();
         let window_label = window.label().to_owned();
@@ -175,11 +175,9 @@ pub async fn start_extraction_cmd(
                         &[],
                     )
                 {
-                    tracing::warn!(
-                        "Не удалось зафиксировать ошибку извлечения в статистике: {stat_err}"
-                    );
+                    tracing::warn!("Failed to record extraction failure in statistics: {stat_err}");
                 }
-                error!("Ошибка извлечения потоков: {err}");
+                error!("Stream extraction failed: {err}");
                 Err(err.to_string())
             }
         }
@@ -258,6 +256,6 @@ fn record_extraction_stats(
         0,
         &pairs,
     ) {
-        tracing::warn!("Не удалось обновить статистику извлечения потоков: {err}");
+        tracing::warn!("Failed to update stream extraction statistics: {err}");
     }
 }

@@ -1,23 +1,23 @@
-//! Контракт манифеста Release и DTO настроек инструментов.
+//! Release manifest contract and tool settings DTOs.
 use serde::{Deserialize, Serialize};
-/// Описание опубликованного пакета в доверенном манифесте.
+/// Description of a published package in the trusted manifest.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct ToolPackage {
-    /// Идентификатор инструмента.
+    /// Tool identifier.
     pub id: String,
-    /// Целевая ОС и архитектура.
+    /// Target OS and architecture.
     pub platform: String,
-    /// Версия инструмента.
+    /// Tool version.
     pub version: String,
-    /// URL собственного Release asset.
+    /// URL of our own Release asset.
     pub url: String,
-    /// SHA-256 архива.
+    /// SHA-256 checksum of the archive.
     pub sha256: String,
-    /// Размер ZIP в байтах.
+    /// ZIP archive size in bytes.
     pub size: u64,
-    /// Обязательные файлы относительно корня инструмента.
+    /// Required files relative to the tool root.
     pub files: Vec<String>,
-    /// Идентификатор лицензии.
+    /// License identifier.
     pub license: String,
 }
 #[derive(Deserialize)]
@@ -27,55 +27,55 @@ pub(super) struct Manifest {
     pub(super) generated_at: String,
     pub(super) packages: Vec<ToolPackage>,
 }
-/// Состояние одного инструмента для настроек.
+/// Status of a single tool for settings UI.
 #[derive(Serialize)]
 pub struct ToolPackageStatus {
-    /// Идентификатор.
+    /// Identifier.
     pub id: String,
-    /// Название.
+    /// Display name.
     pub name: String,
-    /// Версия последней установки через менеджер.
+    /// Version from the last manager installation.
     pub installed_version: Option<String>,
-    /// Доступная версия для текущей платформы.
+    /// Available version for the current platform.
     pub available_version: Option<String>,
-    /// Обнаружены ли файлы инструмента.
+    /// Whether tool files are detected on disk.
     pub installed: bool,
-    /// Есть ли опубликованный пакет.
+    /// Whether a published package is available.
     pub available: bool,
-    /// Каталог инструмента.
+    /// Tool directory path.
     pub path: String,
-    /// Размер загрузки.
+    /// Download size in bytes.
     pub size: Option<u64>,
-    /// Лицензия пакета.
+    /// Package license.
     pub license: Option<String>,
 }
-/// Каталог инструментов и состояние канала обновлений.
+/// Tool catalog and update channel status.
 #[derive(Serialize)]
 pub struct ToolPackagesCatalog {
-    /// Платформа текущего процесса.
+    /// Current process platform.
     pub platform: String,
-    /// Каталог устанавливаемых инструментов.
+    /// Directory for installed tools.
     pub tools_directory: String,
-    /// Время публикации манифеста.
+    /// Manifest publication timestamp.
     pub generated_at: Option<String>,
-    /// Инструменты.
+    /// Tools.
     pub packages: Vec<ToolPackageStatus>,
-    /// Причина недоступности удалённого каталога.
+    /// Reason the remote catalog is unavailable.
     pub warning: Option<String>,
-    /// Инструмент, устанавливаемый в другом окне.
+    /// Tool currently being installed in another window.
     pub busy_id: Option<String>,
 }
-/// Прогресс установки, адресуемый вызывающему окну.
+/// Installation progress addressed to the calling window.
 #[derive(Clone, Serialize)]
 pub struct ToolPackageProgress {
-    /// Идентификатор запуска, добавляемый IPC-границей для отсеивания поздних событий.
+    /// Run identifier added at the IPC boundary to filter stale events.
     pub operation_id: String,
-    /// Идентификатор инструмента.
+    /// Tool identifier.
     pub id: String,
-    /// Этап: download, verify, install или complete.
+    /// Phase: download, verify, install, or complete.
     pub phase: String,
-    /// Полученные байты.
+    /// Bytes downloaded so far.
     pub downloaded: u64,
-    /// Размер пакета.
+    /// Total package size.
     pub total: u64,
 }

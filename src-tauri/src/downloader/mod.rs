@@ -1,5 +1,5 @@
-//! Загрузчик медиаконтента на базе `yt-dlp`: модели форматов, группировка,
-//! нормализация языков, разбор манифестов и подготовка флагов запуска.
+//! Media downloader powered by `yt-dlp`: format models, grouping,
+//! language normalization, manifest parsing, and launch flag preparation.
 
 pub mod flags;
 pub mod grouping;
@@ -35,55 +35,55 @@ fn starts_with_ignore_ascii_case(value: &str, prefix: &[u8]) -> bool {
         .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
 }
 
-/// Описание отдельного формата медиа, доступного для загрузки через yt-dlp.
+/// Description of an individual media format available for download via `yt-dlp`.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub struct VideoFormat {
-    /// Идентификатор формата yt-dlp.
+    /// `yt-dlp` format identifier.
     pub format_id: String,
-    /// Расширение контейнера (`mp4`, `webm`, `m4a` и т.д.).
+    /// Container extension (`mp4`, `webm`, `m4a`, etc.).
     pub extension: String,
-    /// Разрешение видео (или `"Audio"` для аудиодорожек).
+    /// Video resolution (or `"Audio"` for audio tracks).
     pub resolution: String,
-    /// Форматированный размер файла.
+    /// Formatted file size.
     pub file_size: String,
-    /// Видеокодек (или `"none"`).
+    /// Video codec (or `"none"`).
     pub video_codec: String,
-    /// Аудиокодек (или `"none"`).
+    /// Audio codec (or `"none"`).
     pub audio_codec: String,
-    /// Частота кадров.
+    /// Frame rate.
     pub fps: String,
-    /// Примечание yt-dlp или метка из манифеста.
+    /// `yt-dlp` format note or manifest label.
     pub note: String,
-    /// Статус аудиодорожки (`"Built-in audio"` / `"Will merge audio"`).
+    /// Audio track status (`"Built-in audio"` / `"Will merge audio"`).
     pub audio_status: String,
-    /// Динамический диапазон (`"SDR"`, `"HDR"`).
+    /// Dynamic range (`"SDR"`, `"HDR"`).
     pub hdr: String,
-    /// Форматированный битрейт.
+    /// Formatted bitrate.
     pub bitrate: String,
-    /// Код языка дорожки.
+    /// Track language code.
     pub language: String,
 }
 
-/// Группа форматов одного качества или разделитель категорий для интерфейса загрузчика.
+/// Group of formats sharing a quality level, or a category separator for the downloader UI.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub struct VideoFormatGroup {
-    /// Подпись качества или заголовок разделителя.
+    /// Quality label or separator title.
     pub quality: String,
-    /// Признак визуального разделителя вместо строки с форматами.
+    /// Whether this entry is a visual separator rather than a format row.
     pub is_separator: bool,
-    /// Доступные варианты контейнеров/кодеков в этой группе.
+    /// Available container/codec variants in this group.
     pub formats: Vec<VideoFormat>,
-    /// Индекс выбранного формата внутри `formats`.
+    /// Index of the selected format inside `formats`.
     pub selected_index: Option<usize>,
-    /// Отмечена ли группа пользователем для скачивания.
+    /// Whether this group is checked by the user for download.
     pub is_selected: bool,
 }
 
 impl VideoFormatGroup {
-    /// Группирует форматы, сортируя русские аудиодорожки первыми при `prefer_m4a`,
-    /// и выбирает формат по умолчанию (`m4a` для аудио, `mp4` для видео).
+    /// Groups formats, sorting Russian audio tracks first when `prefer_m4a` is set,
+    /// and selects the default format (`m4a` for audio, `mp4` for video).
     #[must_use]
     pub fn new(quality: impl Into<String>, formats: Vec<VideoFormat>, prefer_m4a: bool) -> Self {
         let mut sorted = formats;
@@ -117,7 +117,7 @@ impl VideoFormatGroup {
         }
     }
 
-    /// Создаёт визуальный разделитель категорий в списке форматов.
+    /// Creates a visual category separator in the format list.
     #[must_use]
     pub fn separator(title: impl Into<String>) -> Self {
         Self {
@@ -129,43 +129,43 @@ impl VideoFormatGroup {
         }
     }
 
-    /// Возвращает текущий выбранный формат группы.
+    /// Returns the currently selected format in this group.
     #[must_use]
     pub fn selected_format(&self) -> Option<&VideoFormat> {
         self.selected_index.and_then(|idx| self.formats.get(idx))
     }
 }
 
-/// Описание дорожки субтитров, доступной для загрузки через yt-dlp.
+/// Description of a subtitle track available for download via `yt-dlp`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub struct SubtitleFormat {
-    /// Код языка (`ru`, `en` и т.д.).
+    /// Language code (`ru`, `en`, etc.).
     pub language_code: String,
-    /// Отображаемое название языка/дорожки.
+    /// Display name of the language/track.
     pub name: String,
-    /// Расширение субтитров (`srt`, `vtt`, `ass`).
+    /// Subtitle file extension (`srt`, `vtt`, `ass`).
     pub ext: String,
-    /// Признак автоматически сгенерированных субтитров.
+    /// Whether the subtitles are auto-generated.
     pub is_auto_generated: bool,
 }
 
-/// Группа форматов субтитров одного языка с выбором приоритетного расширения.
+/// Group of subtitle formats for a single language with preferred extension selection.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub struct SubtitleFormatGroup {
-    /// Код языка группы.
+    /// Group language code.
     pub language_code: String,
-    /// Отсортированные варианты субтитров (сначала `srt`, затем `vtt`).
+    /// Sorted subtitle variants (`srt` first, then `vtt`).
     pub formats: Vec<SubtitleFormat>,
-    /// Индекс выбранного формата.
+    /// Index of the selected format.
     pub selected_index: Option<usize>,
-    /// Выбрана ли дорожка для загрузки.
+    /// Whether this track is selected for download.
     pub is_selected: bool,
 }
 
 impl SubtitleFormatGroup {
-    /// Создаёт группу субтитров, отдавая приоритет `srt`, затем `vtt`.
+    /// Creates a subtitle group, preferring `srt` first, then `vtt`.
     #[must_use]
     pub fn new(language_code: impl Into<String>, formats: Vec<SubtitleFormat>) -> Self {
         let mut sorted = formats;
@@ -193,48 +193,48 @@ impl SubtitleFormatGroup {
         }
     }
 
-    /// Возвращает текущий выбранный формат субтитров.
+    /// Returns the currently selected subtitle format.
     #[must_use]
     pub fn selected_format(&self) -> Option<&SubtitleFormat> {
         self.selected_index.and_then(|idx| self.formats.get(idx))
     }
 }
 
-/// Сводные метаданные ролика, полученные от yt-dlp и обогащённые по манифесту.
+/// Aggregated video metadata obtained from `yt-dlp` and enriched from manifests.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub struct VideoMetadata {
-    /// Идентификатор ролика.
+    /// Video identifier.
     pub id: String,
-    /// Заголовок ролика.
+    /// Video title.
     pub title: String,
-    /// Название канала или домен источника.
+    /// Channel name or source domain.
     pub channel: String,
-    /// Количество просмотров (строковое представление).
+    /// View count (string representation).
     pub view_count: String,
-    /// Форматированная длительность.
+    /// Formatted duration.
     pub duration: String,
-    /// URL обложки ролика.
+    /// Video thumbnail URL.
     pub thumbnail_url: String,
-    /// Доступные форматы видео и аудио.
+    /// Available video and audio formats.
     pub formats: Vec<VideoFormat>,
-    /// Доступные дорожки субтитров.
+    /// Available subtitle tracks.
     pub subtitles: Vec<SubtitleFormat>,
 }
 
-/// Прогресс загрузки медиаконтента через yt-dlp.
+/// Media download progress reported by `yt-dlp`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub struct DownloadProgress {
-    /// Процент загрузки (`0.0..=100.0`).
+    /// Download percentage (`0.0..=100.0`).
     pub percent: f64,
-    /// Скорость загрузки (например, `"4.5MiB/s"`).
+    /// Download speed (e.g., `"4.5MiB/s"`).
     pub speed: String,
-    /// Оценка оставшегося времени (например, `"00:12"` или `"--"`).
+    /// Estimated time remaining (e.g., `"00:12"` or `"--"`).
     pub eta: String,
-    /// Общий размер файла в виде строки.
+    /// Total file size as a string.
     pub total_size: String,
-    /// Исходная строка статуса yt-dlp.
+    /// Raw status line from `yt-dlp`.
     pub status_line: String,
 }
 
@@ -250,25 +250,25 @@ impl Default for DownloadProgress {
     }
 }
 
-/// Параметры загрузки медиаконтента через [`MediaDownloader`].
+/// Parameters for downloading media via [`MediaDownloader`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DownloadRequest {
-    /// Адрес страницы с видео или потокового манифеста.
+    /// URL of the video page or streaming manifest.
     pub url: String,
-    /// Каталог сохранения загруженных файлов.
+    /// Directory where downloaded files will be saved.
     pub output_directory: PathBuf,
-    /// Селектор формата для yt-dlp (`-f`), например `"bestvideo+bestaudio/best"`.
+    /// `yt-dlp` format selector (`-f`), e.g., `"bestvideo+bestaudio/best"`.
     pub format_selector: String,
-    /// Целевой формат конвертации аудио (`-x --audio-format`), если требуется.
+    /// Target audio conversion format (`-x --audio-format`), if required.
     pub audio_convert_format: Option<String>,
-    /// Дополнительные флаги yt-dlp (например, cookies или netrc).
+    /// Additional `yt-dlp` flags (e.g., cookies or netrc).
     pub extra_flags: Option<String>,
 }
 
-/// Контракт сервиса загрузки медиаконтента и получения метаданных.
+/// Contract for downloading media content and fetching video metadata.
 #[async_trait]
 pub trait MediaDownloader: Send + Sync {
-    /// Загружает медиаконтент по параметрам [`DownloadRequest`].
+    /// Downloads media content according to [`DownloadRequest`].
     async fn download(
         &self,
         request: DownloadRequest,
@@ -276,7 +276,7 @@ pub trait MediaDownloader: Send + Sync {
         cancellation_token: CancellationToken,
     ) -> Result<()>;
 
-    /// Получает метаданные о ролике и доступных форматах.
+    /// Fetches metadata about the video and its available formats.
     async fn fetch_info(
         &self,
         url: &str,

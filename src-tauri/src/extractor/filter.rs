@@ -1,5 +1,5 @@
-//! Движок правил множественного отбора и фильтрации потоков
-//! по категориям (`video`, `audio`, `subtitle`, `attachment`) и свойствам.
+//! Multi-select rule and filtering engine for streams
+//! grouped by category (`video`, `audio`, `subtitle`, `attachment`) and property.
 
 use super::formatter::normalize_language;
 use super::tree::ExtractorTreeNode;
@@ -9,10 +9,10 @@ use std::collections::BTreeMap;
 const CATEGORIES: &[&str] = &["video", "audio", "subtitle", "attachment"];
 const PROPERTIES: &[&str] = &["Language", "Codec", "Title"];
 
-/// Канонический набор доступных значений свойств фильтрации по категориям потоков.
+/// Canonical map of available filter property values grouped by stream category.
 pub type FilterRuleMap = BTreeMap<String, BTreeMap<String, BTreeMap<String, String>>>;
 
-/// Движок правил множественного выбора и фильтрации потоков по категориям и свойствам.
+/// Multi-select rule and filtering engine for streams by category and property.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExtractorFilterEngine {
     active_rules: FilterRuleMap,
@@ -25,7 +25,7 @@ impl Default for ExtractorFilterEngine {
 }
 
 impl ExtractorFilterEngine {
-    /// Создаёт движок фильтрации с пустыми правилами для всех категорий.
+    /// Creates a filter engine with empty rules for all categories.
     #[must_use]
     pub fn new() -> Self {
         Self {
@@ -33,14 +33,14 @@ impl ExtractorFilterEngine {
         }
     }
 
-    /// Создаёт пустую карту категорий (`video`, `audio`, `subtitle`, `attachment`)
-    /// и свойств (`Language`, `Codec`, `Title`).
+    /// Creates an empty map of categories (`video`, `audio`, `subtitle`, `attachment`)
+    /// and properties (`Language`, `Codec`, `Title`).
     #[must_use]
     pub fn create_category_map() -> FilterRuleMap {
         create_category_map()
     }
 
-    /// Добавляет или удаляет правило фильтрации без учёта регистра.
+    /// Adds or removes a case-insensitive filter rule.
     pub fn set_rule(
         &mut self,
         track_type: &str,
@@ -71,7 +71,7 @@ impl ExtractorFilterEngine {
         }
     }
 
-    /// Возвращает набор активных значений для категории и свойства.
+    /// Returns the active values for the given category and property.
     #[must_use]
     pub fn active_values(&self, track_type: &str, filter_property: &str) -> Vec<String> {
         let Some(cat_key) = canonical_category(track_type) else {
@@ -88,7 +88,7 @@ impl ExtractorFilterEngine {
             .unwrap_or_default()
     }
 
-    /// Возвращает количество выбранных правил для категории и свойства.
+    /// Returns the number of selected rules for the given category and property.
     #[must_use]
     pub fn selected_count(&self, track_type: &str, filter_property: &str) -> usize {
         let Some(cat_key) = canonical_category(track_type) else {
@@ -104,7 +104,7 @@ impl ExtractorFilterEngine {
             .map_or(0, BTreeMap::len)
     }
 
-    /// Проверяет, задано ли хотя бы одно правило для указанной категории потоков.
+    /// Returns whether at least one rule is active for the specified stream category.
     #[must_use]
     pub fn has_any_active_rule(&self, track_type: &str) -> bool {
         let Some(cat_key) = canonical_category(track_type) else {
@@ -116,7 +116,7 @@ impl ExtractorFilterEngine {
             .is_some_and(|props| props.values().any(|vals| !vals.is_empty()))
     }
 
-    /// Проверяет, удовлетворяет ли дорожка хотя бы одному активному правилу своей категории.
+    /// Checks whether a track matches at least one active rule in its category.
     #[must_use]
     pub fn matches(&self, node: &ExtractorTreeNode) -> bool {
         let Some(cat_key) = canonical_category(&node.track_type) else {
@@ -150,7 +150,7 @@ impl ExtractorFilterEngine {
         false
     }
 
-    /// Удаляет правила, значения которых больше не встречаются в текущем дереве файлов.
+    /// Removes rules whose values no longer appear in the current file tree.
     pub fn prune_obsolete_rules(&mut self, current_available: &FilterRuleMap) {
         for (category, cat_rules) in &mut self.active_rules {
             let Some(cat_available) = current_available.get(category) else {
@@ -175,7 +175,7 @@ impl ExtractorFilterEngine {
         }
     }
 
-    /// Очищает все активные правила фильтрации.
+    /// Clears all active filter rules.
     pub fn clear_all(&mut self) {
         for props in self.active_rules.values_mut() {
             for vals in props.values_mut() {
@@ -184,7 +184,7 @@ impl ExtractorFilterEngine {
         }
     }
 
-    /// Применяет глобальную видимость типов потоков и активные правила фильтра к дереву файлов.
+    /// Applies global stream-type visibility and active filter rules to the file tree.
     pub fn apply_to_tree(
         &self,
         files: &mut [ExtractorTreeNode],
@@ -216,7 +216,7 @@ impl ExtractorFilterEngine {
         }
     }
 
-    /// Собирает доступные значения свойств (`Language`, `Codec`, `Title`) по всем узлам файлов.
+    /// Collects available property values (`Language`, `Codec`, `Title`) across all file nodes.
     #[must_use]
     pub fn collect_available_options(files: &[ExtractorTreeNode]) -> FilterRuleMap {
         let mut available = create_category_map();
@@ -234,7 +234,7 @@ impl ExtractorFilterEngine {
     }
 }
 
-/// Собирает уникальные значения языка, кодека и заголовка одной дорожки.
+/// Collects unique language, codec, and title values from a single track.
 pub fn collect_track_options(
     track_node: &ExtractorTreeNode,
     buckets: &mut BTreeMap<String, BTreeMap<String, String>>,

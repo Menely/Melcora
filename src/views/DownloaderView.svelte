@@ -7,6 +7,7 @@
   import ToolLogsPanel from "../components/ToolLogsPanel.svelte";
   import { slidingPill } from "../lib/slidingPill";
   import { api, events, pickDirectoryDialog, subscribeSafe } from "../lib/ipc";
+  import { t } from "../lib/i18n/index.svelte";
   import type {
     AppSettings,
     AuthPreset,
@@ -84,7 +85,30 @@
   let speedText = $state("--");
   let etaText = $state("--");
   let sizeSummary = $state("--");
-  let statusText = $state("Готов к анализу");
+  let statusKind = $state<
+    "ready" | "analyzing" | "formatsReady" | "starting" | "downloading" | "done" | "authSaved" | "custom"
+  >("ready");
+  let statusCustom = $state("");
+  let statusText = $derived.by(() => {
+    switch (statusKind) {
+      case "ready":
+        return t("downloader.readyToAnalyze");
+      case "analyzing":
+        return t("downloader.analyzingUrl");
+      case "formatsReady":
+        return t("downloader.formatsReady");
+      case "starting":
+        return t("downloader.startingDownload");
+      case "downloading":
+        return t("downloader.downloading");
+      case "done":
+        return t("downloader.downloadDone");
+      case "authSaved":
+        return t("downloader.authPresetSaved");
+      case "custom":
+        return statusCustom;
+    }
+  });
 
   function buildDownloaderSettings(): AppSettings {
     return {
@@ -142,7 +166,7 @@
     autoSaveTimer = setTimeout(() => {
       autoSaveTimer = null;
       lastSavedSig = sig;
-      api.saveSettings(next).then(([saved]) => onSettingsChanged(saved)).catch((err) => { statusText = `Не удалось сохранить настройки: ${String(err)}`; lastSavedSig = ""; });
+      api.saveSettings(next).then(([saved]) => onSettingsChanged(saved)).catch((err) => { statusCustom = t("converter.saveSettingsError", { error: String(err) }); statusKind = "custom"; lastSavedSig = ""; });
     }, 250);
   });
 
@@ -157,7 +181,12 @@
       progressPercent = report.Percent;
       speedText = report.Speed || "--";
       etaText = report.Eta || "--";
-      statusText = report.StatusLine || "Загрузка...";
+      if (report.StatusLine) {
+        statusCustom = report.StatusLine;
+        statusKind = "custom";
+      } else {
+        statusKind = "downloading";
+      }
       api
         .formatDownloadSummary(report.Percent, report.TotalSize, currentVideoFormat(), currentAudioFormat())
         .then(([summary]) => {
@@ -200,22 +229,22 @@
   }
 
   let selectedVideoSummary = $derived.by(() => {
-    if (downloadTypeIndex === 1) return "Отключено";
+    if (downloadTypeIndex === 1) return t("downloader.disabled");
     const vf = currentVideoFormat();
-    if (!vf) return "Не выбрано";
+    if (!vf) return t("downloader.notSelected");
     return `${vf.Resolution} • ${vf.Extension.toUpperCase()}`;
   });
 
   let selectedAudioSummary = $derived.by(() => {
     const af = currentAudioFormat();
-    if (!af) return "Не выбрано";
+    if (!af) return t("downloader.notSelected");
     return af.AudioStatus || `${af.Extension.toUpperCase()} ${af.Language}`.trim();
   });
 
   let selectedSubSummary = $derived.by(() => {
-    if (downloadTypeIndex !== 2) return "Нет";
+    if (downloadTypeIndex !== 2) return t("common.none");
     const sf = currentSubtitleFormat();
-    return sf ? `${sf.LanguageCode.toUpperCase()} (${sf.Ext})` : "Не выбрано";
+    return sf ? `${sf.LanguageCode.toUpperCase()} (${sf.Ext})` : t("downloader.notSelected");
   });
 
   async function persistDownloaderSettings() {
@@ -229,7 +258,7 @@
       const [saved] = await api.saveSettings(updated);
       onSettingsChanged(saved);
     } catch {
-      // сохранение настроек не блокируем работой
+      // Do not block download operations if saving preferences fails
     }
   }
 
@@ -238,7 +267,7 @@
       const clip = (await navigator.clipboard.readText()).trim();
       if (clip) handleUrlInput(clip);
     } catch {
-      // буфер обмена недоступен
+      // Clipboard may be unavailable
     }
   }
 
@@ -252,7 +281,7 @@
     if (!trimmed || isAnalyzing || isDownloading) return;
     isAnalyzing = true;
     progressPercent = 0;
-    statusText = "Анализ ссылки через yt-dlp...";
+    statusKind = "analyzing";
     try {
       const payload = await api.analyzeDownloadUrl(
         trimmed,
@@ -273,9 +302,10 @@
       selectedSubGroupIdx = payload.grouped.DefaultSubtitleIndex ?? 0;
       selectedSubFormatIdx =
         payload.grouped.SubtitleGroups[selectedSubGroupIdx]?.SelectedIndex ?? 0;
-      statusText = "Форматы получены";
+      statusKind = "formatsReady";
     } catch (err) {
-      statusText = `Ошибка анализа: ${String(err)}`;
+      statusCustom = t("downloader.analyzeError", { error: String(err) });
+      statusKind = "custom";
     } finally {
       isAnalyzing = false;
     }
@@ -294,7 +324,7 @@
     await persistDownloaderSettings();
     isDownloading = true;
     progressPercent = 0;
-    statusText = "Запуск загрузки...";
+    statusKind = "starting";
     const vf = currentVideoFormat();
     const sub = currentSubtitleFormat();
 
@@ -315,9 +345,10 @@
         selectedBrowserIndex,
       });
       progressPercent = 100;
-      statusText = "Загрузка завершена";
+      statusKind = "done";
     } catch (err) {
-      statusText = `Ошибка загрузки: ${String(err)}`;
+      statusCustom = t("downloader.downloadError", { error: String(err) });
+      statusKind = "custom";
     } finally {
       isDownloading = false;
     }
@@ -346,25 +377,25 @@
     newAuthLogin = "";
     newAuthPassword = "";
     await api.saveAuthState({ presets: authPresets, selectedIndex: selectedAuthIdx });
-    statusText = "Шаблон авторизации сохранён";
+    statusKind = "authSaved";
   }
 </script>
 
 <div class="tool-grid">
-  <!-- ===== ЛЕВАЯ КОЛОНКА (65%) ===== -->
+  <!-- ===== LEFT COLUMN (65%) ===== -->
   <section class="left-col">
     <header class="col-header">
-      <h2>Загрузчик</h2>
+      <h2>{t("downloader.title")}</h2>
     </header>
 
-    <!-- Блок превью видео -->
+    <!-- Video preview card -->
     {#if metadata}
       <div class="preview-card drop-surface">
         {#if metadata.ThumbnailUrl}
           <img class="thumb" src={metadata.ThumbnailUrl} alt={metadata.Title} />
         {/if}
         <div class="preview-info">
-          <div class="preview-title" title={metadata.Title || "Без названия"}>{metadata.Title || "Без названия"}</div>
+          <div class="preview-title" title={metadata.Title || t("downloader.untitled")}>{metadata.Title || t("downloader.untitled")}</div>
           <div class="preview-channel" title={metadata.Channel}>{metadata.Channel}</div>
           <div class="preview-meta">
             {#if metadata.ViewCount}<span>{metadata.ViewCount}</span>{/if}
@@ -375,11 +406,11 @@
     {:else}
       <div class="preview-empty drop-surface">
         <span class="preview-ico"><SvgIcon name="Link" size={28} /></span>
-        <span class="preview-empty-text">Ожидание ссылки на медиа (YouTube, HLS, DASH)</span>
+        <span class="preview-empty-text">{t("downloader.emptyPreview")}</span>
       </div>
     {/if}
 
-    <!-- Таблица форматов -->
+    <!-- Format selector table -->
     <div class="formats-host">
       <FormatSelectors
         {grouped}
@@ -393,15 +424,15 @@
       />
     </div>
 
-    <!-- Нижняя карточка управления загрузкой -->
+    <!-- Bottom download control card -->
     <div class="bottom-card panel">
       <div class="input-line">
         <input
           class="field flex-1"
-          aria-label="Ссылка на видео или аудио"
+          aria-label={t("downloader.urlAria")}
           value={url}
           disabled={isAnalyzing || isDownloading}
-          placeholder="Вставьте ссылку на видео или аудио..."
+          placeholder={t("downloader.urlPlaceholder")}
           oninput={(e) => handleUrlInput(e.currentTarget.value)}
           onkeydown={(e) => {
             if (e.key === "Enter") {
@@ -413,8 +444,8 @@
         <button
           type="button"
           class="btn btn-icon"
-          title="Вставить URL из буфера"
-          aria-label="Вставить URL из буфера обмена"
+          title={t("downloader.pasteTitle")}
+          aria-label={t("downloader.pasteAria")}
           disabled={isAnalyzing || isDownloading}
           onclick={pasteUrl}
         >
@@ -426,7 +457,7 @@
             class="btn btn-danger action-w"
             onclick={() => api.cancelOperation(isAnalyzing ? "downloader-analyze" : "downloader")}
           >
-            Отмена
+            {t("common.cancel")}
           </button>
         {:else if isAnalyzedForCurrentUrl}
           <button
@@ -434,7 +465,7 @@
             disabled={!outputDirectory.trim()}
             onclick={startDownload}
           >
-            Скачать
+            {t("downloader.download")}
           </button>
         {:else}
           <button
@@ -442,7 +473,7 @@
             disabled={!url.trim()}
             onclick={analyze}
           >
-            Анализировать
+            {t("downloader.analyze")}
           </button>
         {/if}
       </div>
@@ -450,8 +481,8 @@
       <div class="input-line">
         <PathProgressField
           bind:value={outputDirectory}
-          placeholder="Выберите папку для сохранения загрузки..."
-          ariaLabel="Папка для сохранения загрузки"
+          placeholder={t("downloader.outDirPlaceholder")}
+          ariaLabel={t("downloader.outDirAria")}
           disabled={isDownloading}
           active={isDownloading || isAnalyzing}
           indeterminate={isAnalyzing}
@@ -461,43 +492,43 @@
         <button
           type="button"
           class="btn btn-icon"
-          title="Открыть папку"
-          aria-label="Открыть папку сохранения"
+          title={t("downloader.openOutDirTitle")}
+          aria-label={t("downloader.openOutDirAria")}
           disabled={!outputDirectory.trim()}
           onclick={() => api.openPathInShell(outputDirectory.trim(), false)}
         >
           <SvgIcon name="Folder" size={14} />
         </button>
-        <button class="btn action-w" disabled={isDownloading} onclick={pickOutDir}>Обзор...</button>
+        <button class="btn action-w" disabled={isDownloading} onclick={pickOutDir}>{t("common.browse")}</button>
       </div>
     </div>
   </section>
 
-  <!-- ===== ПРАВАЯ КОЛОНКА (35%) ===== -->
+  <!-- ===== RIGHT COLUMN (35%) ===== -->
   <aside class="right-col">
     <header class="col-header">
-      <h2>Настройки</h2>
+      <h2>{t("downloader.settingsTitle")}</h2>
     </header>
 
     <div class="settings-panel panel scroll-area">
-      <!-- Блок 1: Режим скачивания -->
+      <!-- Section 1: Download mode -->
       <div class="cfg-group">
         <div class="cfg-row">
-          <span class="cfg-bold">Режим скачивания</span>
+          <span class="cfg-bold">{t("downloader.modeTitle")}</span>
           <select
             class="field cfg-select"
             bind:value={downloadTypeIndex}
             onchange={persistDownloaderSettings}
           >
-            <option value={0}>Видео</option>
-            <option value={1}>Только аудио</option>
-            <option value={2}>Видео + сабы</option>
+            <option value={0}>{t("downloader.modeVideo")}</option>
+            <option value={1}>{t("downloader.modeAudioOnly")}</option>
+            <option value={2}>{t("downloader.modeVideoSubs")}</option>
           </select>
         </div>
 
         {#if downloadTypeIndex === 1}
           <div class="cfg-row">
-            <span>Аудиоформат</span>
+            <span>{t("downloader.audioFormat")}</span>
             <select
               class="field cfg-select"
               bind:value={audioFormatIndex}
@@ -512,7 +543,7 @@
 
         {#if downloadTypeIndex === 2}
           <div class="cfg-row">
-            <span>Запаковать в MKV</span>
+            <span>{t("downloader.packSubsMkv")}</span>
             <label class="switch">
               <input type="checkbox" bind:checked={packSubsIntoMkv} />
               <span class="switch-track"></span>
@@ -521,10 +552,10 @@
         {/if}
       </div>
 
-      <!-- Блок 2: Авторизация -->
+      <!-- Section 2: Authorization -->
       <div class="cfg-group">
         <div class="cfg-row">
-          <span class="cfg-bold">Авторизация</span>
+          <span class="cfg-bold">{t("downloader.authTitle")}</span>
           <label class="switch">
             <input type="checkbox" bind:checked={isAuthEnabled} onchange={persistDownloaderSettings} />
             <span class="switch-track"></span>
@@ -534,12 +565,12 @@
         {#if isAuthEnabled}
           <select
             class="field"
-            aria-label="Выбор сохранённого шаблона авторизации"
+            aria-label={t("downloader.authSelectAria")}
             value={selectedAuthIdx}
             onchange={(e) => selectAuthPreset(Number(e.currentTarget.value))}
           >
             {#if authPresets.length === 0}
-              <option value={-1}>Нет сохранённых шаблонов</option>
+              <option value={-1}>{t("downloader.authNone")}</option>
             {:else}
               {#each authPresets as preset, idx (`${preset.Name}-${idx}`)}
                 <option value={idx}>{preset.Name} ({preset.Url})</option>
@@ -547,27 +578,27 @@
             {/if}
           </select>
 
-          <div class="sub-caption">Добавить новый шаблон:</div>
-          <input class="field" aria-label="URL сайта для нового шаблона" bind:value={newAuthUrl} placeholder="Ссылка на сайт (URL)" />
-          <input class="field" aria-label="Название нового шаблона" bind:value={newAuthName} placeholder="Название шаблона" />
-          <input class="field" aria-label="Логин или E-mail" bind:value={newAuthLogin} placeholder="Логин / E-mail" />
-          <input class="field" type="password" aria-label="Пароль для шаблона" bind:value={newAuthPassword} placeholder="Пароль" />
+          <div class="sub-caption">{t("downloader.authAddCaption")}</div>
+          <input class="field" aria-label={t("downloader.authUrlAria")} bind:value={newAuthUrl} placeholder={t("downloader.authUrlPlaceholder")} />
+          <input class="field" aria-label={t("downloader.authNameAria")} bind:value={newAuthName} placeholder={t("downloader.authNamePlaceholder")} />
+          <input class="field" aria-label={t("downloader.authLoginAria")} bind:value={newAuthLogin} placeholder={t("downloader.authLoginPlaceholder")} />
+          <input class="field" type="password" aria-label={t("downloader.authPasswordAria")} bind:value={newAuthPassword} placeholder={t("downloader.authPasswordPlaceholder")} />
           <button
             class="btn btn-primary align-end"
             disabled={!newAuthName.trim() || !newAuthUrl.trim()}
             onclick={saveNewPreset}
           >
-            Сохранить шаблон
+            {t("downloader.authSave")}
           </button>
         {/if}
       </div>
 
-      <!-- Блок 3: Метаданные и Cookies -->
+      <!-- Section 3: Metadata and Cookies -->
       <div class="cfg-group">
-        <div class="cfg-bold">Метаданные и Cookies</div>
+        <div class="cfg-bold">{t("downloader.metaCookiesTitle")}</div>
 
         <div class="cfg-row">
-          <span>Встроить метаданные и обложку</span>
+          <span>{t("downloader.embedMeta")}</span>
           <label class="switch">
             <input type="checkbox" bind:checked={embedMetadata} onchange={persistDownloaderSettings} />
             <span class="switch-track"></span>
@@ -575,7 +606,7 @@
         </div>
 
         <div class="cfg-row">
-          <span>Использовать Cookies (18+, Подписки)</span>
+          <span>{t("downloader.useCookies")}</span>
           <label class="switch">
             <input
               type="checkbox"
@@ -588,7 +619,7 @@
 
         {#if useBrowserCookies}
           <div class="cfg-row">
-            <span>Браузер для Cookies</span>
+            <span>{t("downloader.cookiesBrowser")}</span>
             <select
               class="field cfg-select"
               bind:value={selectedBrowserIndex}
@@ -603,7 +634,7 @@
       </div>
     </div>
 
-    <!-- Нижний инфо-блок, выровненный по высоте с левой нижней карточкой -->
+    <!-- Bottom info card aligned in height with the left bottom card -->
     <div class="bottom-card panel">
       <div class="bottom-head">
         <div class="info-status" title={statusText}>{statusText}</div>
@@ -614,7 +645,7 @@
             onclick={() => (infoTab = "info")}
           >
             <SvgIcon name="Info" size={12} />
-            <span>Информация</span>
+            <span>{t("downloader.tabInfo")}</span>
           </button>
           <button
             class="seg-btn"
@@ -622,7 +653,7 @@
             onclick={() => (infoTab = "logs")}
           >
             <SvgIcon name="Logs" size={12} />
-            <span>Логи</span>
+            <span>{t("downloader.tabLogs")}</span>
           </button>
         </div>
       </div>
@@ -632,14 +663,14 @@
           {#if infoTab === "info"}
             <div class="info-grid">
               <div class="info-col">
-                <div class="info-kv"><span>Видео:</span><strong>{selectedVideoSummary}</strong></div>
-                <div class="info-kv"><span>Аудио:</span><strong>{selectedAudioSummary}</strong></div>
-                <div class="info-kv"><span>Сабы:</span><strong>{selectedSubSummary}</strong></div>
+                <div class="info-kv"><span>{t("downloader.kvVideo")}</span><strong>{selectedVideoSummary}</strong></div>
+                <div class="info-kv"><span>{t("downloader.kvAudio")}</span><strong>{selectedAudioSummary}</strong></div>
+                <div class="info-kv"><span>{t("downloader.kvSubs")}</span><strong>{selectedSubSummary}</strong></div>
               </div>
               <div class="info-col">
-                <div class="info-kv"><span>Скорость:</span><strong class="tabular">{speedText}</strong></div>
-                <div class="info-kv"><span>Время:</span><strong class="tabular">{etaText}</strong></div>
-                <div class="info-kv"><span>Объём:</span><strong class="tabular">{sizeSummary}</strong></div>
+                <div class="info-kv"><span>{t("downloader.kvSpeed")}</span><strong class="tabular">{speedText}</strong></div>
+                <div class="info-kv"><span>{t("downloader.kvEta")}</span><strong class="tabular">{etaText}</strong></div>
+                <div class="info-kv"><span>{t("downloader.kvSize")}</span><strong class="tabular">{sizeSummary}</strong></div>
               </div>
             </div>
           {:else}
@@ -650,7 +681,7 @@
                 compact={true}
                 showToolbar={false}
                 levelFilter="EVENTS"
-                emptyText="Логи анализа и загрузки появятся здесь."
+                emptyText={t("downloader.logsEmpty")}
               />
             </div>
           {/if}

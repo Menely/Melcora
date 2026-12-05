@@ -1,4 +1,4 @@
-//! Глубокий анализ структуры медиафайла средствами `ffprobe`.
+//! Deep media file structure analysis using `ffprobe`.
 
 use crate::ffmpeg::parser::{json_f64, json_i64, json_str, json_tag};
 use crate::portable::output_path::ensure_rooted;
@@ -17,9 +17,9 @@ use tokio_util::sync::CancellationToken;
 use tracing::{error, info, warn};
 
 const ANALYZE_TIMEOUT: Duration = Duration::from_secs(120);
-const SIZE_UNITS: &[&str] = &["Б", "КБ", "МБ", "ГБ", "ТБ", "ПБ"];
+const SIZE_UNITS: &[&str] = &["B", "KB", "MB", "GB", "TB", "PB"];
 
-/// Реализация [`MediaProbe`] поверх `ffprobe`.
+/// [`MediaProbe`] implementation backed by `ffprobe`.
 pub struct FfprobeMediaProbe {
     tool_locator: Arc<dyn ToolLocator>,
     process_runner: Arc<dyn ProcessRunner>,
@@ -32,7 +32,7 @@ impl std::fmt::Debug for FfprobeMediaProbe {
 }
 
 impl FfprobeMediaProbe {
-    /// Создаёт новый сервис детального анализа медиафайлов.
+    /// Creates a new detailed media file analysis service.
     #[must_use]
     pub fn new(tool_locator: Arc<dyn ToolLocator>, process_runner: Arc<dyn ProcessRunner>) -> Self {
         Self {
@@ -55,7 +55,7 @@ impl MediaProbe for FfprobeMediaProbe {
             });
         }
 
-        info!(path = %file_path.display(), "Запуск детального анализа MediaInfo");
+        info!(path = %file_path.display(), "Starting detailed MediaInfo analysis");
         let ffprobe_path = self.tool_locator.ffprobe_path()?;
 
         let mut req = ProcessRequest::new(
@@ -78,7 +78,7 @@ impl MediaProbe for FfprobeMediaProbe {
             .run_structured(req, cancellation_token)
             .await
             .map_err(|err| {
-                error!(error = %err, path = %file_path.display(), "Ошибка запуска ffprobe");
+                error!(error = %err, path = %file_path.display(), "Failed to run ffprobe");
                 err
             })?;
 
@@ -87,7 +87,7 @@ impl MediaProbe for FfprobeMediaProbe {
                 executable: "ffprobe".to_owned(),
                 exit_code: Some(result.exit_code),
                 message: format!(
-                    "Не удалось проанализировать файл средствами ffprobe. Код возврата: {}.",
+                    "Failed to analyze file with ffprobe. Exit code: {}.",
                     result.exit_code
                 ),
             });
@@ -98,17 +98,17 @@ impl MediaProbe for FfprobeMediaProbe {
     }
 }
 
-/// Чистый разбор JSON-отчёта `ffprobe` в структуру [`MediaInfoDetails`].
+/// Pure function that parses an `ffprobe` JSON report into [`MediaInfoDetails`].
 pub fn parse_ffprobe_report(
     file_path: &Path,
     file_size_bytes: u64,
     json_output: &str,
 ) -> Result<MediaInfoDetails> {
     let root: Value = serde_json::from_str(json_output).map_err(|err| {
-        warn!(error = %err, "Отчёт ffprobe содержит некорректный JSON");
+        warn!(error = %err, "ffprobe report contains invalid JSON");
         MelcoraError::ParseError {
             context: "ffprobe".to_owned(),
-            message: format!("Некорректный JSON-отчёт: {err}"),
+            message: format!("Invalid JSON report: {err}"),
         }
     })?;
 
@@ -175,9 +175,9 @@ pub fn parse_ffprobe_report(
 fn read_format_summary(root: &Value) -> (String, String, String) {
     let Some(format) = root.get("format") else {
         return (
-            "Неизвестно".to_owned(),
+            "Unknown".to_owned(),
             "00:00:00".to_owned(),
-            "Неизвестно".to_owned(),
+            "Unknown".to_owned(),
         );
     };
 
@@ -185,7 +185,7 @@ fn read_format_summary(root: &Value) -> (String, String, String) {
     let format_name = if long_name.is_empty() {
         let short = json_str(format, "format_name");
         if short.is_empty() {
-            "Неизвестно".to_owned()
+            "Unknown".to_owned()
         } else {
             short.to_owned()
         }
@@ -199,7 +199,7 @@ fn read_format_summary(root: &Value) -> (String, String, String) {
 
     let overall_bitrate_formatted = json_f64(format, "bit_rate")
         .filter(|b| b.is_finite() && *b > 0.0)
-        .map_or_else(|| "Неизвестно".to_owned(), format_bitrate_value);
+        .map_or_else(|| "Unknown".to_owned(), format_bitrate_value);
 
     (format_name, duration_formatted, overall_bitrate_formatted)
 }
@@ -210,7 +210,7 @@ fn read_video_stream(stream: &Value) -> MediaInfoVideoStream {
     let resolution = if width > 0 && height > 0 {
         format!("{width}x{height}")
     } else {
-        "Неизвестно".to_owned()
+        "Unknown".to_owned()
     };
 
     MediaInfoVideoStream {
@@ -232,7 +232,7 @@ fn read_video_stream(stream: &Value) -> MediaInfoVideoStream {
 fn read_audio_stream(stream: &Value) -> MediaInfoAudioStream {
     let sample_rate = json_i64(stream, "sample_rate").unwrap_or(0);
     let sample_rate_formatted = if sample_rate > 0 {
-        format!("{sample_rate} Гц")
+        format!("{sample_rate} Hz")
     } else {
         "—".to_owned()
     };
@@ -257,7 +257,7 @@ fn detect_dynamic_range(stream: &Value) -> String {
     let transfer = json_str(stream, "color_transfer");
     let primaries = json_str(stream, "color_primaries");
 
-    // HLG определяется первым, чтобы bt2020 + arib-std-b67 не уходил в HDR10.
+    // Check HLG first so bt2020 + arib-std-b67 is not misclassified as HDR10.
     if contains_ignore_ascii_case(transfer, "arib-std-b67") {
         "HLG".to_owned()
     } else if contains_ignore_ascii_case(transfer, "smpte2084")
@@ -281,17 +281,17 @@ fn contains_ignore_ascii_case(haystack: &str, needle: &str) -> bool {
 
 fn parse_fps(rate: &str) -> String {
     let Some((num_str, den_str)) = rate.split_once('/') else {
-        return "Неизвестно".to_owned();
+        return "Unknown".to_owned();
     };
 
     let Ok(num) = num_str.trim().parse::<f64>() else {
-        return "Неизвестно".to_owned();
+        return "Unknown".to_owned();
     };
     let Ok(den) = den_str.trim().parse::<f64>() else {
-        return "Неизвестно".to_owned();
+        return "Unknown".to_owned();
     };
     if den <= 0.0 {
-        return "Неизвестно".to_owned();
+        return "Unknown".to_owned();
     }
 
     let fps = ((num / den) * 100.0).round() / 100.0;
@@ -301,27 +301,27 @@ fn parse_fps(rate: &str) -> String {
 fn format_opt_bitrate(bits_per_sec: Option<f64>) -> String {
     bits_per_sec
         .filter(|b| b.is_finite() && *b > 0.0)
-        .map_or_else(|| "Неизвестно".to_owned(), format_bitrate_value)
+        .map_or_else(|| "Unknown".to_owned(), format_bitrate_value)
 }
 
 fn format_bitrate_value(bits_per_sec: f64) -> String {
-    format!("{:.0} кб/с", (bits_per_sec / 1000.0).round())
+    format!("{:.0} kbps", (bits_per_sec / 1000.0).round())
 }
 
 fn format_channels(channels: i64) -> String {
     match channels {
-        1 => "1.0 (Моно)".to_owned(),
-        2 => "2.0 (Стерео)".to_owned(),
-        6 => "5.1 (Объёмный)".to_owned(),
-        8 => "7.1 (Объёмный)".to_owned(),
+        1 => "1.0 (Mono)".to_owned(),
+        2 => "2.0 (Stereo)".to_owned(),
+        6 => "5.1 (Surround)".to_owned(),
+        8 => "7.1 (Surround)".to_owned(),
         0 => "—".to_owned(),
-        n => format!("{n} каналов"),
+        n => format!("{n} channels"),
     }
 }
 
 fn format_file_size(bytes: u64) -> String {
     if bytes == 0 {
-        return "0 Б".to_owned();
+        return "0 B".to_owned();
     }
 
     let mut value = bytes as f64;
@@ -367,19 +367,19 @@ fn build_text_report(
     subtitle_streams: &[MediaInfoSubtitleStream],
 ) -> String {
     let mut sb = String::new();
-    let _ = writeln!(sb, "=== MediaInfo отчёт: {file_name} ===");
-    let _ = writeln!(sb, "Размер файла: {file_size}");
-    let _ = writeln!(sb, "Контейнер: {format_name}");
-    let _ = writeln!(sb, "Длительность: {duration}");
-    let _ = writeln!(sb, "Общий битрейт: {overall_bitrate}");
+    let _ = writeln!(sb, "=== MediaInfo Report: {file_name} ===");
+    let _ = writeln!(sb, "File size: {file_size}");
+    let _ = writeln!(sb, "Container: {format_name}");
+    let _ = writeln!(sb, "Duration: {duration}");
+    let _ = writeln!(sb, "Overall bitrate: {overall_bitrate}");
     sb.push('\n');
 
     if !video_streams.is_empty() {
-        sb.push_str("--- Видеопотоки ---\n");
+        sb.push_str("--- Video streams ---\n");
         for v in video_streams {
             let _ = writeln!(
                 sb,
-                "[#0:{}] {} ({}) | Разрешение: {} | {} | Битрейт: {} | Цвет: {} ({})",
+                "[#0:{}] {} ({}) | Resolution: {} | {} | Bitrate: {} | Color: {} ({})",
                 v.index,
                 v.codec.to_ascii_uppercase(),
                 v.codec_long_name,
@@ -394,11 +394,11 @@ fn build_text_report(
     }
 
     if !audio_streams.is_empty() {
-        sb.push_str("--- Аудиодорожки ---\n");
+        sb.push_str("--- Audio tracks ---\n");
         for a in audio_streams {
             let _ = writeln!(
                 sb,
-                "[#0:{}] {} | Каналы: {} | Дискретизация: {} | Битрейт: {} | Язык: {} | {}",
+                "[#0:{}] {} | Channels: {} | Sample rate: {} | Bitrate: {} | Language: {} | {}",
                 a.index,
                 a.codec.to_ascii_uppercase(),
                 a.channels_formatted,
@@ -412,11 +412,11 @@ fn build_text_report(
     }
 
     if !subtitle_streams.is_empty() {
-        sb.push_str("--- Субтитры ---\n");
+        sb.push_str("--- Subtitles ---\n");
         for s in subtitle_streams {
             let _ = writeln!(
                 sb,
-                "[#0:{}] {} | Язык: {} | {}",
+                "[#0:{}] {} | Language: {} | {}",
                 s.index,
                 s.codec.to_ascii_uppercase(),
                 s.language,

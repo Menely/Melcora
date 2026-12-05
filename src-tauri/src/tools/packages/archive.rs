@@ -1,4 +1,4 @@
-//! Проверка и распаковка ограниченного формата ZIP_STORED из доверенного канала.
+//! Validation and extraction of the restricted ZIP_STORED format from a trusted channel.
 use std::{
     collections::HashSet,
     fs::{self, File, OpenOptions},
@@ -18,14 +18,14 @@ fn u32_at(bytes: &[u8], offset: usize) -> u32 {
     ])
 }
 
-/// Допускает только однозначные относительные пути на всех поддерживаемых ОС.
+/// Permits only unambiguous relative paths across all supported OSes.
 pub(super) fn validate_path(name: &str) -> Result<(), String> {
     if name.is_empty()
         || name.len() > 1024
         || name.contains(['\\', ':', '\0'])
         || name.starts_with('/')
     {
-        return Err("Недопустимый путь в пакете".to_owned());
+        return Err("Invalid path in package".to_owned());
     }
     for component in name.trim_end_matches('/').split('/') {
         let stem = component
@@ -47,20 +47,20 @@ pub(super) fn validate_path(name: &str) -> Result<(), String> {
             ]
             .contains(&stem.as_str())
         {
-            return Err("Неоднозначный или небезопасный путь в пакете".to_owned());
+            return Err("Ambiguous or unsafe path in package".to_owned());
         }
     }
     Ok(())
 }
 
-/// Извлекает только обычные файлы; ссылки и атрибуты архива не применяются.
+/// Extracts regular files only; symlinks and archive attributes are ignored.
 pub(super) fn unpack(
     archive: &Path,
     destination: &Path,
     required: &[String],
 ) -> Result<(), String> {
     unpack_inner(archive, destination, required)
-        .map_err(|error| format!("Не удалось распаковать пакет: {error}"))
+        .map_err(|error| format!("Failed to unpack package: {error}"))
 }
 fn unpack_inner(
     archive: &Path,
@@ -70,7 +70,7 @@ fn unpack_inner(
     let mut source = File::open(archive)?;
     let length = source.metadata()?.len();
     if !(22..2 * 1024 * 1024 * 1024).contains(&length) {
-        return Err("Недопустимый размер ZIP".into());
+        return Err("Invalid ZIP size".into());
     }
     source.seek(SeekFrom::End(-22))?;
     let mut end = [0; 22];
@@ -81,11 +81,11 @@ fn unpack_inner(
         || u16_at(&end, 20) != 0
         || u16_at(&end, 8) != u16_at(&end, 10)
     {
-        return Err("Неподдерживаемая структура ZIP".into());
+        return Err("Unsupported ZIP structure".into());
     }
     let central_offset = u64::from(u32_at(&end, 16));
     if central_offset + u64::from(u32_at(&end, 12)) + 22 != length {
-        return Err("Повреждённый каталог ZIP".into());
+        return Err("Corrupted ZIP central directory".into());
     }
     source.rewind()?;
     let mut paths = HashSet::new();
@@ -100,14 +100,14 @@ fn unpack_inner(
             || size != u64::from(u32_at(&header, 22))
             || size >= 2 * 1024 * 1024 * 1024
         {
-            return Err("Требуется пакет ZIP_STORED без шифрования и ZIP64".into());
+            return Err("A ZIP_STORED package without encryption or ZIP64 is required".into());
         }
         let mut name = vec![0; usize::from(u16_at(&header, 26))];
         source.read_exact(&mut name)?;
         let name = std::str::from_utf8(&name)?;
         validate_path(name)?;
         if !paths.insert(name.trim_end_matches('/').to_lowercase()) {
-            return Err("Повторяющийся путь в пакете".into());
+            return Err("Duplicate path in package".into());
         }
         source.seek(SeekFrom::Current(i64::from(u16_at(&header, 28))))?;
         if source
@@ -115,12 +115,12 @@ fn unpack_inner(
             .checked_add(size)
             .is_none_or(|end| end > central_offset)
         {
-            return Err("Содержимое файла выходит за пределы пакета".into());
+            return Err("File content extends past package boundary".into());
         }
         let target = destination.join(name);
         if name.ends_with('/') {
             if size != 0 {
-                return Err("Каталог содержит данные".into());
+                return Err("Directory entry contains data".into());
             }
             fs::create_dir_all(&target)?;
         } else {
@@ -132,7 +132,7 @@ fn unpack_inner(
                 .write(true)
                 .open(&target)?;
             if std::io::copy(&mut (&mut source).take(size), &mut output)? != size {
-                return Err("Неполный файл в пакете".into());
+                return Err("Incomplete file in package".into());
             }
             output.sync_all()?;
             #[cfg(unix)]
@@ -149,12 +149,12 @@ fn unpack_inner(
         count += 1;
     }
     if count != u32::from(u16_at(&end, 10)) {
-        return Err("Количество файлов ZIP не совпадает".into());
+        return Err("ZIP entry count mismatch".into());
     }
     for name in required {
         validate_path(name)?;
         if !destination.join(name).is_file() {
-            return Err(format!("Отсутствует обязательный файл: {name}").into());
+            return Err(format!("Missing required file: {name}").into());
         }
     }
     Ok(())

@@ -1,4 +1,4 @@
-//! Кодирование аудио в форматы `QAAC` и `ALAC` через `qaac64` и `refalac64`.
+//! Audio encoding to `QAAC` and `ALAC` formats via `qaac64` and `refalac64`.
 
 use crate::ffmpeg::audio::is_valid_bitrate;
 use crate::ffmpeg::runner_base::run_ffmpeg_job;
@@ -25,7 +25,7 @@ const ENCODING_TIMEOUT: Duration = Duration::from_secs(2 * 3600);
 
 static QAAC_PROGRESS_REGEX: OnceLock<Option<Regex>> = OnceLock::new();
 
-/// Кодировщик аудиоформатов AAC (`qaac64`) и ALAC (`refalac64`).
+/// Audio encoder for AAC (`qaac64`) and ALAC (`refalac64`) formats.
 pub struct QaacEncoder {
     tool_locator: Arc<dyn ToolLocator>,
     process_runner: Arc<dyn ProcessRunner>,
@@ -38,7 +38,7 @@ impl std::fmt::Debug for QaacEncoder {
 }
 
 impl QaacEncoder {
-    /// Создаёт новый кодировщик QAAC/ALAC.
+    /// Creates a new QAAC/ALAC encoder.
     #[must_use]
     pub fn new(tool_locator: Arc<dyn ToolLocator>, process_runner: Arc<dyn ProcessRunner>) -> Self {
         Self {
@@ -47,8 +47,8 @@ impl QaacEncoder {
         }
     }
 
-    /// Проверяет, требуется ли предварительное декодирование входного файла во временный WAV
-    /// перед передачей в `qaac64` или `refalac64`.
+    /// Checks whether the input file requires pre-decoding to a temporary WAV
+    /// before passing it to `qaac64` or `refalac64`.
     #[must_use]
     pub fn needs_wav_predecode(input_path: &Path, is_alac: bool) -> bool {
         let ext = input_path
@@ -69,7 +69,7 @@ impl QaacEncoder {
         }
     }
 
-    /// Формирует список аргументов `qaac64`/`refalac64` для указанного входного и выходного пути.
+    /// Builds `qaac64`/`refalac64` arguments for the specified input and output paths.
     #[must_use]
     pub fn build_arguments_for_paths(
         job: &ConversionJob,
@@ -85,15 +85,15 @@ impl QaacEncoder {
             args.push("2".to_owned());
         }
 
-        // Разделитель `--` не применяется, так как все опции (включая `-o`) идут после входа,
-        // а пути передаются в абсолютном виде.
+        // Do not pass `--` because all options (including `-o`) follow the input path
+        // and paths are passed in rooted/absolute form.
         args.push(ensure_rooted(input_path));
         args.push("-o".to_owned());
         args.push(ensure_rooted(output_path));
         args
     }
 
-    /// Формирует список аргументов `qaac64`/`refalac64`.
+    /// Builds the argument list for `qaac64`/`refalac64`.
     #[must_use]
     pub fn build_arguments(job: &ConversionJob, output_path: &Path, is_alac: bool) -> Vec<String> {
         Self::build_arguments_for_paths(job, &job.input_file_path, output_path, is_alac)
@@ -119,7 +119,7 @@ impl MediaEncoder for QaacEncoder {
         if !job.input_file_path.is_file() {
             return Ok(ConversionResult::failure(
                 job.id,
-                format!("Исходный файл не найден: {}", job.input_file_path.display()),
+                format!("Source file not found: {}", job.input_file_path.display()),
                 Duration::ZERO,
             ));
         }
@@ -162,7 +162,7 @@ impl MediaEncoder for QaacEncoder {
                 let missing_bin = if is_alac { "refalac64" } else { "qaac64" };
                 warn!(
                     file = %job.input_file_path.display(),
-                    "{missing_bin} не найден — используется откат на {fallback_name}"
+                    "{missing_bin} not found — falling back to {fallback_name}"
                 );
                 return run_ffmpeg_job(
                     self.tool_locator.as_ref(),
@@ -268,10 +268,10 @@ impl MediaEncoder for QaacEncoder {
             Ok(out) => out,
             Err(MelcoraError::Cancelled) => return Err(MelcoraError::Cancelled),
             Err(MelcoraError::Timeout { timeout_secs, .. }) => {
-                error!(file = %job.input_file_path.display(), timeout_secs, "Превышено время кодирования QAAC");
+                error!(file = %job.input_file_path.display(), timeout_secs, "QAAC encoding timed out");
                 return Ok(ConversionResult::failure(
                     job.id,
-                    format!("Превышено время ожидания кодирования ({timeout_secs} с)."),
+                    format!("Encoding timed out after {timeout_secs} s."),
                     elapsed,
                 ));
             }
@@ -284,7 +284,7 @@ impl MediaEncoder for QaacEncoder {
             return Ok(ConversionResult::failure(
                 job.id,
                 format!(
-                    "QAAC завершился с кодом {}: {}",
+                    "QAAC exited with code {}: {}",
                     output.exit_code,
                     truncate_text(&output.standard_error, 2000)
                 ),
@@ -296,7 +296,7 @@ impl MediaEncoder for QaacEncoder {
             return Ok(ConversionResult::failure(
                 job.id,
                 format!(
-                    "QAAC завершился без ошибки, но файл результата не создан: {}",
+                    "QAAC exited without error, but the output file was not created: {}",
                     output_path.display()
                 ),
                 elapsed,
@@ -304,10 +304,10 @@ impl MediaEncoder for QaacEncoder {
         }
 
         if let Err(err) = reservation.commit(&temp_output_path) {
-            error!(error = %err, path = %output_path.display(), "Не удалось сохранить результат QAAC");
+            error!(error = %err, path = %output_path.display(), "Failed to save QAAC output");
             return Ok(ConversionResult::failure(
                 job.id,
-                format!("Не удалось сохранить результат: {err}"),
+                format!("Failed to save output: {err}"),
                 elapsed,
             ));
         }
@@ -327,7 +327,7 @@ async fn predecode_to_wav(
 ) -> Result<(TempFileGuard, PathBuf)> {
     let ffmpeg_path = tool_locator.ffmpeg_path().map_err(|_| {
         MelcoraError::InvalidInput(
-            "Для кодирования этого аудиоформата через QAAC/ALAC требуется FFmpeg (папка tools/ffmpeg)."
+            "Encoding this audio format via QAAC/ALAC requires FFmpeg (tools/ffmpeg directory)."
                 .to_owned(),
         )
     })?;
@@ -360,7 +360,7 @@ async fn predecode_to_wav(
             executable: "ffmpeg".to_owned(),
             exit_code: Some(output.exit_code),
             message: format!(
-                "Не удалось подготовить WAV для QAAC/ALAC: {}",
+                "Failed to prepare WAV for QAAC/ALAC: {}",
                 truncate_text(&output.standard_error, 800)
             ),
         });
@@ -453,7 +453,7 @@ fn resolve_vbr_quality(settings: &BTreeMap<String, String>) -> String {
     }
 }
 
-/// Разбирает процент выполнения из строки вывода `qaac` вида `[ 12.3%]`.
+/// Parses the completion percentage from a `qaac` output line like `[ 12.3%]`.
 #[must_use]
 pub fn parse_qaac_progress(line: &str) -> Option<f64> {
     let regex = QAAC_PROGRESS_REGEX

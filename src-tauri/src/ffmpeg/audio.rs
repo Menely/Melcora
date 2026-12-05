@@ -1,4 +1,4 @@
-//! Кодировщик аудио через `ffmpeg` (WAV, FLAC, OPUS, MP3, AC3, EAC3).
+//! Audio encoder powered by `ffmpeg` (WAV, FLAC, OPUS, MP3, AC3, EAC3).
 
 use crate::ffmpeg::runner_base::run_ffmpeg_job;
 use crate::portable::output_path::{build_output_path_with_suffix, ensure_rooted};
@@ -13,7 +13,7 @@ use tokio_util::sync::CancellationToken;
 
 const SUPPORTED_FORMATS: &[&str] = &["WAV", "FLAC", "OPUS", "MP3", "AC3", "EAC3"];
 
-/// Кодировщик аудиоформатов на базе `ffmpeg`.
+/// Audio format encoder backed by `ffmpeg`.
 pub struct FfmpegAudioEncoder {
     tool_locator: Arc<dyn ToolLocator>,
     process_runner: Arc<dyn ProcessRunner>,
@@ -26,7 +26,7 @@ impl std::fmt::Debug for FfmpegAudioEncoder {
 }
 
 impl FfmpegAudioEncoder {
-    /// Создаёт новый аудиокодировщик поверх локатора инструментов и запускателя процессов.
+    /// Creates a new audio encoder backed by a tool locator and process runner.
     #[must_use]
     pub fn new(tool_locator: Arc<dyn ToolLocator>, process_runner: Arc<dyn ProcessRunner>) -> Self {
         Self {
@@ -35,7 +35,7 @@ impl FfmpegAudioEncoder {
         }
     }
 
-    /// Строит итоговый путь выходного аудиофайла.
+    /// Builds the final output audio file path.
     #[must_use]
     pub fn build_output_path(job: &ConversionJob) -> PathBuf {
         let lower = job.target_format.to_ascii_lowercase();
@@ -54,7 +54,7 @@ impl FfmpegAudioEncoder {
         )
     }
 
-    /// Формирует список аргументов `ffmpeg` для кодирования аудио с проверкой параметров по белому списку.
+    /// Builds the `ffmpeg` argument list for audio encoding with whitelist-validated parameters.
     #[must_use]
     pub fn build_arguments(job: &ConversionJob, output_path: &Path) -> Vec<String> {
         let mut args = vec![

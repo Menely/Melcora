@@ -1,4 +1,4 @@
-//! Регрессия приоритетного поиска переименованных бинарников.
+//! Regression test for priority lookup of renamed binaries.
 use melcora_lib::{PortableToolLocator, ToolLocator, exe_file_name};
 #[test]
 fn locator_prefers_m_ffmpeg_and_m_ffprobe() -> Result<(), Box<dyn std::error::Error>> {

@@ -1,8 +1,8 @@
-//! Декодирование вывода внешних процессов (UTF-8 и Windows-1251).
+//! Decoding of external process output (UTF-8 and Windows-1251).
 
 use crate::OutputEncoding;
 
-/// Таблица соответствия байтов `0x80..=0xFF` кодировки Windows-1251 символам Unicode.
+/// Mapping table from Windows-1251 bytes `0x80..=0xFF` to Unicode characters.
 #[rustfmt::skip]
 const CP1251_HIGH_TABLE: [char; 128] = [
     '\u{0402}', '\u{0403}', '\u{201A}', '\u{0453}', '\u{201E}', '\u{2026}', '\u{2020}', '\u{2021}',
@@ -23,7 +23,7 @@ const CP1251_HIGH_TABLE: [char; 128] = [
     '\u{0448}', '\u{0449}', '\u{044A}', '\u{044B}', '\u{044C}', '\u{044D}', '\u{044E}', '\u{044F}',
 ];
 
-/// Декодирует байтовый срез в строку согласно выбранной кодировке вывода процесса.
+/// Decodes a byte slice into a string using the selected process output encoding.
 #[must_use]
 pub fn decode_output(bytes: &[u8], encoding: OutputEncoding) -> String {
     match encoding {

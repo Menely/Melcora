@@ -1,6 +1,7 @@
 <script lang="ts">
   import SvgIcon from "../components/SvgIcon.svelte";
   import ToolLogsPanel from "../components/ToolLogsPanel.svelte";
+  import { t } from "../lib/i18n/index.svelte";
   import { api } from "../lib/ipc";
   import { collectAvailableLogSources } from "../lib/toolRegistry";
   import type { LogEntry, ToolDefinition } from "../lib/types";
@@ -27,26 +28,26 @@
 
 <div class="logs-page">
   <header class="logs-header">
-    <h2>Общие логи</h2>
+    <h2>{t("logs.title")}</h2>
 
     <div class="logs-controls">
       <input
         class="field search-box"
         bind:value={search}
-        placeholder="Поиск по сообщениям и модулю..."
-        aria-label="Поиск по сообщениям журнала"
+        placeholder={t("logs.searchPlaceholder")}
+        aria-label={t("logs.searchAria")}
       />
 
-      <select class="field" bind:value={sourceFilter} aria-label="Фильтр по модулю">
-        <option value="ALL">Все модули</option>
+      <select class="field" bind:value={sourceFilter} aria-label={t("logs.sourceAria")}>
+        <option value="ALL">{t("logs.allSources")}</option>
         {#each sourceOptions as opt (opt.tag)}
           <option value={opt.tag}>{opt.label}</option>
         {/each}
       </select>
 
-      <select class="field" bind:value={levelFilter} aria-label="Фильтр по уровню логов">
-        <option value="EVENTS">Основные события</option>
-        <option value="ALL">Все (включая DBG)</option>
+      <select class="field" bind:value={levelFilter} aria-label={t("logs.levelAria")}>
+        <option value="EVENTS">{t("logs.levelEvents")}</option>
+        <option value="ALL">{t("logs.levelAll")}</option>
         <option value="DBG">DBG</option>
         <option value="INF">INF</option>
         <option value="WRN">WRN</option>
@@ -56,19 +57,19 @@
 
       <label class="chk">
         <input type="checkbox" bind:checked={autoScroll} />
-        <span>Автопрокрутка</span>
+        <span>{t("logs.autoScroll")}</span>
       </label>
 
       {#if logsDir}
         <button class="btn" onclick={() => api.openPathInShell(logsDir, false)}>
           <SvgIcon name="Folder" size={14} />
-          <span>Папка логов</span>
+          <span>{t("logs.openFolder")}</span>
         </button>
       {/if}
 
       <button class="btn" onclick={onClearView}>
         <SvgIcon name="Trash" size={14} />
-        <span>Очистить</span>
+        <span>{t("logs.clear")}</span>
       </button>
     </div>
   </header>
@@ -82,7 +83,7 @@
       searchQuery={search}
       {autoScroll}
       showSourceBadge={true}
-      emptyText="Нет записей, подходящих под выбранные фильтры."
+      emptyText={t("logs.emptyFiltered")}
     />
   </div>
 </div>

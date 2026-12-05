@@ -1,5 +1,12 @@
 <script lang="ts">
   import SvgIcon from "../components/SvgIcon.svelte";
+  import {
+    formatBytesLocalized,
+    formatSecondsLocalized,
+    localizeToolTitle,
+    t,
+    type TranslationKey,
+  } from "../lib/i18n/index.svelte";
   import { categoryAccent, formatTicksAsDuration } from "../lib/icons";
   import type { DailyActivityPoint, StatisticsData, ToolDefinition } from "../lib/types";
 
@@ -23,14 +30,19 @@
   let confirmReset = $state(false);
   let resetting = $state(false);
 
-  const CATEGORY_META: Record<string, { label: string; color: string }> = {
-    Video: { label: "Видео", color: "var(--cat-video, #aba0d4)" },
-    Audio: { label: "Аудио", color: "var(--cat-audio, #7fb4b6)" },
-    Images: { label: "Изображения", color: "var(--cat-images, #c9b086)" },
-    Documents: { label: "Документы", color: "var(--cat-documents, #7fae98)" },
-    Subtitles: { label: "Субтитры", color: "var(--cat-general, #88a3cc)" },
-    Other: { label: "Прочее", color: "var(--text-muted)" },
+  const CATEGORY_COLORS: Record<string, string> = {
+    Video: "var(--cat-video, #aba0d4)",
+    Audio: "var(--cat-audio, #7fb4b6)",
+    Images: "var(--cat-images, #c9b086)",
+    Documents: "var(--cat-documents, #7fae98)",
+    Subtitles: "var(--cat-general, #88a3cc)",
+    Other: "var(--text-muted)",
   };
+
+  function categoryTitle(key: string): string {
+    const transKey = `analytics.cat.${key}` as TranslationKey;
+    return key in CATEGORY_COLORS ? t(transKey) : key;
+  }
 
   function toUtcIsoDate(date: Date): string {
     const y = date.getUTCFullYear();
@@ -46,31 +58,18 @@
   }
 
   function formatHumanDate(iso: string | null): string {
-    if (!iso) return "текущей сессии";
+    if (!iso) return t("analytics.currentSession");
     const parts = iso.split("-");
     if (parts.length !== 3) return iso;
     return `${parts[2]}.${parts[1]}.${parts[0]}`;
   }
 
   function formatBytes(bytes: number): string {
-    if (!bytes || bytes <= 0) return "0 Б";
-    const units = ["Б", "КБ", "МБ", "ГБ", "ТБ"];
-    let value = bytes;
-    let idx = 0;
-    while (value >= 1024 && idx < units.length - 1) {
-      value /= 1024;
-      idx += 1;
-    }
-    return idx === 0 ? `${Math.round(value)} ${units[idx]}` : `${value.toFixed(value >= 100 ? 0 : 1)} ${units[idx]}`;
+    return formatBytesLocalized(bytes);
   }
 
   function formatSecondsCompact(seconds: number): string {
-    if (!seconds || seconds <= 0) return "0 мин";
-    const h = Math.floor(seconds / 3600);
-    const m = Math.floor((seconds % 3600) / 60);
-    if (h > 0) return `${h} ч ${m} мин`;
-    if (m > 0) return `${m} мин`;
-    return `${seconds} с`;
+    return formatSecondsLocalized(seconds);
   }
 
   let totalSeconds = $derived(
@@ -93,7 +92,7 @@
       : null,
   );
 
-  // Непрерывная шкала последних 14 дней UTC для честного отображения динамики
+  // Continuous 14-day UTC timeline for accurate activity rendering.
   let timeline14 = $derived.by(() => {
     const byDate = new Map<string, DailyActivityPoint>();
     for (const item of statistics.DailyActivity ?? []) {
@@ -129,7 +128,7 @@
   let chartMax = $derived(Math.max(1, ...metricSeries));
   let hasTimelineActivity = $derived(metricSeries.some((v) => v > 0));
 
-  // Координаты SVG-графика 620x190
+  // SVG chart coordinates (620x190).
   const CHART_W = 620;
   const CHART_H = 190;
   const PAD_L = 34;
@@ -173,7 +172,7 @@
     hoveredDayIndex !== null ? barGeometry[hoveredDayIndex] ?? null : null,
   );
 
-  // Распределение по категориям медиафайлов для кольцевой диаграммы
+  // Media category breakdown for the donut chart.
   let categoryItems = $derived.by(() => {
     const entries = Object.entries(statistics.FilesByCategory ?? {}).filter(([, count]) => count > 0);
     const total = entries.reduce((sum, [, count]) => sum + count, 0);
@@ -190,13 +189,13 @@
     const circumference = 2 * Math.PI * radius;
     let offset = 0;
     return entries.map(([key, count]) => {
-      const meta = CATEGORY_META[key] ?? { label: key, color: "var(--accent)" };
+      const color = CATEGORY_COLORS[key] ?? "var(--accent)";
       const ratio = total > 0 ? count / total : 0;
       const dash = ratio * circumference;
       const item = {
         key,
-        label: meta.label,
-        color: meta.color,
+        label: categoryTitle(key),
+        color,
         count,
         percent: Math.round(ratio * 100),
         dash,
@@ -218,7 +217,7 @@
       : null,
   );
 
-  // Рейтинг модулей по ToolLaunchesByTag
+  // Top modules ranked by ToolLaunchesByTag.
   let toolUsageItems = $derived.by(() => {
     const map = statistics.ToolLaunchesByTag ?? {};
     const rows = Object.entries(map)
@@ -227,7 +226,7 @@
         const def = tools.find((t) => t.tag.toLowerCase() === tag.toLowerCase());
         return {
           tag,
-          title: def?.title ?? tag,
+          title: def ? localizeToolTitle(def.tag, def.title) : localizeToolTitle(tag, tag),
           category: def?.category ?? "General",
           count,
           color: def ? categoryAccent(def.category) : "var(--accent)",
@@ -244,7 +243,7 @@
     }));
   });
 
-  // Разбивка по основным операциям (Конвертер / Экстрактор / Загрузчик)
+  // Breakdown across primary engines (Converter / Extractor / Downloader).
   let moduleBreakdown = $derived.by(() => {
     const conv = statistics.TotalConversions || 0;
     const ext = statistics.TotalExtractions || 0;
@@ -255,21 +254,21 @@
       items: [
         {
           id: "converter",
-          label: "Конвертер",
+          label: localizeToolTitle("Converter"),
           count: conv,
           pct: total > 0 ? Math.round((conv / total) * 100) : 0,
           color: "var(--cat-general, #88a3cc)",
         },
         {
           id: "extractor",
-          label: "Экстрактор",
+          label: localizeToolTitle("Extractor"),
           count: ext,
           pct: total > 0 ? Math.round((ext / total) * 100) : 0,
           color: "var(--cat-video, #aba0d4)",
         },
         {
           id: "downloader",
-          label: "Загрузчик",
+          label: localizeToolTitle("Downloader"),
           count: dl,
           pct: total > 0 ? Math.round((dl / total) * 100) : 0,
           color: "var(--cat-audio, #7fb4b6)",
@@ -291,16 +290,16 @@
 </script>
 
 <div class="analytics-shell">
-  <!-- Заголовок и быстрые действия -->
+  <!-- Header and quick actions -->
   <header class="analytics-header panel">
     <div class="header-title-block">
       <span class="header-badge" aria-hidden="true">
         <SvgIcon name="Analytics" size={20} strokeWidth={2.2} />
       </span>
       <div class="header-text">
-        <h1>Аналитика и статистика</h1>
+        <h1>{t("analytics.title")}</h1>
         <p class="header-sub tabular">
-          Сбор с {formatHumanDate(statistics.FirstSeenDate)} · Сессий: {statistics.SessionCount}
+          {t("analytics.since", { date: formatHumanDate(statistics.FirstSeenDate), sessions: statistics.SessionCount })}
         </p>
       </div>
     </div>
@@ -308,7 +307,7 @@
     <div class="header-actions">
       <button type="button" class="btn btn-sm" onclick={onRefresh}>
         <SvgIcon name="Reset" size={14} strokeWidth={2} />
-        <span>Обновить</span>
+        <span>{t("common.refresh")}</span>
       </button>
 
       {#if confirmReset}
@@ -319,7 +318,7 @@
             disabled={resetting}
             onclick={handleConfirmReset}
           >
-            {resetting ? "Сброс..." : "Подтвердить сброс"}
+            {resetting ? t("analytics.resetting") : t("analytics.confirmReset")}
           </button>
           <button
             type="button"
@@ -327,15 +326,15 @@
             disabled={resetting}
             onclick={() => (confirmReset = false)}
           >
-            Отмена
+            {t("common.cancel")}
           </button>
         </div>
       {:else}
         <button
           type="button"
           class="btn btn-icon"
-          title="Сбросить статистику"
-          aria-label="Сбросить статистику"
+          title={t("analytics.resetTitle")}
+          aria-label={t("analytics.resetTitle")}
           onclick={() => (confirmReset = true)}
         >
           <SvgIcon name="Reset" size={16} strokeWidth={2.25} />
@@ -344,77 +343,82 @@
     </div>
   </header>
 
-  <!-- Ключевые показатели (KPI) -->
-  <section class="kpi-grid tabular" aria-label="Ключевые показатели">
+  <!-- Key performance indicators (KPI) -->
+  <section class="kpi-grid tabular" aria-label={t("analytics.kpiAria")}>
     <article class="kpi-card panel">
-      <span class="kpi-label">Обработано файлов</span>
+      <span class="kpi-label">{t("analytics.kpiFiles")}</span>
       <strong class="kpi-value">{statistics.TotalProcessedFiles}</strong>
       <span class="kpi-meta">
-        Конвертер: {statistics.TotalConversions} · Экстрактор: {statistics.TotalExtractions} · Загрузки: {statistics.TotalDownloads}
+        {t("analytics.kpiBreakdown", { conv: statistics.TotalConversions, ext: statistics.TotalExtractions, dl: statistics.TotalDownloads })}
       </span>
     </article>
 
     <article class="kpi-card panel">
-      <span class="kpi-label">Открытий инструментов</span>
+      <span class="kpi-label">{t("analytics.kpiLaunches")}</span>
       <strong class="kpi-value">{statistics.TotalToolLaunches}</strong>
       <span class="kpi-meta">
-        В среднем {avgLaunchesPerSession} за сессию · Сессий: {statistics.SessionCount}
+        {t("analytics.kpiLaunchesSub", { avg: avgLaunchesPerSession, sessions: statistics.SessionCount })}
       </span>
     </article>
 
     <article class="kpi-card panel">
-      <span class="kpi-label">Объём и успешность</span>
+      <span class="kpi-label">{t("analytics.kpiVolume")}</span>
       <div class="kpi-split">
         <strong class="kpi-value">{formatBytes(statistics.TotalProcessedBytes)}</strong>
         {#if successRatePercent !== null}
           <span class="kpi-pill" class:good={successRatePercent >= 90}>
-            {successRatePercent}% успешно
+            {t("analytics.kpiSuccessPct", { pct: successRatePercent })}
           </span>
         {/if}
       </div>
       <span class="kpi-meta">
         {#if totalTrackedJobs > 0}
-          Успешно {statistics.TotalSuccessJobs} из {totalTrackedJobs} задач
+          {t("analytics.kpiSuccessOf", { ok: statistics.TotalSuccessJobs, total: totalTrackedJobs })}
         {:else}
-          Объём готовых файлов появится после обработки
+          {t("analytics.kpiVolumeEmpty")}
         {/if}
       </span>
     </article>
 
     <article class="kpi-card panel">
-      <span class="kpi-label">Время в приложении</span>
+      <span class="kpi-label">{t("analytics.kpiTime")}</span>
       <strong class="kpi-value">{formatTicksAsDuration(statistics.TotalTimeInAppTicks)}</strong>
       <span class="kpi-meta">
-        Средняя сессия: {formatSecondsCompact(avgSessionSeconds)}
+        {t("analytics.kpiAvgSession", { duration: formatSecondsCompact(avgSessionSeconds) })}
       </span>
     </article>
   </section>
 
-  <!-- Основной ряд графиков: 14-дневная активность + типы медиафайлов -->
+  <!-- Main chart row: 14-day activity and media category breakdown -->
   <section class="charts-main-grid">
     <article class="chart-card panel timeline-card">
       <div class="card-head">
         <div>
-          <h2>Активность за 14 дней</h2>
+          <h2>{t("analytics.activity14Title")}</h2>
           <p class="card-sub">
             {#if activeDayInfo}
               <span class="tabular">
-                {formatShortDate(activeDayInfo.day.Date)} — файлов: {activeDayInfo.day.Files}, запусков: {activeDayInfo.day.Launches}, время: {formatSecondsCompact(activeDayInfo.day.Seconds)}
+                {t("analytics.dayTooltip", {
+                  date: formatShortDate(activeDayInfo.day.Date),
+                  files: activeDayInfo.day.Files,
+                  launches: activeDayInfo.day.Launches,
+                  time: formatSecondsCompact(activeDayInfo.day.Seconds),
+                })}
               </span>
             {:else}
-              Посуточная динамика работы (UTC) · наведите на столбец
+              {t("analytics.activity14Sub")}
             {/if}
           </p>
         </div>
 
-        <div class="metric-switch" role="tablist" aria-label="Показатель графика">
+        <div class="metric-switch" role="tablist" aria-label={t("analytics.metricAria")}>
           <button
             type="button"
             class="switch-btn"
             class:active={chartMetric === "files"}
             onclick={() => (chartMetric = "files")}
           >
-            Файлы
+            {t("analytics.metricFiles")}
           </button>
           <button
             type="button"
@@ -422,7 +426,7 @@
             class:active={chartMetric === "launches"}
             onclick={() => (chartMetric = "launches")}
           >
-            Запуски
+            {t("analytics.metricLaunches")}
           </button>
           <button
             type="button"
@@ -430,7 +434,7 @@
             class:active={chartMetric === "minutes"}
             onclick={() => (chartMetric = "minutes")}
           >
-            Минуты
+            {t("analytics.metricMinutes")}
           </button>
         </div>
       </div>
@@ -440,7 +444,7 @@
           class="timeline-svg"
           viewBox="0 0 {CHART_W} {CHART_H}"
           role="img"
-          aria-label="График активности за 14 дней"
+          aria-label={t("analytics.chartAria")}
         >
           <defs>
             <linearGradient id="melcoraAreaGrad" x1="0" y1="0" x2="0" y2="1">
@@ -449,7 +453,7 @@
             </linearGradient>
           </defs>
 
-          <!-- Горизонтальная сетка и подписи Y -->
+          <!-- Horizontal grid and Y-axis ticks -->
           {#each [0, 0.5, 1] as step}
             {@const gridY = PAD_T + PLOT_H * (1 - step)}
             {@const labelVal = Math.round(chartMax * step)}
@@ -471,7 +475,7 @@
             </text>
           {/each}
 
-          <!-- Заливка и линия тренда -->
+          <!-- Area fill and trend line -->
           {#if hasTimelineActivity}
             <path d={areaPath} fill="url(#melcoraAreaGrad)" />
             <path
@@ -485,7 +489,7 @@
             />
           {/if}
 
-          <!-- Столбцы по дням -->
+          <!-- Daily activity bars -->
           {#each barGeometry as item (item.day.Date)}
             {@const isHovered = hoveredDayIndex === item.idx}
             <g
@@ -493,7 +497,7 @@
               onmouseenter={() => (hoveredDayIndex = item.idx)}
               onmouseleave={() => (hoveredDayIndex = null)}
             >
-              <!-- Невидимая широкая зона для удобного наведения -->
+              <!-- Wide invisible hit target for easier hovering -->
               <rect
                 x={item.cx - 18}
                 y={PAD_T}
@@ -537,19 +541,19 @@
       </div>
     </article>
 
-    <!-- Кольцевая диаграмма типов медиафайлов -->
+    <!-- Media category donut chart -->
     <article class="chart-card panel donut-card">
       <div class="card-head">
         <div>
-          <h2>Типы медиафайлов</h2>
-          <p class="card-sub">Распределение по категориям обработки</p>
+          <h2>{t("analytics.typesTitle")}</h2>
+          <p class="card-sub">{t("analytics.typesSub")}</p>
         </div>
       </div>
 
       {#if categoryItems.length > 0}
         <div class="donut-layout">
           <div class="donut-svg-box">
-            <svg viewBox="0 0 152 152" class="donut-svg" role="img" aria-label="Диаграмма типов медиа">
+            <svg viewBox="0 0 152 152" class="donut-svg" role="img" aria-label={t("analytics.donutAria")}>
               <circle
                 cx="76"
                 cy="76"
@@ -580,7 +584,7 @@
             </svg>
             <div class="donut-center tabular">
               <strong>{activeCategoryItem ? activeCategoryItem.count : totalCategoryFiles}</strong>
-              <span>{activeCategoryItem ? activeCategoryItem.label : "всего"}</span>
+              <span>{activeCategoryItem ? activeCategoryItem.label : t("analytics.totalWord")}</span>
             </div>
           </div>
 
@@ -612,19 +616,19 @@
               stroke-dasharray="6 6"
             />
           </svg>
-          <p>Категории появятся после конвертации, извлечения дорожек или скачивания файлов.</p>
+          <p>{t("analytics.typesEmpty")}</p>
         </div>
       {/if}
     </article>
   </section>
 
-  <!-- Нижний ряд: популярные инструменты + модули и надёжность -->
+  <!-- Bottom row: top tools and reliability metrics -->
   <section class="charts-bottom-grid">
     <article class="chart-card panel">
       <div class="card-head">
         <div>
-          <h2>Популярные инструменты</h2>
-          <p class="card-sub">Частота открытий модулей в текущей истории</p>
+          <h2>{t("analytics.topToolsTitle")}</h2>
+          <p class="card-sub">{t("analytics.topToolsSub")}</p>
         </div>
       </div>
 
@@ -650,7 +654,7 @@
         </div>
       {:else}
         <div class="empty-block">
-          Открывайте инструменты на главной или в боковом меню, чтобы сформировать рейтинг модулей.
+          {t("analytics.topToolsEmpty")}
         </div>
       {/if}
     </article>
@@ -658,18 +662,18 @@
     <article class="chart-card panel">
       <div class="card-head">
         <div>
-          <h2>Модули и качество обработки</h2>
-          <p class="card-sub">Доля рабочих движков и статистика завершения</p>
+          <h2>{t("analytics.modulesTitle")}</h2>
+          <p class="card-sub">{t("analytics.modulesSub")}</p>
         </div>
       </div>
 
       <div class="quality-stack">
         <div class="sub-section">
           <div class="sub-head tabular">
-            <span>Обработка по модулям</span>
-            <span>Всего: {moduleBreakdown.total}</span>
+            <span>{t("analytics.modulesByEngine")}</span>
+            <span>{t("analytics.modulesTotal", { total: moduleBreakdown.total })}</span>
           </div>
-          <div class="stacked-track" role="img" aria-label="Распределение по модулям">
+          <div class="stacked-track" role="img" aria-label={t("analytics.modulesAria")}>
             {#if moduleBreakdown.total > 0}
               {#each moduleBreakdown.items as mod (mod.id)}
                 {#if mod.pct > 0}
@@ -697,12 +701,12 @@
 
         <div class="sub-section">
           <div class="sub-head tabular">
-            <span>Надёжность задач</span>
+            <span>{t("analytics.reliabilityTitle")}</span>
             <span>
               {#if totalTrackedJobs > 0}
-                Успех: {statistics.TotalSuccessJobs} · Ошибки: {statistics.TotalFailedJobs}
+                {t("analytics.reliabilityCounts", { ok: statistics.TotalSuccessJobs, err: statistics.TotalFailedJobs })}
               {:else}
-                Нет завершённых задач
+                {t("analytics.reliabilityEmpty")}
               {/if}
             </span>
           </div>
@@ -724,7 +728,7 @@
           </div>
           <div class="reliability-note tabular">
             <span>
-              Средний размер выхода:
+              {t("analytics.avgOutputSize")}
               <strong>
                 {statistics.TotalConversions > 0 && statistics.TotalProcessedBytes > 0
                   ? formatBytes(statistics.TotalProcessedBytes / statistics.TotalConversions)
@@ -732,14 +736,14 @@
               </strong>
             </span>
             <span>
-              Среднее в день (акт.):
+              {t("analytics.avgPerActiveDay")}
               <strong>
                 {statistics.DailyActivity.length > 0
                   ? Math.round(
                       statistics.DailyActivity.reduce((s, d) => s + d.Files, 0) /
                         statistics.DailyActivity.length,
                     )
-                  : 0} ф.
+                  : 0} {t("analytics.filesShort")}
               </strong>
             </span>
           </div>

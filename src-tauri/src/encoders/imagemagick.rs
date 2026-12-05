@@ -1,4 +1,4 @@
-//! Конвертация изображений через `ImageMagick` (`magick`).
+//! Image conversion via `ImageMagick` (`magick`).
 
 use crate::portable::output_path::{
     TempFileGuard, build_output_path_with_suffix, build_temp_output_path, ensure_directory,
@@ -22,7 +22,7 @@ const ENCODING_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 
 static MAGICK_PROGRESS_REGEX: OnceLock<Option<Regex>> = OnceLock::new();
 
-/// Кодировщик изображений на базе `ImageMagick` CLI.
+/// Image encoder backed by the `ImageMagick` CLI.
 pub struct ImageMagickEncoder {
     tool_locator: Arc<dyn ToolLocator>,
     process_runner: Arc<dyn ProcessRunner>,
@@ -36,7 +36,7 @@ impl std::fmt::Debug for ImageMagickEncoder {
 }
 
 impl ImageMagickEncoder {
-    /// Создаёт новый кодировщик изображений.
+    /// Creates a new image encoder.
     #[must_use]
     pub fn new(tool_locator: Arc<dyn ToolLocator>, process_runner: Arc<dyn ProcessRunner>) -> Self {
         Self {
@@ -46,7 +46,7 @@ impl ImageMagickEncoder {
         }
     }
 
-    /// Строит путь выходного изображения без перезаписи исходника.
+    /// Builds the output image path without overwriting the source file.
     #[must_use]
     pub fn build_output_path(job: &ConversionJob) -> PathBuf {
         let ext = job.target_format.to_ascii_lowercase();
@@ -62,7 +62,7 @@ impl ImageMagickEncoder {
         ensure_not_same_as_input(&job.input_file_path, candidate)
     }
 
-    /// Формирует список аргументов для `magick`.
+    /// Builds the argument list for `magick`.
     #[must_use]
     pub fn build_arguments(job: &ConversionJob, output_path: &Path) -> Vec<String> {
         let mut args = vec!["-monitor".to_owned(), ensure_rooted(&job.input_file_path)];
@@ -120,7 +120,7 @@ impl MediaEncoder for ImageMagickEncoder {
         if !job.input_file_path.is_file() {
             return Ok(ConversionResult::failure(
                 job.id,
-                format!("Исходный файл не найден: {}", job.input_file_path.display()),
+                format!("Source file not found: {}", job.input_file_path.display()),
                 Duration::ZERO,
             ));
         }
@@ -136,7 +136,7 @@ impl MediaEncoder for ImageMagickEncoder {
         let Ok(magick_path) = self.tool_locator.image_magick_path() else {
             return Ok(ConversionResult::failure(
                 job.id,
-                "ImageMagick не найден. Проверьте наличие папки tools/imagemagick.",
+                "ImageMagick not found. Check that the tools/imagemagick directory exists.",
                 Duration::ZERO,
             ));
         };
@@ -148,7 +148,7 @@ impl MediaEncoder for ImageMagickEncoder {
         {
             return Ok(ConversionResult::failure(
                 job.id,
-                "Установленный ImageMagick поддерживает только чтение HEIC (запись недоступна). Выберите AVIF, WEBP, PNG или JPG.",
+                "Installed ImageMagick supports reading HEIC only (writing is unavailable). Choose AVIF, WEBP, PNG, or JPG.",
                 Duration::ZERO,
             ));
         }
@@ -206,10 +206,10 @@ impl MediaEncoder for ImageMagickEncoder {
             Ok(out) => out,
             Err(MelcoraError::Cancelled) => return Err(MelcoraError::Cancelled),
             Err(MelcoraError::Timeout { timeout_secs, .. }) => {
-                error!(file = %job.input_file_path.display(), timeout_secs, "Превышено время конвертации изображения");
+                error!(file = %job.input_file_path.display(), timeout_secs, "Image conversion timed out");
                 return Ok(ConversionResult::failure(
                     job.id,
-                    format!("Превышено время ожидания конвертации ({timeout_secs} с)."),
+                    format!("Image conversion timed out after {timeout_secs} s."),
                     elapsed,
                 ));
             }
@@ -220,7 +220,7 @@ impl MediaEncoder for ImageMagickEncoder {
             return Ok(ConversionResult::failure(
                 job.id,
                 format!(
-                    "ImageMagick завершился с кодом {}: {}",
+                    "ImageMagick exited with code {}: {}",
                     output.exit_code,
                     truncate_text(&output.standard_error, 2000)
                 ),
@@ -232,7 +232,7 @@ impl MediaEncoder for ImageMagickEncoder {
             return Ok(ConversionResult::failure(
                 job.id,
                 format!(
-                    "ImageMagick завершился без ошибки, но файл результата не создан: {}",
+                    "ImageMagick exited without error, but the output file was not created: {}",
                     output_path.display()
                 ),
                 elapsed,
@@ -240,10 +240,10 @@ impl MediaEncoder for ImageMagickEncoder {
         }
 
         if let Err(err) = reservation.commit(&temp_path) {
-            error!(error = %err, path = %output_path.display(), "Не удалось сохранить изображение");
+            error!(error = %err, path = %output_path.display(), "Failed to save image");
             return Ok(ConversionResult::failure(
                 job.id,
-                format!("Не удалось сохранить изображение: {err}"),
+                format!("Failed to save image: {err}"),
                 elapsed,
             ));
         }
@@ -254,7 +254,7 @@ impl MediaEncoder for ImageMagickEncoder {
     }
 }
 
-/// Разбирает процент выполнения из строки вывода `magick -monitor` вида ` 45%`.
+/// Parses the completion percentage from a `magick -monitor` line like ` 45%`.
 #[must_use]
 pub fn parse_magick_progress(line: &str) -> Option<f64> {
     let regex = MAGICK_PROGRESS_REGEX
@@ -295,7 +295,7 @@ impl ImageMagickEncoder {
     }
 }
 
-/// Проверяет по выводу `magick -list format`, поддерживается ли запись формата `HEIC`.
+/// Checks whether `HEIC` writing is supported according to `magick -list format` output.
 #[must_use]
 pub fn parse_heic_write_support(list_format_output: &str) -> bool {
     for line in list_format_output.lines() {

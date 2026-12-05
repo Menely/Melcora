@@ -1,5 +1,5 @@
-//! Общие Tauri-команды оболочки: начальное состояние, настройки,
-//! статистика, журнал событий и отмена фоновых операций.
+//! Shared Tauri shell commands: bootstrap state, settings,
+//! statistics, event log history, and background operation control.
 
 pub mod converter;
 pub mod downloader;
@@ -25,35 +25,35 @@ use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tracing::{info, warn};
 
-/// Начальный снимок состояния приложения при запуске окна UI.
+/// Initial application state snapshot captured when launching a UI window.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BootstrapState {
-    /// Текущие настройки.
+    /// Current application settings.
     pub settings: AppSettings,
-    /// Статистика запусков и обработанных файлов.
+    /// Launch and processed file statistics.
     pub statistics: StatisticsData,
-    /// Полный список инструментов (активные и заглушки).
+    /// Full list of tools (active and placeholders).
     pub tools: Vec<ToolDefinition>,
-    /// Группировка инструментов для главной витрины.
+    /// Tool categories for the home showcase.
     pub categories: Vec<ToolCategoryInfo>,
-    /// Доступность `qaac64` на текущей ОС.
+    /// Availability of `qaac64` on the current OS.
     pub has_qaac: bool,
-    /// Признак запущенной ОС (`windows`, `macos`, `linux`).
+    /// Current operating system family (`windows`, `macos`, `linux`).
     pub os_family: &'static str,
-    /// Активен ли системный эффект прозрачности фона окна.
+    /// Whether the system window backdrop translucency effect is active.
     pub backdrop_active: bool,
-    /// Версия приложения из манифеста.
+    /// Application version from the manifest.
     pub app_version: &'static str,
-    /// Путь к каталогу временных файлов.
+    /// Path to the temporary files directory.
     pub temp_dir: String,
-    /// Путь к каталогу журналов.
+    /// Path to the logs directory.
     pub logs_dir: String,
-    /// Фактические каталоги и границы переносимости текущего запуска.
+    /// Actual storage directories and portability boundaries for this run.
     pub storage: StorageReport,
 }
 
-/// Возвращает полный начальный пакет данных для инициализации оболочки UI.
+/// Returns the complete initial data bundle for initializing the UI shell.
 #[tauri::command]
 pub fn get_bootstrap_state_cmd(app: AppHandle, state: State<'_, AppState>) -> BootstrapState {
     let settings = state.settings.snapshot();
@@ -81,7 +81,7 @@ pub fn get_bootstrap_state_cmd(app: AppHandle, state: State<'_, AppState>) -> Bo
     }
 }
 
-/// Сохраняет обновлённые настройки в `settings.json` и применяет тему/фон ко всем окнам.
+/// Saves updated settings to `settings.json` and applies theme/backdrop to all windows.
 #[tauri::command]
 pub fn save_settings_cmd(
     app: AppHandle,
@@ -171,12 +171,12 @@ pub fn save_settings_cmd(
         updated.backdrop_intensity,
     );
     if let Err(err) = app.emit("melcora://settings-changed", &updated) {
-        warn!(error=%err,"Не удалось синхронизировать настройки окон");
+        warn!(error = %err, "Failed to synchronize window settings");
     }
     Ok((updated, backdrop_active))
 }
 
-/// Немедленно применяет предпросмотр темы и эффекта фона ко всем открытым окнам.
+/// Immediately applies a theme and backdrop effect preview to all open windows.
 #[tauri::command]
 pub fn apply_appearance_cmd(
     app: AppHandle,
@@ -190,7 +190,7 @@ pub fn apply_appearance_cmd(
     apply_appearance_to_all_windows(&app, theme_index, backdrop_index, intensity)
 }
 
-/// Возвращает накопленную историю записей журнала (до 1000 последних строк).
+/// Returns the accumulated log entry history (up to the last 1000 lines).
 #[tauri::command]
 pub fn get_logs_history_cmd(state: State<'_, AppState>) -> Vec<LogEntry> {
     state
@@ -200,27 +200,27 @@ pub fn get_logs_history_cmd(state: State<'_, AppState>) -> Vec<LogEntry> {
         .unwrap_or_default()
 }
 
-/// Возвращает снимок статистики работы приложения.
+/// Returns a snapshot of application usage statistics.
 #[tauri::command]
 pub fn get_statistics_cmd(state: State<'_, AppState>) -> StatisticsData {
     state.statistics.snapshot()
 }
 
-/// Фиксирует запуск инструмента в статистике.
+/// Records a tool launch in statistics.
 #[tauri::command]
 pub fn register_tool_launch_cmd(state: State<'_, AppState>, tag: Option<String>) {
     if let Err(err) = state.statistics.register_tool_launch_for(tag.as_deref()) {
-        warn!("Не удалось обновить счётчик запусков инструмента: {err}");
+        warn!("Failed to update tool launch counter: {err}");
     }
 }
 
-/// Полностью сбрасывает накопленную статистику и возвращает обновлённый снимок.
+/// Resets all accumulated statistics and returns the updated snapshot.
 #[tauri::command]
 pub fn reset_statistics_cmd(state: State<'_, AppState>) -> Result<StatisticsData, String> {
     state.statistics.reset().map_err(|err| err.to_string())
 }
 
-/// Приостанавливает активную операцию и замораживает её дочерние процессы.
+/// Pauses an active operation and freezes its child processes.
 #[tauri::command]
 pub fn pause_operation_cmd(
     state: State<'_, AppState>,
@@ -238,12 +238,12 @@ pub fn pause_operation_cmd(
                 .taskbar
                 .set_progress_state(TaskbarProgressState::Paused);
         }
-        info!(operation = %key, "Операция поставлена на паузу");
+        info!(operation = %key, "Operation paused");
     }
     paused
 }
 
-/// Возобновляет приостановленную операцию и её дочерние процессы.
+/// Resumes a paused operation and its child processes.
 #[tauri::command]
 pub fn resume_operation_cmd(
     state: State<'_, AppState>,
@@ -261,12 +261,12 @@ pub fn resume_operation_cmd(
                 .taskbar
                 .set_progress_state(TaskbarProgressState::Normal);
         }
-        info!(operation = %key, "Операция снята с паузы");
+        info!(operation = %key, "Operation resumed");
     }
     resumed
 }
 
-/// Отменяет активную операцию по ключу (`"converter"`, `"extractor"`, `"downloader"`).
+/// Cancels an active operation by key (`"converter"`, `"extractor"`, `"downloader"`).
 #[tauri::command]
 pub fn cancel_operation_cmd(
     state: State<'_, AppState>,
@@ -277,12 +277,12 @@ pub fn cancel_operation_cmd(
     let key = format!("{}::{key}:{operation_id}", window.label());
     let cancelled = state.operations.cancel_operation(&key);
     if cancelled {
-        info!(operation = %key, "Запрошена отмена операции пользователем");
+        info!(operation = %key, "Operation cancellation requested by user");
     }
     cancelled
 }
 
-/// Сохраняет выбранный файл как портативное фоновое изображение и возвращает `(AppSettings, data_url)`.
+/// Saves the selected file as a portable backdrop image and returns `(AppSettings, data_url)`.
 #[tauri::command]
 pub async fn set_backdrop_image_cmd(
     app: AppHandle,
@@ -295,7 +295,7 @@ pub async fn set_backdrop_image_cmd(
         store_portable_backdrop_image(app_paths.as_ref(), &src)
     })
     .await
-    .map_err(|err| format!("Ошибка фонового сохранения обоев: {err}"))?
+    .map_err(|err| format!("Background wallpaper save failed: {err}"))?
     .map_err(|err| err.to_string())?;
 
     let updated = state
@@ -306,11 +306,11 @@ pub async fn set_backdrop_image_cmd(
         .map_err(|err| err.to_string())?;
 
     let _ = app.emit("melcora://backdrop-image-changed", ());
-    info!(file = %stored_name, "Установлено пользовательское фоновое изображение");
+    info!(file = %stored_name, "Custom backdrop image set");
     Ok((updated, data_url))
 }
 
-/// Загружает сохранённое портативное фоновое изображение в виде `data:` URL.
+/// Loads the stored portable backdrop image as a `data:` URL.
 #[tauri::command]
 pub async fn get_backdrop_image_data_cmd(
     state: State<'_, AppState>,
@@ -324,11 +324,11 @@ pub async fn get_backdrop_image_data_cmd(
         load_portable_backdrop_data_url(app_paths.as_ref(), &stored_ref)
     })
     .await
-    .map_err(|err| format!("Ошибка чтения фонового изображения: {err}"))?
+    .map_err(|err| format!("Failed to read backdrop image: {err}"))?
     .map_err(|err| err.to_string())
 }
 
-/// Удаляет портативное фоновое изображение и сбрасывает путь в настройках.
+/// Removes the portable backdrop image and clears its path in settings.
 #[tauri::command]
 pub async fn clear_backdrop_image_cmd(
     app: AppHandle,
@@ -337,7 +337,7 @@ pub async fn clear_backdrop_image_cmd(
     let app_paths = Arc::clone(&state.app_paths);
     tokio::task::spawn_blocking(move || remove_portable_backdrop_images(app_paths.as_ref()))
         .await
-        .map_err(|err| format!("Ошибка удаления фонового изображения: {err}"))?;
+        .map_err(|err| format!("Failed to delete backdrop image: {err}"))?;
 
     let updated = state
         .settings
@@ -347,6 +347,6 @@ pub async fn clear_backdrop_image_cmd(
         .map_err(|err| err.to_string())?;
 
     let _ = app.emit("melcora://backdrop-image-changed", ());
-    info!("Пользовательское фоновое изображение удалено");
+    info!("Custom backdrop image removed");
     Ok(updated)
 }

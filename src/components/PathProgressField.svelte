@@ -1,10 +1,11 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
   import LiquidProgressFill from "./LiquidProgressFill.svelte";
+  import { t } from "../lib/i18n/index.svelte";
 
   /**
-   * Поле ввода пути сохранения, которое при запуске задачи плавно накрывается
-   * жидким индикатором прогресса на время выполнения и короткого затухания на 100%.
+   * Output path input field covered by a liquid progress indicator
+   * while an operation is active and during a brief 100% completion fade.
    */
 
   let {
@@ -20,27 +21,27 @@
     displayValueOverride,
     oninput,
   }: {
-    /** Идентификатор input-элемента для связи с label. */
+    /** Input element ID for label association. */
     id?: string;
-    /** Текущий путь к папке назначения. */
+    /** Target output directory path. */
     value?: string;
-    /** Подсказка пустого поля ввода. */
+    /** Empty field placeholder. */
     placeholder?: string;
-    /** Доступная метка для скринридера. */
+    /** Accessible screen-reader label. */
     ariaLabel?: string;
-    /** Блокировка редактирования поля ввода. */
+    /** Disables field editing. */
     disabled?: boolean;
-    /** Идёт ли сейчас операция инструмента. */
+    /** Whether a tool operation is running. */
     active?: boolean;
-    /** Режим без известного процента (анализ/сканирование). */
+    /** Indeterminate mode for scanning/probing. */
     indeterminate?: boolean;
-    /** Прогресс выполнения (0..100). */
+    /** Execution progress percentage (0..100). */
     progress?: number;
-    /** Краткий статус выполнения, отображаемый поверх жидкости. */
+    /** Short status label rendered over the liquid fill. */
     statusText?: string;
-    /** Временный заменяющий текст (например, режим «рядом с оригиналом»), не меняющий value. */
+    /** Temporary display override (e.g. "alongside original" mode) without mutating value. */
     displayValueOverride?: string;
-    /** Обработчик ручного ввода пути пользователем. */
+    /** Manual input handler. */
     oninput?: () => void;
   } = $props();
 
@@ -55,10 +56,10 @@
   let displayCaption = $derived(
     statusText.trim() ||
       (isCompletedPhase
-        ? "Готово"
+        ? t("common.ready")
         : indeterminate
-          ? "Обработка..."
-          : value.trim() || "Выполнение..."),
+          ? t("common.processing")
+          : value.trim() || t("common.running")),
   );
 
   let displayPercent = $derived(

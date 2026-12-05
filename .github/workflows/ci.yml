@@ -19,7 +19,7 @@ jobs:
         with:
           node-version: "22"
           cache: "npm"
-      - name: Проверка типов и сборка UI
+      - name: Type-check, test, and build UI
         run: |
           npm ci
           npm run check
@@ -52,13 +52,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Загрузка собранного UI
+      - name: Download built UI
         uses: actions/download-artifact@v4
         with:
           name: melcora-ui-dist
           path: dist
 
-      - name: Установка системных зависимостей Linux для Tauri
+      - name: Install Linux system dependencies for Tauri
         if: startsWith(matrix.os, 'ubuntu-')
         run: |
           sudo apt-get update
@@ -73,16 +73,16 @@ jobs:
         with:
           workspaces: src-tauri
 
-      - name: Форматирование, Clippy и тесты
+      - name: Check formatting, Clippy, and tests
         run: |
           cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
           cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
           cargo test --locked --manifest-path src-tauri/Cargo.toml
 
-      - name: Сборка портативных бинарников Release
+      - name: Build portable Release binary
         run: cargo build --locked --manifest-path src-tauri/Cargo.toml --release --target ${{ matrix.target }}
 
-      - name: Подготовка архива артефактов
+      - name: Prepare artifact directory
         shell: bash
         run: |
           mkdir -p dist-artifact

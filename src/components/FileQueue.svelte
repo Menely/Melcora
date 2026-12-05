@@ -8,6 +8,7 @@
   import { api, normalizePathKey } from "../lib/ipc";
   import { prefersReducedMotion } from "../lib/motion";
   import { portal } from "../lib/portal";
+  import { formatQueueMbLocalized, t } from "../lib/i18n/index.svelte";
   import type { ScannedFileEntry } from "../lib/types";
 
   export interface FileQueueStatus {
@@ -25,10 +26,10 @@
     selectedPaths = $bindable<string[]>([]),
     osFamily = "windows",
     disabled = false,
-    emptyTitle = "Перетащите медиа или документы сюда",
-    emptyHint = "Поддерживаются видео (MP4, MKV, WebM), аудио (WAV, FLAC, MP3), фото (PNG, WEBP, JPG) и документы (DOCX, PDF)",
-    singleActionLabel = "Конвертировать файл",
-    selectedActionLabel = "Конвертировать выбранные",
+    emptyTitle,
+    emptyHint,
+    singleActionLabel,
+    selectedActionLabel,
     onRemove = (_path: string) => {},
     onRemoveMany,
     onConvertSingle,
@@ -72,12 +73,16 @@
   let dragCleanup: (() => void) | null = null;
   let selectionAnchorKey = $state<string | null>(null);
 
-  const CATEGORY_LABELS: Record<string, { label: string; icon: string }> = {
-    Video: { label: "Видео", icon: "Video" },
-    Audio: { label: "Аудио", icon: "Audio" },
-    Image: { label: "Фото", icon: "Images" },
-    Document: { label: "Документ", icon: "Documents" },
-  };
+  let CATEGORY_LABELS = $derived<Record<string, { label: string; icon: string }>>({
+    Video: { label: t("queue.cat.Video"), icon: "Video" },
+    Audio: { label: t("queue.cat.Audio"), icon: "Audio" },
+    Image: { label: t("queue.cat.Image"), icon: "Images" },
+    Document: { label: t("queue.cat.Document"), icon: "Documents" },
+  });
+  let resolvedEmptyTitle = $derived(emptyTitle ?? t("queue.emptyTitle"));
+  let resolvedEmptyHint = $derived(emptyHint ?? t("queue.emptyHint"));
+  let resolvedSingleActionLabel = $derived(singleActionLabel ?? t("queue.convertSingle"));
+  let resolvedSelectedActionLabel = $derived(selectedActionLabel ?? t("queue.convertSelected"));
 
   let primaryModLabel = $derived(osFamily === "macos" ? "⌘O" : "Ctrl+O");
   let selectAllLabel = $derived(osFamily === "macos" ? "⌘A" : "Ctrl+A");
@@ -257,9 +262,7 @@
 
   function formatTotalBytes(items: ScannedFileEntry[]): string {
     const total = items.reduce((sum, item) => sum + item.sizeBytes, 0);
-    if (total <= 0) return "0 МБ";
-    const mb = total / (1024 * 1024);
-    return mb >= 1024 ? `${(mb / 1024).toFixed(2)} ГБ` : `${mb.toFixed(1)} МБ`;
+    return formatQueueMbLocalized(total);
   }
 
   function folderShortLabel(dirPath: string): string {
@@ -349,11 +352,11 @@
     <div class="drop-icon">
       <SvgIcon name="Upload" size={34} strokeWidth={1.7} />
     </div>
-    <div class="drop-title">{emptyTitle}</div>
-    <p class="drop-hint">{emptyHint}</p>
+    <div class="drop-title">{resolvedEmptyTitle}</div>
+    <p class="drop-hint">{resolvedEmptyHint}</p>
     <div class="drop-btns">
-      <button class="btn" {disabled} onclick={onPickFiles}>Выбрать файлы</button>
-      <button class="btn" {disabled} onclick={onPickFolder}>Выбрать папку</button>
+      <button class="btn" {disabled} onclick={onPickFiles}>{t("common.selectFiles")}</button>
+      <button class="btn" {disabled} onclick={onPickFolder}>{t("common.selectFolder")}</button>
     </div>
   </div>
 {:else}
@@ -362,7 +365,7 @@
   <div
     class="queue-shell drop-surface"
     tabindex="0"
-    aria-label="Список файлов очереди"
+    aria-label={t("queue.listAria")}
     onkeydown={handleQueueKeyDown}
     onclick={(e) => {
       if (!(e.target as HTMLElement | null)?.closest("[data-file-path], button")) {
@@ -413,7 +416,7 @@
               <span class="file-ext">{badgeLabel}</span>
             {/if}
             {#if customOutDir}
-              <span class="file-dir-badge" title={`Папка сохранения: ${customOutDir}`}>
+              <span class="file-dir-badge" title={t("queue.outDirBadgeTitle", { dir: customOutDir })}>
                 <SvgIcon name="Folder" size={11} strokeWidth={2.2} />
                 <span>{folderShortLabel(customOutDir)}</span>
               </span>
@@ -434,11 +437,11 @@
             {#if status.state === "running"}
               {Math.round(status.percent ?? 0)}%
             {:else if status.state === "success"}
-              Готово
+              {t("common.ready")}
             {:else if status.state === "error"}
-              Ошибка
+              {t("common.error")}
             {:else}
-              Ожидание
+              {t("common.idle")}
             {/if}
           </span>
         {/if}
@@ -448,8 +451,8 @@
             <button
               type="button"
               class="row-btn"
-              title="Показать результат в папке"
-              aria-label={`Показать результат для ${item.name}`}
+              title={t("queue.showResultTitle")}
+              aria-label={t("queue.showResultAria", { name: item.name })}
               onclick={() => status.outputPath && api.openPathInShell(status.outputPath, true)}
             >
               <SvgIcon name="Folder" size={16} strokeWidth={2.15} />
@@ -458,8 +461,8 @@
             <button
               type="button"
               class="row-btn"
-              title={singleActionLabel}
-              aria-label={`${singleActionLabel}: ${item.name}`}
+              title={resolvedSingleActionLabel}
+              aria-label={`${resolvedSingleActionLabel}: ${item.name}`}
               {disabled}
               onclick={() => onConvertSingle(item)}
             >
@@ -469,8 +472,8 @@
           <button
             type="button"
             class="row-btn"
-            title="Анализ MediaInfo"
-            aria-label={`Анализ MediaInfo для ${item.name}`}
+            title={t("extractor.mediaInfoTitle")}
+            aria-label={t("extractor.mediaInfoAria", { name: item.name })}
             onclick={() => api.openMediaInfoWindow(item.path)}
           >
             <SvgIcon name="Info" size={16} strokeWidth={2.15} />
@@ -478,8 +481,8 @@
           <button
             type="button"
             class="row-btn row-btn-del"
-            title="Удалить файл"
-            aria-label={`Удалить файл ${item.name}`}
+            title={t("extractor.removeFileTitle")}
+            aria-label={t("extractor.removeFileAria", { name: item.name })}
             {disabled}
             onclick={() => removeManyPaths([item.path])}
           >
@@ -526,7 +529,7 @@
     use:portal
     class="ctx-menu"
     role="menu"
-    aria-label="Действия с очередью файлов"
+    aria-label={t("queue.contextAria")}
     style="left: {menuPos.x}px; top: {menuPos.y}px;"
     transition:fly={{ y: -4, duration: prefersReducedMotion() ? 0 : 150 }}
   >
@@ -544,7 +547,7 @@
           <span class="ctx-head-icon">
             <SvgIcon name="List" size={14} strokeWidth={2.1} />
           </span>
-          <span class="ctx-head-title">Выбрано файлов: {targetItems.length}</span>
+          <span class="ctx-head-title">{t("queue.selectedCount", { count: targetItems.length })}</span>
           <span class="ctx-head-meta tabular">{formatTotalBytes(targetItems)}</span>
         </div>
       {/if}
@@ -568,8 +571,8 @@
           <span class="ctx-ico"><SvgIcon name="Play" size={15} strokeWidth={2} /></span>
           <span class="ctx-label">
             {targetItems.length > 1
-              ? `${selectedActionLabel} (${targetItems.length})`
-              : singleActionLabel}
+              ? `${resolvedSelectedActionLabel} (${targetItems.length})`
+              : resolvedSingleActionLabel}
           </span>
         </button>
       {/if}
@@ -589,8 +592,8 @@
           <span class="ctx-ico"><SvgIcon name="Folder" size={15} strokeWidth={2} /></span>
           <span class="ctx-label">
             {targetItems.length > 1
-              ? `Выбрать папку сохранения (${targetItems.length})...`
-              : "Выбрать папку сохранения..."}
+              ? t("queue.chooseOutDirCount", { count: targetItems.length })
+              : t("queue.chooseOutDir")}
           </span>
         </button>
       {/if}
@@ -607,7 +610,7 @@
           }}
         >
           <span class="ctx-ico"><SvgIcon name="Reset" size={15} strokeWidth={2} /></span>
-          <span class="ctx-label">Сбросить папку сохранения</span>
+          <span class="ctx-label">{t("queue.resetOutDir")}</span>
         </button>
       {/if}
 
@@ -622,7 +625,7 @@
           }}
         >
           <span class="ctx-ico"><SvgIcon name="Folder" size={15} strokeWidth={2} /></span>
-          <span class="ctx-label">Открыть исходник в папке</span>
+          <span class="ctx-label">{t("queue.openSourceFolder")}</span>
         </button>
         {#if singleOutput}
           <button
@@ -635,7 +638,7 @@
             }}
           >
             <span class="ctx-ico"><SvgIcon name="ArrowUpRight" size={15} strokeWidth={2} /></span>
-            <span class="ctx-label">Открыть результат в папке</span>
+            <span class="ctx-label">{t("queue.openResultFolder")}</span>
           </button>
         {/if}
         <button
@@ -648,7 +651,7 @@
           }}
         >
           <span class="ctx-ico"><SvgIcon name="Info" size={15} strokeWidth={2} /></span>
-          <span class="ctx-label">Анализ MediaInfo</span>
+          <span class="ctx-label">{t("extractor.mediaInfoTitle")}</span>
         </button>
         {#if files.length > 1}
           <div class="ctx-sep"></div>
@@ -663,7 +666,7 @@
             }}
           >
             <span class="ctx-ico"><SvgIcon name="ArrowUp" size={15} strokeWidth={2} /></span>
-            <span class="ctx-label">Поднять выше</span>
+            <span class="ctx-label">{t("queue.moveUp")}</span>
           </button>
           <button
             type="button"
@@ -676,7 +679,7 @@
             }}
           >
             <span class="ctx-ico"><SvgIcon name="ArrowDown" size={15} strokeWidth={2} /></span>
-            <span class="ctx-label">Опустить ниже</span>
+            <span class="ctx-label">{t("queue.moveDown")}</span>
           </button>
         {/if}
       {/if}
@@ -693,7 +696,7 @@
           }}
         >
           <span class="ctx-ico"><SvgIcon name="Check" size={15} strokeWidth={2} /></span>
-          <span class="ctx-label">Выделить все</span>
+          <span class="ctx-label">{t("queue.selectAll")}</span>
           <span class="ctx-kbd">{selectAllLabel}</span>
         </button>
       {/if}
@@ -707,7 +710,7 @@
         }}
       >
         <span class="ctx-ico"><SvgIcon name="Close" size={15} strokeWidth={2} /></span>
-        <span class="ctx-label">Снять выделение</span>
+        <span class="ctx-label">{t("queue.clearSelection")}</span>
         <span class="ctx-kbd">Esc</span>
       </button>
 
@@ -725,15 +728,15 @@
         <span class="ctx-ico"><SvgIcon name="Trash" size={15} strokeWidth={2} /></span>
         <span class="ctx-label">
           {targetItems.length > 1
-            ? `Удалить выбранные (${targetItems.length})`
-            : "Удалить из очереди"}
+            ? t("queue.removeSelected", { count: targetItems.length })
+            : t("queue.removeFromQueue")}
         </span>
       </button>
       <div class="ctx-sep"></div>
     {:else}
       <div class="ctx-head">
         <span class="ctx-head-icon"><SvgIcon name="List" size={14} strokeWidth={2.1} /></span>
-        <span class="ctx-head-title">Очередь файлов</span>
+        <span class="ctx-head-title">{t("queue.queueHeadTitle")}</span>
         {#if files.length > 0}
           <span class="ctx-head-meta tabular">{files.length}</span>
         {/if}
@@ -750,7 +753,7 @@
           }}
         >
           <span class="ctx-ico"><SvgIcon name="Check" size={15} strokeWidth={2} /></span>
-          <span class="ctx-label">Выделить все</span>
+          <span class="ctx-label">{t("queue.selectAll")}</span>
           <span class="ctx-kbd">{selectAllLabel}</span>
         </button>
       {/if}
@@ -767,7 +770,7 @@
       }}
     >
       <span class="ctx-ico"><SvgIcon name="Plus" size={15} strokeWidth={2.1} /></span>
-      <span class="ctx-label">Добавить файлы</span>
+      <span class="ctx-label">{t("queue.addFiles")}</span>
       <span class="ctx-kbd">{primaryModLabel}</span>
     </button>
     <button
@@ -781,7 +784,7 @@
       }}
     >
       <span class="ctx-ico"><SvgIcon name="Folder" size={15} strokeWidth={2} /></span>
-      <span class="ctx-label">Добавить папку</span>
+      <span class="ctx-label">{t("queue.addFolder")}</span>
     </button>
     {#if files.length > 0}
       <div class="ctx-sep"></div>
@@ -796,7 +799,7 @@
         }}
       >
         <span class="ctx-ico"><SvgIcon name="Eraser" size={15} strokeWidth={2} /></span>
-        <span class="ctx-label">Очистить очередь</span>
+        <span class="ctx-label">{t("queue.clearAll")}</span>
       </button>
     {/if}
   </div>

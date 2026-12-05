@@ -1,5 +1,6 @@
 <script lang="ts">
   import SvgIcon from "./SvgIcon.svelte";
+  import { t } from "../lib/i18n/index.svelte";
   import { resolveLogSourceMeta } from "../lib/toolRegistry";
   import type { LogEntry, ToolDefinition } from "../lib/types";
 
@@ -15,7 +16,7 @@
     levelFilter = "EVENTS",
     searchQuery = "",
     autoScroll = true,
-    emptyText = "Записей журнала пока нет.",
+    emptyText,
     onClearExternal,
   }: {
     logs?: LogEntry[];
@@ -48,7 +49,7 @@
 
   let normalizedSource = $derived(source.trim().toLowerCase());
 
-  // Фильтрация по источнику, уровню детализации, поиску и локальной кнопке очистки
+  // Filter by source, verbosity level, search query, and local clear baseline.
   let scopedLogs = $derived.by(() => {
     const startIdx = Math.min(clearedBaseline, logs.length);
     const sliced = startIdx > 0 ? logs.slice(startIdx) : logs;
@@ -127,7 +128,7 @@
       copyDone = true;
       setTimeout(() => (copyDone = false), 1400);
     } catch {
-      // Буфер обмена может быть временно недоступен — игнорируем без падения UI
+      // Clipboard may be temporarily unavailable; ignore without breaking the UI.
     }
   }
 </script>
@@ -135,14 +136,14 @@
 <div class="logs-panel-root" class:compact>
   {#if compact && showToolbar}
     <div class="compact-toolbar">
-      <div class="mode-pills" role="tablist" aria-label="Уровень записей журнала">
+      <div class="mode-pills" role="tablist" aria-label={t("logs.compactToolbarAria")}>
         <button
           type="button"
           class="mode-btn"
           class:active={compactMode === "events"}
           onclick={() => (compactMode = "events")}
         >
-          События
+          {t("logs.compactEvents")}
         </button>
         <button
           type="button"
@@ -150,7 +151,7 @@
           class:active={compactMode === "errors"}
           onclick={() => (compactMode = "errors")}
         >
-          Ошибки
+          {t("logs.compactErrors")}
         </button>
         <button
           type="button"
@@ -158,7 +159,7 @@
           class:active={compactMode === "all"}
           onclick={() => (compactMode = "all")}
         >
-          Все (DBG)
+          {t("logs.compactAll")} (DBG)
         </button>
       </div>
 
@@ -168,22 +169,22 @@
         <button
           type="button"
           class="tool-mini-btn"
-          title="Скопировать журнал"
+          title={t("common.copy")}
           disabled={visibleLogs.length === 0}
           onclick={handleCopy}
         >
           <SvgIcon name="Copy" size={12} />
-          <span>{copyDone ? "Скопировано" : "Копия"}</span>
+          <span>{copyDone ? t("common.copied") : t("common.copy")}</span>
         </button>
         <button
           type="button"
           class="tool-mini-btn"
-          title="Очистить отображение журнала"
+          title={t("logs.clear")}
           disabled={scopedLogs.length === 0}
           onclick={handleClear}
         >
           <SvgIcon name="Trash" size={12} />
-          <span>Очистить</span>
+          <span>{t("logs.clear")}</span>
         </button>
       </div>
     </div>
@@ -191,7 +192,7 @@
 
   <div class="logs-scroll scroll-area" bind:this={container} onscroll={handleScroll}>
     {#if visibleLogs.length === 0}
-      <div class="empty-logs">{emptyText}</div>
+      <div class="empty-logs">{emptyText ?? t("logs.emptyDefault")}</div>
     {:else}
       {#each visibleLogs as entry, idx (`${entry.FullTimestamp}-${entry.Source}-${idx}`)}
         {@const srcMeta = resolveLogSourceMeta(entry.Source, tools)}

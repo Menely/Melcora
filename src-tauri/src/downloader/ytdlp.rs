@@ -1,4 +1,4 @@
-//! Сервис загрузки видео/аудио и получения сведений о ролике через `yt-dlp`.
+//! Video/audio download and metadata inspection service powered by `yt-dlp`.
 
 use crate::downloader::manifest::enrich_if_manifest_url;
 use crate::downloader::parser::{
@@ -26,7 +26,7 @@ const MAX_ERROR_TEXT_CHARS: usize = 2000;
 const CHROME_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) \
      AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
 
-/// Реализация [`MediaDownloader`] поверх `yt-dlp`, `ffmpeg` и `deno`.
+/// [`MediaDownloader`] implementation backed by `yt-dlp`, `ffmpeg`, and `deno`.
 pub struct YtdlpDownloader {
     tool_locator: Arc<dyn ToolLocator>,
     process_runner: Arc<dyn ProcessRunner>,
@@ -41,7 +41,7 @@ impl std::fmt::Debug for YtdlpDownloader {
 }
 
 impl YtdlpDownloader {
-    /// Создаёт новый загрузчик `yt-dlp`.
+    /// Creates a new `yt-dlp` downloader.
     #[must_use]
     pub fn new(
         tool_locator: Arc<dyn ToolLocator>,
@@ -62,7 +62,7 @@ impl YtdlpDownloader {
         }
     }
 
-    /// Формирует список аргументов загрузки для `yt-dlp`.
+    /// Builds the download argument list for `yt-dlp`.
     #[must_use]
     pub fn build_download_arguments(request: &DownloadRequest, shim_folder: &Path) -> Vec<String> {
         let output_template = crate::portable::ensure_rooted(
@@ -120,7 +120,7 @@ impl YtdlpDownloader {
         if let Err(err) = fs::create_dir_all(&shim_dir) {
             warn!(
                 error = %err,
-                "Не удалось создать папку yt-dlp-shim; используется исходный каталог ffmpeg"
+                "Failed to create yt-dlp-shim directory; using original ffmpeg directory"
             );
             return ffmpeg_dir.to_path_buf();
         }
@@ -169,7 +169,7 @@ impl MediaDownloader for YtdlpDownloader {
         validate_url(&request.url)?;
         request.output_directory = PathBuf::from(ensure_rooted(&request.output_directory));
         info!(
-            "Начало загрузки через yt-dlp (формат: {}) в папку «{}»",
+            "Starting yt-dlp download (format: {}) to \"{}\"",
             request.format_selector,
             request.output_directory.display()
         );
@@ -231,10 +231,7 @@ impl MediaDownloader for YtdlpDownloader {
             .await?;
 
         if !result.is_success() {
-            error!(
-                code = result.exit_code,
-                "Загрузка yt-dlp завершилась с ошибкой"
-            );
+            error!(code = result.exit_code, "yt-dlp download failed");
             return Err(MelcoraError::ProcessFailed {
                 executable: "yt-dlp".to_owned(),
                 exit_code: Some(result.exit_code),
@@ -254,13 +251,13 @@ impl MediaDownloader for YtdlpDownloader {
             }
         }
         if files.is_empty() || files.iter().any(|path| !is_nonempty_file(path)) {
-            error!("yt-dlp завершился без подтверждённого непустого выходного файла");
+            error!("yt-dlp exited without a confirmed non-empty output file");
             return Err(MelcoraError::OutputMissing {
                 tool: "yt-dlp".to_owned(),
                 expected_path: request.output_directory.clone(),
             });
         }
-        info!("Загрузка медиафайла успешно завершена");
+        info!("Media download completed successfully");
         Ok(())
     }
 
@@ -271,7 +268,7 @@ impl MediaDownloader for YtdlpDownloader {
         cancellation_token: CancellationToken,
     ) -> Result<VideoMetadata> {
         validate_url(url)?;
-        info!("Запрос сведений о ролике и форматах через yt-dlp");
+        info!("Fetching video info and formats via yt-dlp");
 
         let ytdlp_path = self.tool_locator.ytdlp_path()?;
         let deno_dir = self
@@ -308,7 +305,7 @@ impl MediaDownloader for YtdlpDownloader {
                 executable: "yt-dlp".to_owned(),
                 exit_code: Some(result.exit_code),
                 message: format!(
-                    "Не удалось получить сведения о видео. {}",
+                    "Failed to retrieve video info. {}",
                     truncate_text(
                         &redact_urls(&extract_meaningful_error(&result.standard_error)),
                         MAX_ERROR_TEXT_CHARS
@@ -321,7 +318,7 @@ impl MediaDownloader for YtdlpDownloader {
         info!(
             formats = metadata.formats.len(),
             subtitles = metadata.subtitles.len(),
-            "Анализ видео завершён"
+            "Video inspection completed"
         );
 
         Ok(enrich_if_manifest_url(&self.http_client, url, metadata, &cancellation_token).await)
@@ -339,16 +336,16 @@ fn validate_url(raw: &str) -> Result<()> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return Err(MelcoraError::InvalidInput(
-            "Укажите ссылку на видео.".to_owned(),
+            "Please enter a video URL.".to_owned(),
         ));
     }
 
     let parsed = Url::parse(trimmed).map_err(|_| {
-        MelcoraError::InvalidInput("Ссылка должна начинаться с http:// или https://".to_owned())
+        MelcoraError::InvalidInput("URL must start with http:// or https://".to_owned())
     })?;
     if parsed.scheme() != "http" && parsed.scheme() != "https" {
         return Err(MelcoraError::InvalidInput(
-            "Ссылка должна начинаться с http:// или https://".to_owned(),
+            "URL must start with http:// or https://".to_owned(),
         ));
     }
 
@@ -413,7 +410,7 @@ fn link_or_copy(shim_dir: &Path, file_name: &str, source_path: &Path) -> std::io
     debug!(
         target = %target_path.display(),
         source = %source_path.display(),
-        "Символическая ссылка недоступна; выполняется копирование в shim"
+        "Symlink unavailable; copying binary into shim"
     );
     fs::copy(source_path, target_path).map(|_| ())
 }

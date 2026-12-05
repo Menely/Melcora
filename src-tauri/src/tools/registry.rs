@@ -1,176 +1,176 @@
-//! Централизованный реестр всех инструментов и категорий Melcora
-//! (6 рабочих разделов + 9 страниц-заглушек будущих инструментов).
+//! Centralized registry of all Melcora tools and categories
+//! (6 working sections + 9 upcoming placeholder tool pages).
 
 use serde::{Deserialize, Serialize};
 
-/// Описание одного инструмента или служебной вкладки для навигации и витрины.
+/// Description of a single tool or utility tab for navigation and the home showcase.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolDefinition {
-    /// Уникальный строковый тег маршрута (совместим с C# `ToolRegistry`).
+    /// Unique string route tag (compatible with C# `ToolRegistry`).
     pub tag: &'static str,
-    /// Отображаемое название на русском языке.
+    /// Display title.
     pub title: &'static str,
-    /// Короткое описание назначения для главной витрины.
+    /// Short purpose description for the home showcase.
     pub description: &'static str,
-    /// Идентификатор категории (`General`, `Video`, `Audio`, `Metadata`, `Images`, `Documents`, `System`).
+    /// Category identifier (`General`, `Video`, `Audio`, `Metadata`, `Images`, `Documents`, `System`).
     pub category: &'static str,
-    /// Можно ли закрыть вкладку инструмента (`false` для главной страницы).
+    /// Whether the tool tab can be closed (`false` for the home page).
     pub is_closable: bool,
-    /// Доступна ли реализация инструмента сейчас (`false` для 9 заглушек).
+    /// Whether the tool implementation is currently available (`false` for the 9 placeholders).
     pub is_available: bool,
 }
 
-/// Описание категории инструментов для витрины на главной странице.
+/// Description of a tool category for the home page showcase.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolCategoryInfo {
-    /// Идентификатор категории.
+    /// Category identifier.
     pub tag: &'static str,
-    /// Заголовок категории на русском языке.
+    /// Category display title.
     pub title: &'static str,
-    /// Инструменты данной категории.
+    /// Tools in this category.
     pub tools: Vec<ToolDefinition>,
 }
 
 const ALL_TOOLS: &[ToolDefinition] = &[
     ToolDefinition {
         tag: "Home",
-        title: "Главная",
-        description: "Обзор всех инструментов и статистика работы",
+        title: "Home",
+        description: "Overview of all tools and usage statistics",
         category: "System",
         is_closable: false,
         is_available: true,
     },
     ToolDefinition {
         tag: "Converter",
-        title: "Конвертер",
-        description: "Смена контейнера видео, кодирование аудио, изображений и документов",
+        title: "Converter",
+        description: "Video remuxing, audio encoding, image and document conversion",
         category: "General",
         is_closable: true,
         is_available: true,
     },
     ToolDefinition {
         tag: "Extractor",
-        title: "Экстрактор",
-        description: "Извлечение отдельных видео- и аудиодорожек, субтитров и шрифтов",
+        title: "Extractor",
+        description: "Extract individual video/audio tracks, subtitles, and fonts",
         category: "General",
         is_closable: true,
         is_available: true,
     },
     ToolDefinition {
         tag: "Downloader",
-        title: "Загрузчик",
-        description: "Скачивание роликов и списков воспроизведения по ссылке",
+        title: "Downloader",
+        description: "Download videos and playlists by URL",
         category: "General",
         is_closable: true,
         is_available: true,
     },
     ToolDefinition {
         tag: "Transcoder",
-        title: "Транскодер",
-        description: "Перекодирование видео с изменением кодека и параметров качества",
+        title: "Transcoder",
+        description: "Re-encode video with custom codec and quality settings",
         category: "Video",
         is_closable: true,
         is_available: false,
     },
     ToolDefinition {
         tag: "Muxing",
-        title: "Муксинг",
-        description: "Объединение видео и аудиодорожек в готовый файл без перекодирования",
+        title: "Muxing",
+        description: "Combine video and audio tracks into one file without re-encoding",
         category: "Video",
         is_closable: true,
         is_available: false,
     },
     ToolDefinition {
         tag: "Downmix",
-        title: "Даунмикс",
-        description: "Сведение многоканального звука в стерео",
+        title: "Downmix",
+        description: "Mix multi-channel surround audio down to stereo",
         category: "Audio",
         is_closable: true,
         is_available: false,
     },
     ToolDefinition {
         tag: "AudioTrim",
-        title: "Нарезка аудио",
-        description: "Вырезание фрагментов по времени или по границам тишины",
+        title: "Audio Trim",
+        description: "Cut audio segments by timestamps or silence boundaries",
         category: "Audio",
         is_closable: true,
         is_available: false,
     },
     ToolDefinition {
         tag: "MetadataEditor",
-        title: "Редактор метаданных",
-        description: "Просмотр и изменение тегов, названий и обложки",
+        title: "Metadata Editor",
+        description: "View and edit tags, titles, and cover art",
         category: "Metadata",
         is_closable: true,
         is_available: false,
     },
     ToolDefinition {
         tag: "MetadataClear",
-        title: "Очистка метаданных",
-        description: "Полное удаление тегов и служебной информации из файла",
+        title: "Metadata Stripper",
+        description: "Completely remove tags and embedded metadata from files",
         category: "Metadata",
         is_closable: true,
         is_available: false,
     },
     ToolDefinition {
         tag: "Deband",
-        title: "Удаление полос",
-        description: "Устранение чересстрочных помех видеопотока",
+        title: "Deband / Deinterlace",
+        description: "Remove interlacing artifacts from video streams",
         category: "Images",
         is_closable: true,
         is_available: false,
     },
     ToolDefinition {
         tag: "Resize",
-        title: "Ресайз",
-        description: "Изменение разрешения и частоты кадров с перекодированием",
+        title: "Resize",
+        description: "Change resolution and frame rate with re-encoding",
         category: "Images",
         is_closable: true,
         is_available: false,
     },
     ToolDefinition {
         tag: "PdfMaster",
-        title: "PDF мастер",
-        description: "Объединение, разделение и сортировка страниц документов",
+        title: "PDF Master",
+        description: "Merge, split, and reorder document pages",
         category: "Documents",
         is_closable: true,
         is_available: false,
     },
     ToolDefinition {
         tag: "Analytics",
-        title: "Аналитика",
-        description: "Подробная статистика работы, диаграммы активности и рейтинг инструментов",
+        title: "Analytics",
+        description: "Detailed usage statistics, activity charts, and tool rankings",
         category: "System",
         is_closable: true,
         is_available: true,
     },
     ToolDefinition {
         tag: "Settings",
-        title: "Настройки",
-        description: "Оформление окна, название приложения, временные файлы и пресеты",
+        title: "Settings",
+        description: "Window appearance, app branding, temporary files, and presets",
         category: "System",
         is_closable: true,
         is_available: true,
     },
     ToolDefinition {
         tag: "GlobalLogs",
-        title: "Общие логи",
-        description: "Журнал событий приложения и вывода внешних утилит в реальном времени",
+        title: "Global Logs",
+        description: "Real-time application event log and external tool output",
         category: "System",
         is_closable: true,
         is_available: true,
     },
 ];
 
-/// Возвращает полный список зарегистрированных инструментов и вкладок.
+/// Returns the full list of registered tools and tabs.
 #[must_use]
 pub const fn all_tools() -> &'static [ToolDefinition] {
     ALL_TOOLS
 }
 
-/// Ищет определение инструмента по уникальному строковому тегу без учёта регистра.
+/// Finds a tool definition by its unique string tag (case-insensitive).
 #[must_use]
 pub fn find_tool_by_tag(tag: &str) -> Option<&'static ToolDefinition> {
     let trimmed = tag.trim();
@@ -182,16 +182,16 @@ pub fn find_tool_by_tag(tag: &str) -> Option<&'static ToolDefinition> {
         .find(|item| item.tag.eq_ignore_ascii_case(trimmed))
 }
 
-/// Формирует категории витрины главной страницы в исходном порядке секций.
+/// Builds the home page showcase categories in their canonical section order.
 #[must_use]
 pub fn home_categories() -> Vec<ToolCategoryInfo> {
     const CATEGORY_META: [(&str, &str); 6] = [
-        ("General", "Общее"),
-        ("Video", "Видео"),
-        ("Audio", "Аудио"),
-        ("Metadata", "Метаданные"),
-        ("Images", "Изображения"),
-        ("Documents", "Документы"),
+        ("General", "General"),
+        ("Video", "Video"),
+        ("Audio", "Audio"),
+        ("Metadata", "Metadata"),
+        ("Images", "Images"),
+        ("Documents", "Documents"),
     ];
 
     CATEGORY_META
@@ -208,8 +208,8 @@ pub fn home_categories() -> Vec<ToolCategoryInfo> {
         .collect()
 }
 
-/// Определяет логический источник журнала (тег инструмента) по `target` события `tracing`.
-/// Используется как резерв, когда операция не обёрнута в явный контекст `with_tool_log_context`.
+/// Resolves the logical log source (tool tag) from a `tracing` event `target`.
+/// Used as a fallback when an operation is not wrapped in an explicit `with_tool_log_context`.
 #[must_use]
 pub fn resolve_log_source_from_target(target: &str) -> &'static str {
     const TARGET_ROUTES: &[(&str, &str)] = &[

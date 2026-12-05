@@ -35,7 +35,7 @@ export function currentWindowLabel(): string {
   }
 }
 
-/** Нормализует ключ пути с учётом регистрозависимости ФС (`Windows` — case-insensitive, `Linux`/`macOS` — точный путь). */
+/** Normalize path comparison keys by OS filesystem case sensitivity (`Windows` vs `Linux`/`macOS`). */
 export function normalizePathKey(path: string, osFamily = "windows"): string {
   return osFamily === "windows" ? path.toLowerCase() : path;
 }
@@ -71,9 +71,9 @@ let settingsSaveTail: Promise<unknown> = Promise.resolve();
 const activeOperations = new Map<string, Set<string>>();
 let activeToolInstallId: string | null = null;
 
-/** Идентификатор отмены принадлежит только текущему запуску в этом окне. */
+/** Cancellation ID belongs exclusively to the active tool package installation in this window. */
 async function installToolPackage(id: string): Promise<void> {
-  if (activeToolInstallId) throw new Error("В этом окне уже выполняется установка инструмента");
+  if (activeToolInstallId) throw new Error("Tool installation is already running in this window");
   const operationId = crypto.randomUUID();
   activeToolInstallId = operationId;
   try {
@@ -83,7 +83,7 @@ async function installToolPackage(id: string): Promise<void> {
   }
 }
 
-/** Связывает запрос и команды управления с одним запуском в текущем окне. */
+/** Bind an async backend command and its control operations to a per-window operation ID. */
 async function runOperation<T>(key: string, command: string, args: Record<string, unknown>): Promise<T> {
   const operationId = crypto.randomUUID();
   const active = activeOperations.get(key) ?? new Set<string>();
@@ -99,7 +99,7 @@ async function controlOperation(command: string, key: string): Promise<boolean> 
   return results.some(Boolean);
 }
 
-/** Обновляет базовый снимок после события другого окна. */
+/** Sync local settings baseline after an update event from another window. */
 export function acceptSettingsSnapshot(settings: AppSettings): void {
   settingsBaseline = cloneSettings(settings);
 }

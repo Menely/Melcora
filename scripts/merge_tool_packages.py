@@ -1,4 +1,4 @@
-"""Объединение платформенных пакетов после успешных задач Actions."""
+"""Merge per-platform tool manifests and reports after CI matrix builds succeed."""
 import datetime
 import json
 import shutil
@@ -15,9 +15,9 @@ manifest = {
     'packages': [],
 }
 reports = [
-    '# Последний успешный запуск инструментов Melcora',
+    '# Melcora Tools — Latest Build Report',
     '',
-    f'- **Последний запуск (UTC):** `{generated_at}`',
+    f'- **Last workflow run (UTC):** `{generated_at}`',
     '',
 ]
 for root in sorted(source.iterdir()):
@@ -29,7 +29,7 @@ for root in sorted(source.iterdir()):
     for archive in root.glob('*.zip'):
         shutil.copy2(archive, target / archive.name)
 if not manifest['packages']:
-    raise SystemExit('Нет пакетов для публикации')
+    raise SystemExit('No packages found for publication')
 (target / 'manifest.json').write_text(
     json.dumps(manifest, ensure_ascii=False, indent=2),
     encoding='utf-8',

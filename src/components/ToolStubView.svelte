@@ -2,7 +2,12 @@
   import BrandMark from "./BrandMark.svelte";
   import SvgIcon from "./SvgIcon.svelte";
   import { categoryAccent, categoryLabel } from "../lib/icons";
-  import { PLANNED_TOOL_ENGINES } from "../lib/toolRegistry";
+  import {
+    localizePlannedEngine,
+    localizeToolDescription,
+    localizeToolTitle,
+    t,
+  } from "../lib/i18n/index.svelte";
   import type { ToolDefinition } from "../lib/types";
 
   let { tool }: { tool: ToolDefinition } = $props();
@@ -14,30 +19,30 @@
       <div class="stub-icon">
         <SvgIcon name={tool.tag} size={40} strokeWidth={1.65} />
       </div>
-      <div class="stub-status">Модуль в разработке</div>
+      <div class="stub-status">{t("stub.inDevelopment")}</div>
     </div>
 
-    <h2>{tool.title}</h2>
-    <p class="stub-desc">{tool.description}</p>
+    <h2>{localizeToolTitle(tool.tag, tool.title)}</h2>
+    <p class="stub-desc">{localizeToolDescription(tool.tag, tool.description)}</p>
 
     <div class="stub-meta">
       <div class="meta-cell">
-        <span class="meta-key">Направление</span>
+        <span class="meta-key">{t("stub.category")}</span>
         <span class="meta-val">{categoryLabel(tool.category)}</span>
       </div>
       <div class="meta-cell">
-        <span class="meta-key">Целевой движок</span>
-        <span class="meta-val">{PLANNED_TOOL_ENGINES[tool.tag] ?? "Встроенный модуль ядра Melcora"}</span>
+        <span class="meta-key">{t("stub.targetEngine")}</span>
+        <span class="meta-val">{localizePlannedEngine(tool.tag)}</span>
       </div>
       <div class="meta-cell">
-        <span class="meta-key">Канал логов и реестр</span>
+        <span class="meta-key">{t("stub.logChannel")}</span>
         <span class="meta-val mono">Source="{tool.tag}" · src/lib/toolRegistry.ts</span>
       </div>
     </div>
 
     <div class="stub-brand">
       <BrandMark variant="mark" height={12} />
-      <span>Модуль экосистемы Melcora</span>
+      <span>{t("stub.ecosystemFooter")}</span>
     </div>
   </div>
 </div>

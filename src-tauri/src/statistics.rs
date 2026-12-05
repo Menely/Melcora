@@ -1,5 +1,5 @@
-//! Хранилище статистики и подробной аналитики приложения (`statistics.json`),
-//! совместимое с форматом тиков .NET `TimeSpan.Ticks`.
+//! Application statistics and detailed analytics storage (`statistics.json`),
+//! compatible with .NET `TimeSpan.Ticks` format.
 
 use crate::write_atomic;
 use crate::{AppPaths, Result};
@@ -13,78 +13,78 @@ use tracing::warn;
 
 const STATISTICS_FILE_NAME: &str = "statistics.json";
 
-/// Число 100-наносекундных тиков .NET в одной секунде.
+/// Number of .NET 100-nanosecond ticks per second.
 const TICKS_PER_SECOND: u128 = 10_000_000;
 
-/// Максимальное количество дневных записей, хранимых в истории активности.
+/// Maximum number of daily entries retained in the activity history.
 const MAX_DAILY_ACTIVITY_DAYS: usize = 30;
 
-/// Секунд в одних сутках UTC.
+/// Number of seconds in one UTC day.
 const SECONDS_PER_DAY: u64 = 86_400;
 
-/// Вид пакетной операции для раздельного учёта модулей.
+/// Batch operation kind for per-module accounting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StatsOperationKind {
-    /// Конвертация файлов в модуле «Конвертер».
+    /// File conversion in the Converter module.
     Conversion,
-    /// Извлечение потоков в модуле «Экстрактор».
+    /// Stream extraction in the Extractor module.
     Extraction,
-    /// Скачивание медиа в модуле «Загрузчик».
+    /// Media download in the Downloader module.
     Download,
 }
 
-/// Агрегированная активность приложения за один календарный день.
+/// Aggregated application activity for a single calendar day.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase", default)]
 pub struct DailyActivityPoint {
-    /// Календарная дата в формате `YYYY-MM-DD` (UTC).
+    /// Calendar date in `YYYY-MM-DD` (UTC) format.
     pub date: String,
-    /// Количество запусков инструментов за день.
+    /// Number of tool launches on that day.
     pub launches: i32,
-    /// Количество успешно обработанных файлов за день.
+    /// Number of successfully processed files on that day.
     pub files: i32,
-    /// Длительность работы в приложении за день (в секундах).
+    /// Time spent in the app on that day (in seconds).
     pub seconds: i64,
-    /// Объём обработанных данных за день (в байтах).
+    /// Total data processed on that day (in bytes).
     pub bytes: u64,
 }
 
-/// Данные статистики и аналитики для сериализации в `statistics.json`.
+/// Statistics and analytics data serialized to `statistics.json`.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase", default)]
 pub struct StatisticsData {
-    /// Суммарное количество запусков инструментов.
+    /// Total number of tool launches.
     pub total_tool_launches: i32,
-    /// Суммарное количество обработанных файлов.
+    /// Total number of processed files.
     pub total_processed_files: i32,
-    /// Общее время работы в приложении (в 100-нс тиках .NET).
+    /// Total time spent in the app (in .NET 100-ns ticks).
     pub total_time_in_app_ticks: i64,
-    /// Общее количество сессий (запусков приложения).
+    /// Total number of sessions (app launches).
     pub session_count: i32,
-    /// Дата первого зафиксированного запуска (`YYYY-MM-DD`).
+    /// Date of the first recorded launch (`YYYY-MM-DD`).
     pub first_seen_date: Option<String>,
-    /// Суммарный объём обработанных файлов в байтах.
+    /// Total volume of processed files in bytes.
     pub total_processed_bytes: u64,
-    /// Количество файлов, успешно обработанных Конвертером.
+    /// Number of files successfully processed by Converter.
     pub total_conversions: i32,
-    /// Количество файлов, успешно обработанных Экстрактором.
+    /// Number of files successfully processed by Extractor.
     pub total_extractions: i32,
-    /// Количество успешных загрузок в Загрузчике.
+    /// Number of successful downloads in Downloader.
     pub total_downloads: i32,
-    /// Общее число успешно завершённых заданий.
+    /// Total number of succeeded jobs.
     pub total_success_jobs: i32,
-    /// Общее число заданий, завершившихся ошибкой.
+    /// Total number of failed jobs.
     pub total_failed_jobs: i32,
-    /// Количество запусков по тегу инструмента (`Converter`, `Extractor`, ...).
+    /// Launch counts keyed by tool tag (`Converter`, `Extractor`, ...).
     pub tool_launches_by_tag: BTreeMap<String, i32>,
-    /// Распределение обработанных файлов по типам медиа (`Video`, `Audio`, ...).
+    /// Processed file counts keyed by media category (`Video`, `Audio`, ...).
     pub files_by_category: BTreeMap<String, i32>,
-    /// Посуточная история активности (до 30 последних дней).
+    /// Daily activity history (up to the last 30 days).
     pub daily_activity: Vec<DailyActivityPoint>,
 }
 
 impl StatisticsData {
-    /// Возвращает накопленное время работы в виде [`Duration`].
+    /// Returns accumulated runtime duration as a [`Duration`].
     #[must_use]
     pub fn total_time(&self) -> Duration {
         if self.total_time_in_app_ticks <= 0 {
@@ -126,7 +126,7 @@ impl StatisticsData {
     }
 }
 
-/// Потокобезопасный менеджер статистики и аналитики работы приложения.
+/// Thread-safe manager for application usage statistics and analytics.
 pub struct StatisticsStore {
     file_path: PathBuf,
     data: Mutex<StatisticsData>,
@@ -142,7 +142,7 @@ impl std::fmt::Debug for StatisticsStore {
 }
 
 impl StatisticsStore {
-    /// Загружает статистику из каталога данных приложения.
+    /// Loads statistics from the application data directory.
     #[must_use]
     pub fn load(app_paths: &Arc<dyn AppPaths>) -> Self {
         let file_path = app_paths.data_directory().join(STATISTICS_FILE_NAME);
@@ -155,7 +155,7 @@ impl StatisticsStore {
         }
     }
 
-    /// Возвращает снимок текущих счётчиков и рядов аналитики.
+    /// Returns a snapshot of current counters and analytics series.
     #[must_use]
     pub fn snapshot(&self) -> StatisticsData {
         self.data
@@ -164,7 +164,7 @@ impl StatisticsStore {
             .unwrap_or_default()
     }
 
-    /// Регистрирует новую сессию при запуске приложения и сохраняет на диск.
+    /// Records a new session on application startup and persists to disk.
     pub fn register_session(&self) -> Result<()> {
         let today = current_utc_date_iso();
         let _persistence = self.persistence.lock().unwrap_or_else(|p| p.into_inner());
@@ -175,12 +175,12 @@ impl StatisticsStore {
         save_statistics(&self.file_path, &snapshot)
     }
 
-    /// Увеличивает счётчик запусков инструментов на 1 (без указания тега).
+    /// Increments the tool launch counter by 1 (without a specific tag).
     pub fn register_tool_launch(&self) -> Result<()> {
         self.register_tool_launch_for(None)
     }
 
-    /// Фиксирует запуск инструмента (и при наличии `tag` учитывает его в рейтинге модулей).
+    /// Records a tool launch (and increments the per-tool counter if `tag` is provided).
     pub fn register_tool_launch_for(&self, tag: Option<&str>) -> Result<()> {
         let today = current_utc_date_iso();
         let clean_tag = tag.map(str::trim).filter(|value| !value.is_empty());
@@ -200,7 +200,7 @@ impl StatisticsStore {
         save_statistics(&self.file_path, &snapshot)
     }
 
-    /// Увеличивает счётчик обработанных файлов (если `count > 0`) и сохраняет на диск.
+    /// Increments the processed files counter (if `count > 0`) and persists to disk.
     pub fn add_processed_files(&self, count: i32) -> Result<()> {
         if count <= 0 {
             return Ok(());
@@ -216,7 +216,7 @@ impl StatisticsStore {
         save_statistics(&self.file_path, &snapshot)
     }
 
-    /// Фиксирует результат пакета операций (успехи, сбои, объём и распределение по категориям).
+    /// Records the outcome of an operation batch (successes, failures, byte count, and category counts).
     pub fn record_operation_batch(
         &self,
         kind: StatsOperationKind,
@@ -274,7 +274,7 @@ impl StatisticsStore {
         save_statistics(&self.file_path, &snapshot)
     }
 
-    /// Добавляет проведённое в приложении время к статистике и сохраняет на диск.
+    /// Adds elapsed runtime in the application to statistics and persists to disk.
     pub fn add_time_in_app(&self, elapsed: Duration) -> Result<()> {
         if elapsed.is_zero() {
             return Ok(());
@@ -298,7 +298,7 @@ impl StatisticsStore {
         save_statistics(&self.file_path, &snapshot)
     }
 
-    /// Полностью сбрасывает накопленную статистику с сохранением текущей сессии.
+    /// Resets accumulated statistics while preserving the current session.
     pub fn reset(&self) -> Result<StatisticsData> {
         let today = current_utc_date_iso();
         let _persistence = self.persistence.lock().unwrap_or_else(|p| p.into_inner());
@@ -321,7 +321,7 @@ impl StatisticsStore {
     }
 }
 
-/// Возвращает текущую дату UTC в формате `YYYY-MM-DD`.
+/// Returns the current UTC date formatted as `YYYY-MM-DD`.
 #[must_use]
 pub fn current_utc_date_iso() -> String {
     let secs = SystemTime::now()
@@ -331,7 +331,7 @@ pub fn current_utc_date_iso() -> String {
     days_to_iso_date(days)
 }
 
-/// Преобразует количество дней с эпохи Unix (`1970-01-01`) в строку `YYYY-MM-DD`.
+/// Converts days since the Unix epoch (`1970-01-01`) into a `YYYY-MM-DD` string.
 #[must_use]
 pub fn days_to_iso_date(days_since_epoch: i64) -> String {
     let z = days_since_epoch + 719_468;
@@ -360,7 +360,7 @@ fn load_statistics(file_path: &Path) -> StatisticsData {
         None => {
             warn!(
                 path = %file_path.display(),
-                "Не удалось прочитать файл статистики; счётчики сброшены"
+                "Failed to read statistics file; counters were reset"
             );
             StatisticsData::default()
         }

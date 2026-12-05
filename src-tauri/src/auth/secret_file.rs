@@ -1,4 +1,4 @@
-//! Ограниченный доступ к файлам с секретами до записи содержимого.
+//! Restricted file access for secret files before writing content.
 
 use crate::Result;
 use rand::{RngCore, rngs::OsRng};
@@ -7,7 +7,7 @@ use std::fs::OpenOptions;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 
-/// Создаёт уникальный закрытый файл; вызывающая сторона владеет его удалением.
+/// Creates a unique private file; the caller owns deleting it.
 pub(crate) fn create_private(directory: &Path, prefix: &str) -> Result<(PathBuf, File)> {
     fs::create_dir_all(directory)?;
     loop {
@@ -47,8 +47,8 @@ fn create_new_private(path: &Path) -> Result<File> {
     use windows::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
     use windows::core::{BOOL, w};
 
-    // SAFETY: сигнатура и соглашение вызова соответствуют CreateFileW из kernel32;
-    // SECURITY_ATTRIBUTES и HANDLE имеют системную раскладку Win32.
+    // SAFETY: Signature and calling convention match `CreateFileW` from kernel32;
+    // `SECURITY_ATTRIBUTES` and `HANDLE` match the Win32 system layout.
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn CreateFileW(
@@ -65,7 +65,7 @@ fn create_new_private(path: &Path) -> Result<File> {
     const CREATE_NEW: u32 = 1;
     const FILE_ATTRIBUTE_NORMAL: u32 = 0x80;
 
-    // canonicalize существующего родителя сохраняет поддержку длинных путей Windows.
+    // Canonicalizing the existing parent preserves Windows long-path support.
     let parent = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -73,13 +73,13 @@ fn create_new_private(path: &Path) -> Result<File> {
     let name = path.file_name().ok_or_else(|| {
         std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
-            "Не указано имя приватного файла",
+            "Private file name is missing",
         )
     })?;
     let absolute = fs::canonicalize(parent)?.join(name);
     let wide: Vec<u16> = absolute.as_os_str().encode_wide().chain(Some(0)).collect();
     let mut descriptor = PSECURITY_DESCRIPTOR::default();
-    // SAFETY: статическая SDDL-строка завершена нулём; выходной указатель валиден.
+    // SAFETY: The static SDDL string is null-terminated; the output pointer is valid.
     unsafe {
         ConvertStringSecurityDescriptorToSecurityDescriptorW(
             w!("D:P(A;;FA;;;SY)(A;;FA;;;OW)"),
@@ -89,16 +89,16 @@ fn create_new_private(path: &Path) -> Result<File> {
         )
     }
     .map_err(|error| {
-        crate::MelcoraError::Crypto(format!("Не удалось создать разрешения файла: {error}"))
+        crate::MelcoraError::Crypto(format!("Failed to create file permissions: {error}"))
     })?;
     let attributes = SECURITY_ATTRIBUTES {
         nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
         lpSecurityDescriptor: descriptor.0,
         bInheritHandle: BOOL(0),
     };
-    // SAFETY: буфер пути завершён нулём, attributes и descriptor живы до возврата
-    // синхронного вызова. CREATE_NEW запрещает открытие существующей цели; приватная
-    // DACL устанавливается ядром одновременно с появлением файла, handle не наследуется.
+    // SAFETY: The path buffer is null-terminated, and `attributes` and `descriptor` stay alive
+    // until the synchronous call returns. `CREATE_NEW` forbids opening an existing target; the
+    // private DACL is applied by the kernel atomically on creation, and the handle is not inherited.
     let handle = unsafe {
         CreateFileW(
             wide.as_ptr(),
@@ -111,15 +111,15 @@ fn create_new_private(path: &Path) -> Result<File> {
         )
     };
     let outcome = if handle.is_invalid() {
-        // Сохраняем GetLastError до LocalFree, чтобы не потерять причину отказа CreateFileW.
+        // Capture `GetLastError` before `LocalFree` so `CreateFileW`'s error reason is preserved.
         Err(crate::MelcoraError::Io(std::io::Error::last_os_error()))
     } else {
-        // SAFETY: CreateFileW вернул единственный валидный HANDLE; владение передаётся
-        // File ровно один раз, после чего дескриптор закрывает стандартная библиотека.
+        // SAFETY: `CreateFileW` returned a single valid `HANDLE`; ownership is transferred to `File`
+        // exactly once, after which the standard library closes the handle.
         Ok(unsafe { File::from_raw_handle(handle.0) })
     };
-    // SAFETY: descriptor выделен ConvertStringSecurityDescriptorToSecurityDescriptorW;
-    // CreateFileW уже скопировал данные, освобождение выполняется ровно один раз.
+    // SAFETY: `descriptor` was allocated by `ConvertStringSecurityDescriptorToSecurityDescriptorW`;
+    // `CreateFileW` has already copied the data, so freeing runs exactly once.
     let _ = unsafe { LocalFree(Some(HLOCAL(descriptor.0))) };
     outcome
 }
@@ -168,12 +168,12 @@ mod regression_tests {
         finished.store(true, Ordering::Release);
         let observed = observer
             .join()
-            .map_err(|_| std::io::Error::other("Наблюдатель разрешений завершился аварийно"))??;
+            .map_err(|_| std::io::Error::other("Permission observer panicked"))??;
         creation?;
         assert_eq!(observed.0, 256);
         assert!(
             !observed.1,
-            "Наблюдатель увидел файл с унаследованной DACL до установки приватных разрешений"
+            "Observer saw a file with an inherited DACL before private permissions were applied"
         );
         Ok(())
     }
@@ -190,7 +190,7 @@ mod regression_tests {
         use windows::core::PCWSTR;
         let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
         let mut descriptor = PSECURITY_DESCRIPTOR::default();
-        // SAFETY: путь завершён нулём; выходной указатель валиден; Win32 выделяет descriptor.
+        // SAFETY: Path is null-terminated; output pointer is valid; Win32 allocates `descriptor`.
         unsafe {
             GetNamedSecurityInfoW(
                 PCWSTR(wide.as_ptr()),
@@ -207,10 +207,11 @@ mod regression_tests {
         .map_err(std::io::Error::other)?;
         let mut control = 0;
         let mut revision = 0;
-        // SAFETY: descriptor выделен GetNamedSecurityInfoW и жив до LocalFree; выходные поля валидны.
+        // SAFETY: `descriptor` was allocated by `GetNamedSecurityInfoW` and remains valid until
+        // `LocalFree`; output fields are valid.
         let result =
             unsafe { GetSecurityDescriptorControl(descriptor, &mut control, &mut revision) };
-        // SAFETY: descriptor освобождается ровно один раз после чтения его полей.
+        // SAFETY: `descriptor` is freed exactly once after reading its fields.
         let _ = unsafe { LocalFree(Some(HLOCAL(descriptor.0))) };
         result.map_err(std::io::Error::other)?;
         Ok(control & SE_DACL_PROTECTED.0 != 0)

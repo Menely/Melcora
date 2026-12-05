@@ -11,6 +11,7 @@
   import SvgIcon from "../components/SvgIcon.svelte";
   import ToolLogsPanel from "../components/ToolLogsPanel.svelte";
   import { api, events, normalizePathKey, pickDirectoryDialog, pickFilesDialog, subscribeSafe } from "../lib/ipc";
+  import { formatQueueMbLocalized, t } from "../lib/i18n/index.svelte";
   import { moveArrayItem } from "../lib/motion";
   import { slidingPill } from "../lib/slidingPill";
   import type {
@@ -23,12 +24,12 @@
     ScannedFileEntry,
   } from "../lib/types";
 
-  const CATEGORIES = [
-    { idx: 0, label: "Видео", icon: "Video", key: "Video" },
-    { idx: 1, label: "Аудио", icon: "Audio", key: "Audio" },
-    { idx: 2, label: "Документы", icon: "Documents", key: "Document" },
-    { idx: 3, label: "Фото", icon: "Images", key: "Image" },
-  ] as const;
+  let CATEGORIES = $derived([
+    { idx: 0, label: t("converter.cat.Video"), icon: "Video", key: "Video" },
+    { idx: 1, label: t("converter.cat.Audio"), icon: "Audio", key: "Audio" },
+    { idx: 2, label: t("converter.cat.Document"), icon: "Documents", key: "Document" },
+    { idx: 3, label: t("converter.cat.Image"), icon: "Images", key: "Image" },
+  ] as const);
 
   const VIDEO_LABELS = ["MKV", "MP4", "MOV", "WebM", "AVI", "M4V", "TS"];
   const AUDIO_LABELS = ["AAC", "WAV", "FLAC", "OPUS", "MP3", "ALAC", "AC3", "EAC3"];
@@ -106,7 +107,32 @@
   let isConverting = $state(false);
   let isPaused = $state(false);
   let progressPercent = $state(0);
-  let currentFileTitle = $state("Ожидание");
+  let currentFileKind = $state<
+    "idle" | "preparing" | "paused" | "processing" | "done" | "doneWithErrors" | "cancelled" | "failed" | "file"
+  >("idle");
+  let currentFileName = $state("");
+  let currentFileTitle = $derived.by(() => {
+    switch (currentFileKind) {
+      case "idle":
+        return t("common.idle");
+      case "preparing":
+        return t("converter.preparing");
+      case "paused":
+        return t("common.paused");
+      case "processing":
+        return t("common.processing");
+      case "done":
+        return t("common.ready");
+      case "doneWithErrors":
+        return t("converter.finishedWithErrors");
+      case "cancelled":
+        return t("converter.stoppedByUser");
+      case "failed":
+        return t("converter.executionError");
+      case "file":
+        return currentFileName || t("common.processing");
+    }
+  });
   let currentFilePercent = $state("");
   let statusText = $state("");
   let etaText = $state("--");
@@ -213,7 +239,7 @@
       flacCompressionIndex = effectiveSettings.FlacCompressionIndex ?? 2;
       bitrateIndex = effectiveSettings.BitrateIndex ?? 2;
       isWebpLossless = effectiveSettings.IsWebpLossless;
-      // Приписка по умолчанию строго выключена, даже при миграции со старых настроек
+      // Keep suffixes strictly disabled by default, even when migrating from older settings
       useSuffixVideo = effectiveSettings.UseSuffixVideo ?? false;
       suffixVideo = effectiveSettings.SuffixVideo?.trim() ? effectiveSettings.SuffixVideo : "_conv";
       useSuffixAudio = effectiveSettings.UseSuffixAudio ?? false;
@@ -250,7 +276,7 @@
     autoSaveTimer = setTimeout(() => {
       autoSaveTimer = null;
       lastSavedSig = sig;
-      api.saveSettings(next).then(([saved]) => onSettingsChanged(saved)).catch((err) => { statusText = `Не удалось сохранить настройки: ${String(err)}`; lastSavedSig = ""; });
+      api.saveSettings(next).then(([saved]) => onSettingsChanged(saved)).catch((err) => { statusText = t("converter.saveSettingsError", { error: String(err) }); lastSavedSig = ""; });
     }, 250);
   });
 
@@ -283,10 +309,24 @@
       }
 
       progressPercent = overall;
-      currentFileTitle = isPaused ? "На паузе" : report.FileName || "Обработка...";
+      if (isPaused) {
+        currentFileKind = "paused";
+        currentFileName = "";
+      } else if (report.FileName) {
+        currentFileKind = "file";
+        currentFileName = report.FileName;
+      } else {
+        currentFileKind = "processing";
+        currentFileName = "";
+      }
       currentFilePercent = `${Math.round(nextJobPct)}%`;
       const filePart = report.FileName ? ` (${report.FileName})` : "";
-      statusText = `${report.CompletedJobs} / ${report.TotalJobs} · Задание: ${Math.round(nextJobPct)}%${filePart}`;
+      statusText = t("converter.jobProgress", {
+        done: report.CompletedJobs,
+        total: report.TotalJobs,
+        pct: Math.round(nextJobPct),
+        file: filePart,
+      });
 
       if (report.InputFilePath) {
         const key = normalizePathKey(report.InputFilePath, osFamily);
@@ -418,8 +458,8 @@
       } else if (dirs.length > 1) {
         outputPathLabel =
           saveAlongsideOriginal && !customCatDir
-            ? `Папки оригиналов (${dirs.length})`
-            : `Несколько папок (${dirs.length})`;
+            ? t("converter.originalFoldersCount", { count: dirs.length })
+            : t("converter.severalFoldersCount", { count: dirs.length });
         outputPathTitle = dirs.join("\n");
         openablePath = dirs[0] ?? null;
       }
@@ -457,12 +497,7 @@
   );
 
   let totalBytes = $derived(files.reduce((sum, item) => sum + item.sizeBytes, 0));
-  let formattedTotalSize = $derived.by(() => {
-    if (totalBytes <= 0) return "0 МБ";
-    const mb = totalBytes / (1024 * 1024);
-    if (mb >= 1024) return `${(mb / 1024).toFixed(2)} ГБ`;
-    return `${mb.toFixed(1)} МБ`;
-  });
+  let formattedTotalSize = $derived(formatQueueMbLocalized(totalBytes));
 
   let completedInQueue = $derived(
     files.filter((f) => {
@@ -481,13 +516,13 @@
     for (const f of files) {
       const st = fileStatuses[normalizePathKey(f.path, osFamily)];
       if (st?.state === "error") {
-        msgs.push(`${f.name}: ${st.errorMessage || "Неизвестная ошибка конвертации"}`);
+        msgs.push(`${f.name}: ${st.errorMessage || t("converter.unknownError")}`);
       }
     }
     if (msgs.length === 0) {
       for (const r of results) {
         if (!r.IsSuccess) {
-          msgs.push(r.ErrorMessage || "Неизвестная ошибка конвертации");
+          msgs.push(r.ErrorMessage || t("converter.unknownError"));
         }
       }
     }
@@ -495,11 +530,11 @@
   });
   let allErrors = $derived(scanError ? [scanError, ...failedMessages] : failedMessages);
   let summaryStatus = $derived.by(() => {
-    if (isConverting && isPaused) return { label: "Пауза", kind: "paused" as const };
-    if (isConverting) return { label: "В работе", kind: "running" as const };
-    if (allErrors.length > 0) return { label: "С ошибками", kind: "error" as const };
-    if (results.length > 0 && errorCount === 0) return { label: "Готово", kind: "success" as const };
-    return { label: "Ожидание", kind: "idle" as const };
+    if (isConverting && isPaused) return { label: t("common.pause"), kind: "paused" as const };
+    if (isConverting) return { label: t("converter.inProgress"), kind: "running" as const };
+    if (allErrors.length > 0) return { label: t("converter.withErrors"), kind: "error" as const };
+    if (results.length > 0 && errorCount === 0) return { label: t("common.ready"), kind: "success" as const };
+    return { label: t("common.idle"), kind: "idle" as const };
   });
 
   async function addPaths(rawPaths: string[]) {
@@ -533,9 +568,9 @@
         const autoDir = parentDirectoryOf(files[0].path);
         if (autoDir) targetDirectory = autoDir;
       }
-      statusText = `В очереди: ${files.length}`;
+      statusText = t("converter.inQueueCount", { count: files.length });
     } catch (err) {
-      scanError = `Ошибка сканирования: ${String(err)}`;
+      scanError = t("converter.scanError", { error: String(err) });
       statusText = scanError;
     }
   }
@@ -662,7 +697,7 @@
       return;
     }
 
-    // Чистим пути категорий, которых больше нет в очереди
+    // Prune custom output directories for categories no longer in the queue
     const aliveCats = new Set(files.map((f) => f.category));
     const nextCatDirs: Partial<Record<FileCategory, string>> = {};
     for (const [k, v] of Object.entries(categoryOutputDirs) as [FileCategory, string][]) {
@@ -694,7 +729,8 @@
     targetDirectoryManual = false;
     activeJobProgress.clear();
     progressPercent = 0;
-    currentFileTitle = "Ожидание";
+    currentFileKind = "idle";
+    currentFileName = "";
     currentFilePercent = "";
     statusText = "";
     etaText = "--";
@@ -711,7 +747,7 @@
       const [saved] = await api.saveSettings(updated);
       onSettingsChanged(saved);
     } catch {
-      // не блокируем запуск при ошибке сохранения предпочтений
+      // Do not block conversion launch if saving preferences fails
     }
   }
 
@@ -722,7 +758,8 @@
       if (ok) {
         isPaused = true;
         pauseStartedAtMs = Date.now();
-        currentFileTitle = "На паузе";
+        currentFileKind = "paused";
+        currentFileName = "";
       }
     } else {
       const ok = await api.resumeOperation("converter");
@@ -732,7 +769,8 @@
           startedAtMs += Date.now() - pauseStartedAtMs;
           pauseStartedAtMs = 0;
         }
-        currentFileTitle = "Обработка...";
+        currentFileKind = "processing";
+        currentFileName = "";
       }
     }
   }
@@ -765,7 +803,8 @@
     fileStatuses = nextStatuses;
 
     etaText = "--";
-    currentFileTitle = "Подготовка...";
+    currentFileKind = "preparing";
+    currentFileName = "";
     currentFilePercent = "0%";
     statusText = `0 / ${targetPaths.length}`;
     startedAtMs = Date.now();
@@ -864,13 +903,18 @@
 
       const errCnt = list.filter((r) => !r.IsSuccess).length;
       progressPercent = 100;
-      currentFileTitle = errCnt > 0 ? "Завершено с ошибками" : "Готово";
+      currentFileKind = errCnt > 0 ? "doneWithErrors" : "done";
+      currentFileName = "";
       currentFilePercent = "100%";
-      statusText = errCnt > 0 ? `${list.length} / ${list.length} · Ошибок: ${errCnt}` : `${list.length} / ${list.length} · Готово`;
+      statusText =
+        errCnt > 0
+          ? t("converter.doneWithErrors", { total: list.length, errors: errCnt })
+          : t("converter.doneOk", { total: list.length });
       etaText = formatEta((Date.now() - startedAtMs) / 1000);
     } catch (err) {
       const msg = String(err);
-      const isCancelled = msg.toLowerCase().includes("отмен");
+      const lowerMsg = msg.toLowerCase();
+      const isCancelled = lowerMsg.includes("cancel") || lowerMsg.includes("отмен");
       const cancelledStatuses: Record<string, FileQueueStatus> = { ...fileStatuses };
       for (const p of targetPaths) {
         const key = normalizePathKey(p, osFamily);
@@ -886,8 +930,9 @@
       if (!isCancelled) {
         scanError = msg;
       }
-      statusText = `Остановлено: ${msg}`;
-      currentFileTitle = isCancelled ? "Остановлено пользователем" : "Ошибка выполнения";
+      statusText = t("converter.stoppedStatus", { msg });
+      currentFileKind = isCancelled ? "cancelled" : "failed";
+      currentFileName = "";
     } finally {
       isConverting = false;
       isPaused = false;
@@ -902,7 +947,7 @@
       copiedErrors = true;
       window.setTimeout(() => (copiedErrors = false), 1500);
     } catch {
-      // игнорируем ошибку буфера обмена
+      // Ignore clipboard access error
     }
   }
 
@@ -940,11 +985,11 @@
 <svelte:window onpaste={handlePaste} onkeydown={handleKeyDown} />
 
 <div class="tool-grid">
-  <!-- ===== ЛЕВАЯ КОЛОНКА (65%) ===== -->
+  <!-- ===== LEFT COLUMN (65%) ===== -->
   <section class="left-col">
     <header class="col-header">
       <div class="title-wrap">
-        <h2>Конвертер</h2>
+        <h2>{t("converter.title")}</h2>
       </div>
 
       <div class="header-actions">
@@ -953,8 +998,8 @@
             type="button"
             class="seg-btn icon-seg-btn"
             class:active={leftPane === "files"}
-            title="Очередь файлов"
-            aria-label="Очередь файлов"
+            title={t("converter.tabFiles")}
+            aria-label={t("converter.tabFiles")}
             onclick={() => selectLeftPane("files")}
           >
             <SvgIcon name="List" size={16} strokeWidth={2.25} />
@@ -963,8 +1008,8 @@
             type="button"
             class="seg-btn icon-seg-btn"
             class:active={leftPane === "logs"}
-            title="Журнал логов"
-            aria-label="Журнал логов"
+            title={t("converter.tabLogs")}
+            aria-label={t("converter.tabLogs")}
             onclick={() => selectLeftPane("logs")}
           >
             <SvgIcon name="Logs" size={16} strokeWidth={2.25} />
@@ -1012,7 +1057,7 @@
               {logs}
               source="Converter"
               compact={true}
-              emptyText="Логи конвертации появятся здесь."
+              emptyText={t("converter.logsEmpty")}
             />
           {/if}
         </div>
@@ -1023,10 +1068,10 @@
       <div class="dir-line">
         <PathProgressField
           id="converter-target-dir"
-          ariaLabel="Папка для сохранения результатов"
+          ariaLabel={t("converter.outDirAria")}
           bind:value={targetDirectory}
-          displayValueOverride={saveAlongsideOriginal ? "Сохранение в папку каждого оригинала" : undefined}
-          placeholder="Выберите папку для сохранения результатов..."
+          displayValueOverride={saveAlongsideOriginal ? t("converter.alongsideOverride") : undefined}
+          placeholder={t("converter.outDirPlaceholder")}
           disabled={isConverting || saveAlongsideOriginal}
           active={isConverting}
           progress={progressPercent}
@@ -1038,10 +1083,10 @@
         <button
           class="btn"
           disabled={isConverting || saveAlongsideOriginal}
-          title={saveAlongsideOriginal ? "Отключите «Сохранять рядом с оригиналом» в общих настройках" : undefined}
+          title={saveAlongsideOriginal ? t("converter.alongsideDisableHint") : undefined}
           onclick={pickOutDir}
         >
-          Обзор...
+          {t("common.browse")}
         </button>
       </div>
 
@@ -1052,7 +1097,7 @@
           onclick={() => openableBottomFolder && api.openPathInShell(openableBottomFolder, false)}
         >
           <SvgIcon name="Folder" size={14} />
-          <span>Открыть папку</span>
+          <span>{t("common.openFolder")}</span>
         </button>
 
         {#if isConverting}
@@ -1063,7 +1108,7 @@
             onclick={togglePauseConversion}
           >
             <SvgIcon name={isPaused ? "Play" : "Pause"} size={15} strokeWidth={2.2} />
-            <span>{isPaused ? "Продолжить" : "Пауза"}</span>
+            <span>{isPaused ? t("common.resume") : t("common.pause")}</span>
           </button>
           <button
             type="button"
@@ -1074,7 +1119,7 @@
             }}
           >
             <SvgIcon name="Close" size={15} strokeWidth={2.2} />
-            <span>Завершить</span>
+            <span>{t("common.finish")}</span>
           </button>
         {:else}
           <button
@@ -1082,14 +1127,14 @@
             disabled={!canStartConversion}
             onclick={() => runConversion(files.map((f) => f.path))}
           >
-            Начать конвертацию
+            {t("converter.start")}
           </button>
         {/if}
       </div>
     </div>
   </section>
 
-  <!-- ===== ПРАВАЯ КОЛОНКА (35%) ===== -->
+  <!-- ===== RIGHT COLUMN (35%) ===== -->
   <aside class="right-col">
     <div class="cat-switcher-wrap">
       <div class="segmented cat-segmented" use:slidingPill={activeCategory}>
@@ -1110,8 +1155,8 @@
           type="button"
           class="seg-btn accent-active cat-settings-btn"
           class:active={activeCategory === 4}
-          title="Общие настройки"
-          aria-label="Общие настройки"
+          title={t("converter.generalSettings")}
+          aria-label={t("converter.generalSettings")}
           onclick={() => selectCategory(4)}
         >
           <SvgIcon name="Settings" size={16} strokeWidth={2.15} />
@@ -1183,7 +1228,7 @@
         <div class="sum-title-group">
           <span class="sum-badge sum-badge-{summaryStatus.kind}">{summaryStatus.label}</span>
           <span class="sum-file" title={currentFileTitle}>
-            {currentFileTitle === summaryStatus.label ? (files.length > 0 ? `В очереди: ${files.length}` : "Добавьте файлы") : currentFileTitle}
+            {currentFileTitle === summaryStatus.label ? (files.length > 0 ? t("converter.inQueueCount", { count: files.length }) : t("converter.addFiles")) : currentFileTitle}
           </span>
         </div>
         <span class="sum-pct tabular">
@@ -1204,19 +1249,19 @@
 
       <div class="sum-metrics">
         <div class="sum-metric">
-          <span class="sum-k">Файлы</span>
+          <span class="sum-k">{t("common.files")}</span>
           <strong class="sum-v tabular">{completedInQueue} / {files.length}</strong>
         </div>
         <div class="sum-metric">
-          <span class="sum-k">Размер</span>
+          <span class="sum-k">{t("common.size")}</span>
           <strong class="sum-v tabular">{formattedTotalSize}</strong>
         </div>
         <div class="sum-metric">
-          <span class="sum-k">{isConverting && !isPaused ? "Осталось" : "Время"}</span>
+          <span class="sum-k">{isConverting && !isPaused ? t("common.remaining") : t("common.time")}</span>
           <strong class="sum-v tabular">{etaText}</strong>
         </div>
         <div class="sum-metric">
-          <span class="sum-k">Итог</span>
+          <span class="sum-k">{t("common.result")}</span>
           <strong class="sum-v sum-result tabular">
             <span class="ok">{successCount}</span>
             <span class="sep">/</span>
@@ -1228,15 +1273,15 @@
       {#if allErrors.length > 0}
         <div class="sum-errors">
           <div class="sum-err-head">
-            <span>Ошибки ({allErrors.length})</span>
+            <span>{t("converter.errorsCount", { count: allErrors.length })}</span>
             <div class="sum-err-actions">
               <button type="button" class="sum-err-btn" onclick={copyErrors}>
                 <SvgIcon name="Copy" size={11} />
-                <span>{copiedErrors ? "Скопировано" : "Копировать"}</span>
+                <span>{copiedErrors ? t("common.copied") : t("common.copy")}</span>
               </button>
               <button type="button" class="sum-err-btn" onclick={() => selectLeftPane("logs")}>
                 <SvgIcon name="Logs" size={11} />
-                <span>Логи</span>
+                <span>{t("common.logs")}</span>
               </button>
             </div>
           </div>

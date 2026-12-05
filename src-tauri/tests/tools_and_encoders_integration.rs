@@ -1,5 +1,5 @@
-//! Интеграционные тесты инфраструктурного слоя `melcora-infra`
-//! на реальных фикстурах C# настроек, AES-256-GCM, FFmpeg/ffprobe, qaac, ImageMagick и yt-dlp.
+//! Integration tests for the `melcora-infra` infrastructure layer
+//! using real C# settings fixtures, AES-256-GCM, FFmpeg/ffprobe, qaac, ImageMagick, and yt-dlp.
 
 use melcora_lib::downloader::manifest::{
     enrich_from_m3u8_content, enrich_from_mpd_xml, enrich_from_smooth_streaming_xml,
@@ -220,20 +220,20 @@ fn file_log_service_writes_to_disk_and_notifies_subscribers() {
                 guard.push(format!("[{}] {}", entry.level, entry.message));
             }
         }));
-        service.log_message(LogLevel::Information, "Тестовое событие", "");
-        service.log_message_with_source(LogLevel::Warning, "Converter", "Событие конвертера", "");
+        service.log_message(LogLevel::Information, "Test event", "");
+        service.log_message_with_source(LogLevel::Warning, "Converter", "Converter event", "");
     }
 
     let log_content = fs::read_to_string(logs_dir.join("app.log")).ok();
     assert!(
         log_content
             .as_deref()
-            .is_some_and(|txt| txt.contains("[INF] [System] Тестовое событие"))
+            .is_some_and(|txt| txt.contains("[INF] [System] Test event"))
     );
     assert!(
         log_content
             .as_deref()
-            .is_some_and(|txt| txt.contains("[WRN] [Converter] Событие конвертера"))
+            .is_some_and(|txt| txt.contains("[WRN] [Converter] Converter event"))
     );
 
     let sub_count = received.lock().map(|g| g.len()).unwrap_or(0);
@@ -292,9 +292,9 @@ fn ffprobe_report_parses_fixture_and_detects_hdr() {
             assert_eq!(report.video_streams[0].dynamic_range, "HDR10");
             assert_eq!(report.video_streams[0].resolution, "1920x1080");
             assert_eq!(report.audio_streams.len(), 2);
-            assert_eq!(report.audio_streams[0].channels_formatted, "5.1 (Объёмный)");
+            assert_eq!(report.audio_streams[0].channels_formatted, "5.1 (Surround)");
             assert_eq!(report.subtitle_streams.len(), 1);
-            assert!(report.formatted_text_report.contains("MediaInfo отчёт"));
+            assert!(report.formatted_text_report.contains("MediaInfo Report"));
         }
     }
 }
@@ -371,7 +371,7 @@ fn encoder_arguments_cover_new_video_subtitles_audio_caps_and_photo_settings() {
         return;
     };
 
-    // Видео MOV: перекодирование аудио в OPUS и конвертация субтитров в mov_text
+    // Video MOV: transcode audio to OPUS and convert subtitles to mov_text
     let mut mov_settings = BTreeMap::new();
     mov_settings.insert("audioMode".to_owned(), "transcode".to_owned());
     mov_settings.insert("videoAudioFormat".to_owned(), "OPUS".to_owned());
@@ -388,7 +388,7 @@ fn encoder_arguments_cover_new_video_subtitles_audio_caps_and_photo_settings() {
             .any(|w| w == ["-movflags", "+faststart"])
     );
 
-    // Видео MKV: конвертация субтитров в ASS при копировании аудио
+    // Video MKV: convert subtitles to ASS while copying audio
     let mut mkv_settings = BTreeMap::new();
     mkv_settings.insert("audioMode".to_owned(), "copy".to_owned());
     mkv_settings.insert("subtitleMode".to_owned(), "convert".to_owned());
@@ -399,7 +399,7 @@ fn encoder_arguments_cover_new_video_subtitles_audio_caps_and_photo_settings() {
     assert!(mkv_args.windows(2).any(|w| w == ["-c:a", "copy"]));
     assert!(mkv_args.windows(2).any(|w| w == ["-c:s", "ass"]));
 
-    // Видео M4V: удаление субтитров
+    // Video M4V: strip subtitles
     let mut m4v_settings = BTreeMap::new();
     m4v_settings.insert("subtitleMode".to_owned(), "strip".to_owned());
     let m4v_job = ConversionJob::create("D:/clip.mkv", "D:/out", "M4V", Some(m4v_settings));
@@ -407,7 +407,7 @@ fn encoder_arguments_cover_new_video_subtitles_audio_caps_and_photo_settings() {
         melcora_lib::FfmpegVideoEncoder::build_arguments(&m4v_job, Path::new("D:/out/clip.m4v"));
     assert!(m4v_args.contains(&"-sn".to_owned()));
 
-    // Видео TS: копирование субтитров
+    // Video TS: copy subtitles
     let mut ts_settings = BTreeMap::new();
     ts_settings.insert("subtitleMode".to_owned(), "copy".to_owned());
     let ts_job = ConversionJob::create("D:/clip.mkv", "D:/out", "TS", Some(ts_settings));
@@ -415,14 +415,14 @@ fn encoder_arguments_cover_new_video_subtitles_audio_caps_and_photo_settings() {
         melcora_lib::FfmpegVideoEncoder::build_arguments(&ts_job, Path::new("D:/out/clip.ts"));
     assert!(ts_args.windows(2).any(|w| w == ["-c:s", "copy"]));
 
-    // Аудио OPUS: битрейт 448k ограничивается потолком 320k
+    // Audio OPUS: 448k bitrate is capped at 320k ceiling
     let mut opus_settings = BTreeMap::new();
     opus_settings.insert("bitrate".to_owned(), "448k".to_owned());
     let opus_job = ConversionJob::create("D:/song.wav", "D:/out", "OPUS", Some(opus_settings));
     let opus_args = FfmpegAudioEncoder::build_arguments(&opus_job, Path::new("D:/out/song.opus"));
     assert!(opus_args.windows(2).any(|w| w == ["-b:a", "320k"]));
 
-    // Фото PNG: уровень сжатия без -quality
+    // Photo PNG: compression level without -quality
     let mut png_settings = BTreeMap::new();
     png_settings.insert("PngCompression".to_owned(), "9".to_owned());
     png_settings.insert("PhotoQuality".to_owned(), "90".to_owned());
@@ -435,14 +435,14 @@ fn encoder_arguments_cover_new_video_subtitles_audio_caps_and_photo_settings() {
     );
     assert!(!png_args.contains(&"-quality".to_owned()));
 
-    // Фото BMP: без -quality
+    // Photo BMP: without -quality
     let mut bmp_settings = BTreeMap::new();
     bmp_settings.insert("PhotoQuality".to_owned(), "90".to_owned());
     let bmp_job = ConversionJob::create("D:/pic.png", "D:/out", "BMP", Some(bmp_settings));
     let bmp_args = ImageMagickEncoder::build_arguments(&bmp_job, Path::new("D:/out/pic.bmp"));
     assert!(!bmp_args.contains(&"-quality".to_owned()));
 
-    // Имя выходного файла с суффиксом и анти-перезаписью
+    // Output filename with suffix and overwrite protection
     let input_path = dir.path().join("photo.jpg");
     let first_out = melcora_lib::portable::build_output_path_with_suffix(
         dir.path(),
@@ -523,7 +523,7 @@ fn ytdlp_parsers_and_manifest_enrichers_handle_fixtures() {
             &mpd_xml,
             base_meta.clone(),
         );
-        assert_eq!(enriched.title, "DASH Видеопоток");
+        assert_eq!(enriched.title, "DASH Video Stream");
         assert_eq!(enriched.channel, "cdn.example.com");
         assert_eq!(enriched.duration, "2:31");
         assert_eq!(enriched.formats[0].fps, "60fps");
@@ -538,7 +538,7 @@ fn ytdlp_parsers_and_manifest_enrichers_handle_fixtures() {
             &m3u8_txt,
             base_meta.clone(),
         );
-        assert_eq!(enriched.title, "HLS Видеопоток");
+        assert_eq!(enriched.title, "HLS Video Stream");
         assert_eq!(enriched.duration, "0:16");
     }
 
@@ -548,7 +548,7 @@ fn ytdlp_parsers_and_manifest_enrichers_handle_fixtures() {
             &ism_xml,
             base_meta,
         );
-        assert_eq!(enriched.title, "Smooth Streaming Видеопоток");
+        assert_eq!(enriched.title, "Smooth Streaming Video Stream");
         assert_eq!(enriched.duration, "2:31");
     }
 }
@@ -634,7 +634,7 @@ async fn pause_controller_suspends_resumes_and_respects_cancellation() {
     let pause = PauseController::new();
     let token = CancellationToken::new();
 
-    // 1. Пауза до старта задачи должна немедленно прерываться при отмене
+    // 1. Pausing before task start must interrupt immediately on cancellation
     assert!(pause.pause());
     let wait_ctrl = Arc::clone(&pause);
     let wait_token = token.clone();
@@ -647,7 +647,7 @@ async fn pause_controller_suspends_resumes_and_respects_cancellation() {
     assert!(matches!(wait_res, Err(MelcoraError::Cancelled)));
     assert!(pause.resume());
 
-    // 2. Мгновенная заморозка и возобновление запущенного дочернего процесса
+    // 2. Instant suspension and resumption of a running child process
     let runner = SystemProcessRunner::new();
     #[cfg(target_os = "windows")]
     let (exe, args) = (
@@ -684,7 +684,7 @@ async fn pause_controller_suspends_resumes_and_respects_cancellation() {
     tokio::time::sleep(Duration::from_millis(220)).await;
     assert!(
         !handle.is_finished(),
-        "процесс не должен завершиться во время паузы"
+        "process must not finish while paused"
     );
 
     assert!(pause.resume());
@@ -733,7 +733,7 @@ fn converter_cross_platform_edge_cases_in_encoders() {
     use melcora_lib::FfmpegVideoEncoder;
     use melcora_lib::encoders::imagemagick::parse_heic_write_support;
 
-    // 1. AVI с H.264 добавляет Annex B bitstream filter и переводит Opus в MP3
+    // 1. AVI with H.264 adds Annex B bitstream filter and converts Opus to MP3
     let mut avi_settings = BTreeMap::new();
     avi_settings.insert("audioMode".to_owned(), "transcode".to_owned());
     avi_settings.insert("videoAudioFormat".to_owned(), "OPUS".to_owned());
@@ -750,7 +750,7 @@ fn converter_cross_platform_edge_cases_in_encoders() {
     );
     assert!(avi_args.windows(2).any(|w| w == ["-c:a", "libmp3lame"]));
 
-    // 2. MKV copy не использует -map 0 (не захватывает tmcd/data), а mov_text заменяет на srt
+    // 2. MKV copy omits -map 0 (avoids capturing tmcd/data) and converts mov_text to srt
     let mut mkv_copy_settings = BTreeMap::new();
     mkv_copy_settings.insert("subtitleMode".to_owned(), "copy".to_owned());
     let mkv_copy_job =
@@ -770,7 +770,7 @@ fn converter_cross_platform_edge_cases_in_encoders() {
         FfmpegVideoEncoder::build_arguments(&mkv_movtext_job, Path::new("D:/out/clip.mkv"));
     assert!(mkv_movtext_args.windows(2).any(|w| w == ["-c:s", "srt"]));
 
-    // 3. QAAC / ALAC определяют необходимость декодирования входного формата во временный WAV
+    // 3. QAAC / ALAC detect when input format must be decoded to temporary WAV
     assert!(!QaacEncoder::needs_wav_predecode(
         Path::new("song.wav"),
         false
@@ -800,7 +800,7 @@ fn converter_cross_platform_edge_cases_in_encoders() {
         true
     ));
 
-    // 4. Проверка поддержки записи HEIC в выводе `magick -list format`
+    // 4. Checking HEIC write support in `magick -list format` output
     let windows_list =
         "     AVIF  rw+   AV1 Image File Format\n     HEIC  r--   High Efficiency Image Format\n";
     assert!(!parse_heic_write_support(windows_list));
@@ -995,11 +995,11 @@ async fn converter_end_to_end_pipeline_with_portable_tools() {
     ];
     let orchestrator = ConversionOrchestrator::new(encoders, Arc::new(DummyTaskbar), None);
 
-    // 1. Видео в AVI (H.264 + Opus->MP3 fallback) + Аудио FLAC->AAC(QAAC) + Фото PNG->AVIF
+    // 1. Video to AVI (H.264 + Opus->MP3 fallback) + Audio FLAC->AAC(QAAC) + Photo PNG->AVIF
     let mut settings = AppSettings {
         video_format_index: 4,       // AVI
-        video_audio_copy_index: 1,   // Перекодировать
-        video_audio_format_index: 1, // OPUS (в AVI автоматически станет MP3)
+        video_audio_copy_index: 1,   // Transcode
+        video_audio_format_index: 1, // OPUS (automatically falls back to MP3 in AVI)
         audio_format_index: 0,       // AAC
         audio_aac_encoder_index: 1,  // QAAC
         photo_format_index: 3,       // AVIF
@@ -1018,7 +1018,7 @@ async fn converter_end_to_end_pipeline_with_portable_tools() {
     if let Ok(list) = results {
         assert_eq!(list.len(), 3);
         for res in &list {
-            assert!(res.is_success, "Ошибка задания: {:?}", res.error_message);
+            assert!(res.is_success, "Job error: {:?}", res.error_message);
             assert!(res.output_file_path.as_ref().is_some_and(|p| p.is_file()));
         }
         assert!(out_dir.join("clip_conv.avi").is_file());
@@ -1026,7 +1026,7 @@ async fn converter_end_to_end_pipeline_with_portable_tools() {
         assert!(out_dir.join("pic.avif").is_file());
     }
 
-    // 2. MP3 -> ALAC (через refalac64 с предварительным декодированием) и честный отказ HEIC без записи фальшивки
+    // 2. MP3 -> ALAC (via refalac64 with pre-decoding) and honest HEIC rejection without writing a stub file
     settings.audio_format_index = 5; // ALAC
     settings.photo_format_index = 4; // HEIC
     settings.use_suffix_audio = true;

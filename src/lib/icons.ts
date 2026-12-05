@@ -1,3 +1,5 @@
+import { formatTicksLocalized, localizeCategoryTitle } from "./i18n/index.svelte";
+
 export type ToolIconName =
   | "Home"
   | "Converter"
@@ -17,7 +19,7 @@ export type ToolIconName =
   | "Settings"
   | "Default";
 
-/** Возвращает CSS-токен цвета категории, динамически адаптируемый к контрасту активной темы. */
+/** Return CSS accent color token for a category, dynamically adapted to theme contrast. */
 export function categoryAccent(category: string): string {
   switch (category) {
     case "General":
@@ -37,33 +39,12 @@ export function categoryAccent(category: string): string {
   }
 }
 
-/** Возвращает локализованное название категории по её техническому тегу. */
+/** Return localized category title by its technical tag. */
 export function categoryLabel(category: string): string {
-  switch (category) {
-    case "General":
-      return "Общее";
-    case "Video":
-      return "Видео";
-    case "Audio":
-      return "Аудио";
-    case "Metadata":
-      return "Метаданные";
-    case "Images":
-      return "Изображения";
-    case "Documents":
-      return "Документы";
-    default:
-      return category;
-  }
+  return localizeCategoryTitle(category, category);
 }
 
-/** Преобразует счётчик тиков (100 нс) в компактную длительность. */
+/** Format a 100ns tick counter into a compact localized duration string. */
 export function formatTicksAsDuration(ticks: number): string {
-  if (!ticks || ticks <= 0) return "0 мин";
-  const totalSeconds = Math.floor(ticks / 10_000_000);
-  const hours = Math.floor(totalSeconds / 3600);
-  const minutes = Math.floor((totalSeconds % 3600) / 60);
-  if (hours > 0) return `${hours} ч ${minutes} мин`;
-  if (minutes > 0) return `${minutes} мин`;
-  return `${totalSeconds} с`;
+  return formatTicksLocalized(ticks);
 }

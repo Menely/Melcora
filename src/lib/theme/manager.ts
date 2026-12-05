@@ -1,6 +1,6 @@
 /**
- * Управление цветовыми темами и акцентными цветами Melcora
- * с гарантированной ступенчатой яркостью карточек поверх Solid, Mica и Acrylic.
+ * Melcora color theme and accent color management
+ * with guaranteed luminance steps across Solid, Mica, and Acrylic surfaces.
  */
 
 import {
@@ -57,7 +57,7 @@ function rgbaFromHex(hex: string, alpha: number): string {
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
-/** Читает сохранённый идентификатор цветовой темы с миграцией прежних ID. */
+/** Reads the persisted color theme ID, migrating legacy IDs if needed. */
 export function loadAppTheme(): AppThemeId {
   try {
     const saved = window.localStorage.getItem(APP_THEME_STORAGE_KEY);
@@ -66,22 +66,22 @@ export function loadAppTheme(): AppThemeId {
       if (saved in LEGACY_THEME_MAP) return LEGACY_THEME_MAP[saved];
     }
   } catch {
-    // Игнорируем ограничения доступа к хранилищу в изолированном окружении.
+    // Ignore storage access restrictions in isolated environments.
   }
   return DEFAULT_APP_THEME;
 }
 
-/** Сохраняет идентификатор цветовой темы в `localStorage`. */
+/** Persists the selected color theme ID to `localStorage`. */
 export function saveAppTheme(themeId: AppThemeId): void {
   const validId = themeId in APP_THEMES ? themeId : DEFAULT_APP_THEME;
   try {
     window.localStorage.setItem(APP_THEME_STORAGE_KEY, validId);
   } catch {
-    // Безопасный откат без падения UI.
+    // Safe fallback without crashing the UI.
   }
 }
 
-/** Читает сохранённый акцентный цвет с учётом миграции прежних ключей. */
+/** Reads the persisted accent color, migrating legacy keys if needed. */
 export function loadAccentColor(): string {
   try {
     const saved = window.localStorage.getItem(ACCENT_COLOR_STORAGE_KEY);
@@ -97,22 +97,22 @@ export function loadAccentColor(): string {
       return LEGACY_ACCENT_HEX_MAP[legacy];
     }
   } catch {
-    // Безопасный откат на стандартный акцент.
+    // Safe fallback to default accent color.
   }
   return DEFAULT_ACCENT_COLOR;
 }
 
-/** Сохраняет выбранный HEX-цвет акцента в `localStorage`. */
+/** Persists the selected accent HEX color to `localStorage`. */
 export function saveAccentColor(hex: string): void {
   const normalized = normalizeHex(hex) || DEFAULT_ACCENT_COLOR;
   try {
     window.localStorage.setItem(ACCENT_COLOR_STORAGE_KEY, normalized);
   } catch {
-    // Безопасный откат без падения UI.
+    // Safe fallback without crashing the UI.
   }
 }
 
-/** Загружает список пользовательских акцентных цветов (до `MAX_CUSTOM_COLORS`). */
+/** Loads the user's custom accent colors list (up to `MAX_CUSTOM_COLORS`). */
 export function loadCustomColors(): string[] {
   try {
     const raw = window.localStorage.getItem(CUSTOM_COLORS_STORAGE_KEY);
@@ -134,7 +134,7 @@ export function loadCustomColors(): string[] {
   }
 }
 
-/** Сохраняет список пользовательских акцентных цветов. */
+/** Saves the user's custom accent colors list. */
 export function saveCustomColors(colors: string[]): void {
   const unique = colors
     .map((c) => normalizeHex(c))
@@ -143,7 +143,7 @@ export function saveCustomColors(colors: string[]): void {
   try {
     window.localStorage.setItem(CUSTOM_COLORS_STORAGE_KEY, JSON.stringify(unique));
   } catch {
-    // Безопасный откат без падения UI.
+    // Safe fallback without crashing the UI.
   }
 }
 
@@ -189,7 +189,7 @@ export function loadBackdropPreference(
       return { hasVibrancy: true, isAcrylic: false, intensity, atmosphere, imageBlur, imageOpacity };
     }
   } catch {
-    // Безопасный откат по умолчанию.
+    // Safe fallback to defaults.
   }
   return isLinux
     ? { hasVibrancy: false, isAcrylic: false, intensity, atmosphere, imageBlur, imageOpacity }
@@ -216,7 +216,7 @@ export function saveBackdropPreference(
     window.localStorage.setItem(BACKDROP_IMG_BLUR_STORAGE_KEY, String(clampedBlur));
     window.localStorage.setItem(BACKDROP_IMG_OPACITY_STORAGE_KEY, String(clampedOpacity));
   } catch {
-    // Игнорируем ошибку сохранения в изолированном окружении.
+    // Ignore storage write error in isolated environments.
   }
 }
 
@@ -234,9 +234,9 @@ export interface ApplyAppearanceOptions {
 let lastAppliedAppearanceKey = "";
 
 /**
- * Применяет CSS-токены выбранной цветовой темы:
- * в режимах прозрачности/Acrylic вложенные карточки формируются как световая вуаль
- * поверх панели, а плотность тонирования масштабируется параметром `backdropIntensity`.
+ * Applies CSS variables for the selected color theme:
+ * in transparent/Acrylic modes, nested cards act as translucent light veils
+ * over panels, with tint density scaled by `backdropIntensity`.
  */
 export function applyAppearanceTheme(
   themeId: AppThemeId,
@@ -284,7 +284,7 @@ export function applyAppearanceTheme(
   );
 
   const roles = buildThemeSurfaceRoles(palette, rawHex, isLight, isOled);
-  // Для рамок фокуса, обводок и мягких подложек гарантируем заметный контраст (>= 3.1:1) даже у светлых пастелей в Light-режиме.
+  // Ensure noticeable focus/border contrast (>= 3.1:1) even for bright pastels in Light mode.
   const edgeAccent = readableColor(rawHex, [roles.panelBg, roles.cardBg], 3.1);
   const edgeRgb = colorRgb(edgeAccent).join(", ");
 
@@ -297,7 +297,7 @@ export function applyAppearanceTheme(
   root.style.setProperty("--backdrop-img-blur", `${imageBlur}px`);
   root.style.setProperty("--backdrop-img-opacity", (imageOpacity / 100).toFixed(3));
 
-  // Базовый слой окна и панели с плавным управлением интенсивностью (`10..95`)
+  // Base window canvas and panel layer with smooth intensity scaling (`10..95`)
   const t = (intensity - 10) / 85;
   const backdropAlpha = isAcrylic
     ? isOled
@@ -352,9 +352,9 @@ export function applyAppearanceTheme(
     isAcrylic ? rgbaFromHex(roles.overlayBg, 0.97) : roles.overlayBg,
   );
 
-  // Вложенные карточки и элементы управления:
-  // в тёмной теме под прозрачным окном или пользовательскими обоями используются полупрозрачные
-  // осветляющие слои `cardHighlight`, что гарантирует ступеньку Card > Stub > Panel.
+  // Nested cards and controls:
+  // in dark mode over transparent window or custom wallpaper, translucent brightening
+  // `cardHighlight` layers guarantee the Card > Stub > Panel hierarchy step.
   if (translucentSurfaces) {
     if (isLight) {
       root.style.setProperty("--tool-ready-bg", rgbaFromHex(roles.cardBg, isAcrylic ? 0.86 : 0.94));

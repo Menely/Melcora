@@ -1,4 +1,4 @@
-//! Проверки сохранности результатов и конкурентных настроек.
+//! Tests for output preservation and concurrent settings updates.
 use melcora_lib::portable::output_path::OutputReservation;
 use melcora_lib::{AppPaths, PortablePaths, SettingsStore};
 use std::{fs, sync::Arc};
@@ -36,14 +36,14 @@ fn settings_merge_preserves_disjoint_changes_and_rejects_conflict()
     let store = SettingsStore::load(&paths);
     let base = store.snapshot();
     let mut first = base.clone();
-    first.app_name = "Первое окно".to_owned();
+    first.app_name = "First window".to_owned();
     store.merge_snapshot(&base, &first)?;
     let mut second = base.clone();
     second.remember_window_size = !base.remember_window_size;
     let merged = store.merge_snapshot(&base, &second)?;
     assert_eq!(merged.app_name, first.app_name);
     assert_eq!(merged.remember_window_size, second.remember_window_size);
-    second.app_name = "Второе окно".to_owned();
+    second.app_name = "Second window".to_owned();
     assert!(store.merge_snapshot(&base, &second).is_err());
     assert_eq!(SettingsStore::load(&paths).snapshot(), merged);
     Ok(())

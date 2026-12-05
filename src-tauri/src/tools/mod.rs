@@ -1,4 +1,4 @@
-//! Локатор бинарников, реестр инструментов интерфейса, системный шелл и панель задач.
+//! Binary locator, UI tool registry, system shell, and taskbar progress.
 
 pub mod locator;
 pub mod packages;
@@ -17,68 +17,68 @@ pub use registry::{
 pub use shell::{open_directory, open_file_location};
 pub use taskbar::{SystemTaskbarProgress, TaskbarProgress, TaskbarProgressState};
 
-/// Контракт поиска бинарных инструментов в `tools/` и системных путях.
+/// Contract for locating binary tools in `tools/` and system paths.
 pub trait ToolLocator: Send + Sync {
-    /// Возвращает путь к `ffmpeg`.
+    /// Returns the path to `ffmpeg`.
     fn ffmpeg_path(&self) -> Result<PathBuf>;
 
-    /// Возвращает путь к `ffprobe`.
+    /// Returns the path to `ffprobe`.
     fn ffprobe_path(&self) -> Result<PathBuf>;
 
-    /// Возвращает путь к `qaac64`.
+    /// Returns the path to `qaac64`.
     fn qaac_path(&self) -> Result<PathBuf>;
 
-    /// Возвращает путь к `refalac64`.
+    /// Returns the path to `refalac64`.
     fn refalac_path(&self) -> Result<PathBuf>;
 
-    /// Возвращает путь к `mkvmerge`.
+    /// Returns the path to `mkvmerge`.
     fn mkvmerge_path(&self) -> Result<PathBuf>;
 
-    /// Возвращает путь к `mkvextract` для извлечения дорожек MKV.
+    /// Returns the path to `mkvextract` for extracting MKV tracks.
     fn mkvextract_path(&self) -> Result<PathBuf> {
         Err(crate::MelcoraError::BinaryNotFound {
             tool: "mkvextract".to_owned(),
-            details: "Поиск инструмента не реализован этим локатором".to_owned(),
+            details: "Tool lookup is not implemented by this locator".to_owned(),
         })
     }
 
-    /// Возвращает путь к `mkvpropedit` для редактирования свойств MKV.
+    /// Returns the path to `mkvpropedit` for editing MKV properties.
     fn mkvpropedit_path(&self) -> Result<PathBuf> {
         Err(crate::MelcoraError::BinaryNotFound {
             tool: "mkvpropedit".to_owned(),
-            details: "Поиск инструмента не реализован этим локатором".to_owned(),
+            details: "Tool lookup is not implemented by this locator".to_owned(),
         })
     }
 
-    /// Возвращает путь к `qpdf` для обработки страниц PDF.
+    /// Returns the path to `qpdf` for processing PDF pages.
     fn qpdf_path(&self) -> Result<PathBuf> {
         Err(crate::MelcoraError::BinaryNotFound {
             tool: "qpdf".to_owned(),
-            details: "Поиск инструмента не реализован этим локатором".to_owned(),
+            details: "Tool lookup is not implemented by this locator".to_owned(),
         })
     }
 
-    /// Возвращает путь к `exiftool` для редактирования метаданных.
+    /// Returns the path to `exiftool` for editing metadata.
     fn exiftool_path(&self) -> Result<PathBuf> {
         Err(crate::MelcoraError::BinaryNotFound {
             tool: "exiftool".to_owned(),
-            details: "Поиск инструмента не реализован этим локатором".to_owned(),
+            details: "Tool lookup is not implemented by this locator".to_owned(),
         })
     }
 
-    /// Возвращает путь к `magick` (ImageMagick).
+    /// Returns the path to `magick` (ImageMagick).
     fn image_magick_path(&self) -> Result<PathBuf>;
 
-    /// Возвращает путь к `soffice` (LibreOffice).
+    /// Returns the path to `soffice` (LibreOffice).
     fn libre_office_path(&self) -> Result<PathBuf>;
 
-    /// Возвращает путь к `yt-dlp`.
+    /// Returns the path to `yt-dlp`.
     fn ytdlp_path(&self) -> Result<PathBuf>;
 
-    /// Возвращает путь к `deno`.
+    /// Returns the path to `deno`.
     fn deno_path(&self) -> Result<PathBuf>;
 
-    /// Тихо проверяет доступность `qaac64` без записи ошибки в журнал.
+    /// Silently checks `qaac64` availability without logging an error.
     fn has_qaac(&self) -> bool {
         self.qaac_path().is_ok()
     }

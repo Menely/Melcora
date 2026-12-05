@@ -1,4 +1,4 @@
-//! Планировщик и оркестратор пакетной конвертации медиафайлов и документов.
+//! Planner and orchestrator for batch media and document conversion.
 
 pub mod orchestrator;
 pub mod plan;

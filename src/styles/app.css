@@ -3,7 +3,7 @@
   --font-sans: "Segoe UI Variable", "Segoe UI", -apple-system, BlinkMacSystemFont, "Inter", system-ui, sans-serif;
   --font-mono: "Cascadia Code", "JetBrains Mono", "Consolas", ui-monospace, monospace;
 
-  /* Плоская 2D-иерархия слоёв: базовые fallback-токены темы «Графит» (перекрываются theme/manager) */
+  /* Flat 2D layer hierarchy: fallback tokens for the Graphite theme (overridden by theme/manager) */
   --canvas-bg: transparent;
   --backdrop-tint: rgba(20, 22, 27, 0.72);
   --surface-panel: rgba(49, 53, 63, 0.80);
@@ -26,7 +26,7 @@
   --text-secondary: #cdd4e0;
   --text-muted: #a4adbd;
 
-  /* Фирменный кораллово-оранжевый акцент логотипа по умолчанию */
+  /* Default Melcora coral-orange brand accent */
   --accent: #ff5126;
   --accent-hover: #ff6c47;
   --accent-ink: #ff805e;
@@ -94,7 +94,7 @@
   --warning-ink: #8a5917;
 }
 
-/* Сплошной фон только когда эффект окна отключён */
+/* Solid background only when native window vibrancy is disabled */
 :root[data-backdrop="none"] {
   --canvas-bg: #111215;
   --backdrop-tint: transparent;
@@ -363,7 +363,7 @@ select.field option {
   background: color-mix(in srgb, var(--accent-text) 10%, transparent);
 }
 
-/* Тумблер переключателя */
+/* Toggle switch control */
 .switch {
   position: relative;
   display: inline-flex;
@@ -467,7 +467,7 @@ select.field option {
   }
 }
 
-/* Общее всплывающее контекстное меню для очереди файлов и плана по очереди */
+/* Shared floating context menu for FileQueue and ConverterPlanCard */
 .ctx-menu {
   position: fixed;
   min-width: 236px;
@@ -606,7 +606,7 @@ select.field option {
   margin: 3px 6px;
 }
 
-/* Пользовательское фоновое изображение (размытые обои внутри окна приложения) */
+/* Custom background image (blurred wallpaper inside the application window) */
 .app-wallpaper {
   position: absolute;
   inset: 0;
@@ -628,7 +628,7 @@ select.field option {
   transition: opacity 200ms var(--ease-standard);
 }
 
-/* Кроссплатформенный атмосферный слой фона (`data-atmosphere`: 1 — Аврора, 2 — зерно, 3 — оба) */
+/* Cross-platform atmosphere overlay (`data-atmosphere`: 1 = Aurora, 2 = Grain, 3 = Both) */
 .app-atmosphere {
   position: absolute;
   inset: 0;

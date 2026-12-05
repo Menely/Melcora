@@ -1,51 +1,51 @@
-//! Фактические каталоги хранения и границы переносимости приложения.
+//! Actual storage directories and application portability boundaries.
 
 use crate::portable::{AppPaths, PortablePaths};
 use serde::Serialize;
 use std::path::Path;
 use tauri::{AppHandle, Manager};
 
-/// Снимок расположения данных и возможных внешних обращений.
+/// Snapshot of data locations and possible external accesses.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StorageReport {
-    /// Причины перехода к пользовательским каталогам, если он произошёл.
+    /// Reasons for falling back to user directories, if a fallback occurred.
     pub notices: Vec<String>,
-    /// Управляемые приложением пути и внешние области хранения.
+    /// Application-managed paths and external storage areas.
     pub entries: Vec<StorageEntry>,
 }
 
-/// Описание одного назначения хранения без обещания существования каталога.
+/// Description of a single storage target without promising directory existence.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StorageEntry {
-    /// Стабильный идентификатор строки.
+    /// Stable row identifier.
     pub id: String,
-    /// Название назначения.
+    /// Target title.
     pub title: String,
-    /// Известный фактический путь, если он определим.
+    /// Known actual path, if determinable.
     pub path: Option<String>,
-    /// Каталог, который можно открыть существующей командой оболочки.
+    /// Directory that can be opened with the existing shell command.
     pub open_path: Option<String>,
-    /// Уровень контроля: приложение, среда выполнения или внешнее чтение.
+    /// Control level: application, runtime, or external read.
     pub control: StorageControl,
-    /// Пояснение условий записи и назначения пути.
+    /// Explanation of write conditions and path purpose.
     pub description: String,
 }
 
-/// Граница ответственности за путь или возможные обращения к нему.
+/// Boundary of responsibility for a path or potential accesses to it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum StorageControl {
-    /// Путь явно задаётся кодом приложения.
+    /// Path is explicitly specified by application code.
     Application,
-    /// Возможная запись управляется средой выполнения или ОС.
+    /// Possible writes are managed by the runtime or OS.
     RuntimeManaged,
-    /// Внешний источник читается только по действию пользователя.
+    /// External source is read only upon explicit user action.
     ExternalRead,
 }
 
-/// Строит отчёт без создания или перемещения каталогов.
+/// Builds a storage report without creating or moving any directories.
 pub fn build_storage_report(
     paths: &PortablePaths,
     tools_root: Option<&Path>,
@@ -53,7 +53,7 @@ pub fn build_storage_report(
 ) -> StorageReport {
     let executable = std::env::current_exe()
         .map_err(|error| {
-            tracing::warn!(%error, "Не удалось определить исполняемый файл для отчёта хранения");
+            tracing::warn!(%error, "Failed to resolve executable path for storage report");
         })
         .ok();
     let mut report = report_paths(
@@ -64,27 +64,27 @@ pub fn build_storage_report(
     for (id, title, result) in [
         (
             "runtime-data",
-            "Системный каталог данных приложения",
+            "System application data directory",
             app.path().app_data_dir(),
         ),
         (
             "runtime-cache",
-            "Системный кэш приложения",
+            "System application cache",
             app.path().app_cache_dir(),
         ),
         (
             "runtime-config",
-            "Системный каталог конфигурации",
+            "System configuration directory",
             app.path().config_dir(),
         ),
     ] {
         match result {
             Ok(path) => report.entries.push(entry(id, title, Some(&path), StorageControl::RuntimeManaged,
-                "Системный ориентир Tauri. Его наличие в отчёте не означает, что Melcora записывает сюда файлы; WebKitGTK, WKWebView и ОС могут использовать собственные расположения.")),
+                "Tauri system reference path. Its presence in the report does not mean Melcora writes files here; WebKitGTK, WKWebView, and the OS may use their own locations.")),
             Err(error) => {
-                tracing::warn!(%error, category = id, "Не удалось определить системный каталог для отчёта хранения");
+                tracing::warn!(%error, category = id, "Failed to resolve system directory for storage report");
                 report.entries.push(entry(id, title, None, StorageControl::RuntimeManaged,
-                    "Система не предоставила путь. Расположение возможных записей определяется средой выполнения."));
+                    "The system did not provide a path. Locations of any writes are determined by the runtime."));
             }
         }
     }
@@ -101,110 +101,110 @@ fn report_paths(
     let mut notices = Vec::new();
     if let Some(exe) = exe_dir {
         if data != exe {
-            notices.push("Данные сохраняются вне каталога исполняемого файла: включён откат к доступному пользовательскому каталогу (защищённая папка, AppImage или .app). Фактический путь показан ниже.".into());
+            notices.push("Data is stored outside the executable directory: fallback to a writable user directory is active (protected folder, AppImage, or .app bundle). The actual path is shown below.".into());
         }
         if temp != exe.join("temp") {
-            notices.push("Временные файлы сохраняются вне temp/ рядом с программой: используется доступный пользовательский каталог временных данных или кэша.".into());
+            notices.push("Temporary files are stored outside temp/ next to the program: a writable user temp or cache directory is being used.".into());
         }
     } else {
-        notices.push("Каталог исполняемого файла не определён; сравнить фактические пути с переносимым расположением невозможно.".into());
+        notices.push("Executable directory could not be determined; actual paths cannot be compared against the portable layout.".into());
     }
     let mut entries = vec![
         entry(
             "data",
-            "Данные программы",
+            "Application data",
             Some(data),
             StorageControl::Application,
-            "Настройки settings.json, статистика statistics.json, зашифрованные пресеты auth_data.json, ключ auth_data.key и импортированные обои backdrop.*. Важные файлы состояния записываются атомарно.",
+            "Settings (settings.json), statistics (statistics.json), encrypted presets (auth_data.json), key (auth_data.key), and imported backdrop (backdrop.*). Critical state files are written atomically.",
         ),
         entry(
             "logs",
-            "Журналы",
+            "Logs",
             Some(&paths.logs_directory()),
             StorageControl::Application,
-            "app.log и crash.log; каталог logs/ относительно фактического каталога данных.",
+            "app.log and crash.log; logs/ directory relative to the actual data directory.",
         ),
         entry(
             "temp",
-            "Временные файлы и профили инструментов",
+            "Temporary files and tool profiles",
             Some(temp),
             StorageControl::Application,
-            "Изолированные профили LibreOffice, приватные .netrc, yt-dlp-shim и промежуточные артефакты операций. Активные операции защищены от общей очистки.",
+            "Isolated LibreOffice profiles, private .netrc files, yt-dlp-shim, and intermediate operation artifacts. Active operations are protected from general cleanup.",
         ),
         entry(
             "process",
-            "Рабочие каталоги дочерних процессов",
+            "Child process working directories",
             Some(&temp.join("process")),
             StorageControl::Application,
-            "Каждый запуск получает уникальный подкаталог. TMP, TEMP, TMPDIR и MAGICK_TEMPORARY_PATH направляются в него только для дочерней утилиты; после завершения дерева процессов каталог удаляется.",
+            "Each launch gets a unique subdirectory. TMP, TEMP, TMPDIR, and MAGICK_TEMPORARY_PATH point to it for the child tool only; the directory is deleted once the process tree exits.",
         ),
         entry(
             "cache",
-            "Кэши дочерних утилит",
+            "Child tool caches",
             Some(&temp.join("cache")),
             StorageControl::Application,
-            "XDG_CACHE_HOME задаётся только для дочерних CLI. Эти настройки не меняют окружение Melcora и профиль пользователя; сторонняя утилита может иметь собственные правила хранения.",
+            "XDG_CACHE_HOME is set for child CLIs only. These settings do not modify Melcora's environment or the user profile; third-party tools may follow their own storage rules.",
         ),
         entry(
             "deno-cache",
-            "Кэш Deno",
+            "Deno cache",
             Some(&temp.join("cache").join("deno")),
             StorageControl::Application,
-            "DENO_DIR дочернего процесса: модули и служебный кэш JavaScript-среды yt-dlp.",
+            "Child process DENO_DIR: modules and internal cache for yt-dlp's JavaScript runtime.",
         ),
         entry(
             "ytdlp-cache",
-            "Кэш yt-dlp",
+            "yt-dlp cache",
             Some(&temp.join("cache").join("yt-dlp")),
             StorageControl::Application,
-            "При анализе используется явный --cache-dir. При скачивании кэш отключён через --no-cache-dir; пользовательские конфигурации yt-dlp не подхватываются.",
+            "Analysis uses an explicit --cache-dir. Downloads disable caching via --no-cache-dir; user-level yt-dlp config files are ignored.",
         ),
         entry(
             "staging",
-            "Результаты и временные файлы рядом с ними",
+            "Outputs and adjacent temporary files",
             None,
             StorageControl::Application,
-            "Путь зависит от выбранного места сохранения. Кодирование и извлечение пишут {stem}.tmp-{uuid}.{ext} рядом с результатом для атомарной публикации на том же диске. При переносе между дисками staging создаётся на целевой файловой системе.",
+            "Path depends on the chosen save location. Encoding and extraction write {stem}.tmp-{uuid}.{ext} next to the output for atomic same-volume publication. Cross-filesystem moves stage on the target filesystem.",
         ),
         entry(
             "system-history",
-            "Системные диалоги и недавние файлы",
+            "System dialogs and recent files",
             None,
             StorageControl::RuntimeManaged,
-            "ОС, файловый менеджер и системные диалоги могут хранить историю выбора файлов, недавние документы, эскизы и служебные данные вне каталога Melcora. Приложение не управляет точными путями и сроками хранения.",
+            "The OS, file manager, and system dialogs may store file-picker history, recent documents, thumbnails, and metadata outside Melcora's directory. The application does not control exact paths or retention.",
         ),
         entry(
             "browser-cookies",
-            "Cookies выбранного браузера",
+            "Selected browser cookies",
             None,
             StorageControl::ExternalRead,
-            "Только при включённом использовании cookies yt-dlp читает профиль выбранного браузера и может обращаться к системному хранилищу ключей. Это внешний источник, а не каталог данных Melcora; точный профиль зависит от браузера и ОС.",
+            "Only when browser cookies are enabled, yt-dlp reads the selected browser profile and may access the system keyring. This is an external source rather than a Melcora data directory; exact profile paths depend on browser and OS.",
         ),
     ];
     for (id, title, filename, description) in [
         (
             "settings",
-            "Настройки",
+            "Settings",
             "settings.json",
-            "Сохранённые настройки приложения; атомарная запись через временный файл.",
+            "Saved application settings; atomic write via temporary file.",
         ),
         (
             "statistics",
-            "Статистика",
+            "Statistics",
             "statistics.json",
-            "Счётчики и история использования инструментов; атомарная запись.",
+            "Tool usage counters and history; atomic write.",
         ),
         (
             "auth-data",
-            "Учётные пресеты",
+            "Auth presets",
             "auth_data.json",
-            "Пароли хранятся в зашифрованном виде; приватные .netrc для CLI создаются отдельно во временном каталоге.",
+            "Passwords are stored encrypted; private .netrc files for CLIs are created separately in the temporary directory.",
         ),
         (
             "auth-key",
-            "Ключ учётных пресетов",
+            "Auth presets key",
             "auth_data.key",
-            "Ключ расшифровки пресетов. Недоступный или повреждённый ключ не заменяется автоматически при чтении.",
+            "Preset decryption key. An unavailable or corrupted key is never automatically replaced during reads.",
         ),
     ] {
         let mut item = entry(
@@ -217,17 +217,17 @@ fn report_paths(
         item.open_path = Some(data.display().to_string());
         entries.push(item);
     }
-    entries.push(entry("backdrop", "Импортированные обои", Some(data), StorageControl::Application,
-        "Изображение backdrop.* хранится в этом каталоге после импорта. Имя и расширение зависят от выбранного изображения; исходный файл остаётся по выбранному пользователем пути."));
+    entries.push(entry("backdrop", "Imported backdrop", Some(data), StorageControl::Application,
+        "The backdrop.* image is stored in this directory after import. Filename and extension depend on the chosen image; the original file stays at the user-selected path."));
     let default_tools = exe_dir.map(|dir| dir.join("tools"));
-    entries.push(entry("tools", "Сторонние инструменты", tools_root.or(default_tools.as_deref()), StorageControl::Application,
-        "Показан обнаруженный корень tools/ либо ожидаемый tools/ рядом с исполняемым файлом. Если нужного бинарника здесь нет, поиск продолжается в системном PATH и стандартных каталогах ОС. Внешние системные бинарники не копируются автоматически."));
+    entries.push(entry("tools", "Third-party tools", tools_root.or(default_tools.as_deref()), StorageControl::Application,
+        "Shows the discovered tools/ root or the expected tools/ folder next to the executable. If a binary is missing here, lookup continues in system PATH and standard OS directories. External system binaries are never copied automatically."));
     #[cfg(target_os = "windows")]
-    entries.push(entry("webview", "Профиль WebView2", Some(&temp.join("webview")), StorageControl::Application,
-        "Каталог профиля явно передаётся всем окнам WebView2. Хранит данные веб-интерфейса и исключён из общей очистки temp/. Служебные записи установленной среды WebView2 и ОС могут находиться вне этого профиля."));
+    entries.push(entry("webview", "WebView2 profile", Some(&temp.join("webview")), StorageControl::Application,
+        "Profile directory is explicitly passed to all WebView2 windows. Stores web UI data and is excluded from general temp/ cleanup. Runtime records of the installed WebView2 environment and OS may reside outside this profile."));
     #[cfg(not(target_os = "windows"))]
-    entries.push(entry("webview", "Профиль WebView и системное хранение WebKit", Some(&temp.join("webview")), StorageControl::RuntimeManaged,
-        "Этот путь передаётся построителю окна, однако WebKitGTK и WKWebView могут игнорировать его или хранить часть данных в собственных системных каталогах. Полная изоляция профиля и кэша вне Windows не гарантируется. Системные ориентиры приведены ниже; точные пути WebKit не определяются приложением."));
+    entries.push(entry("webview", "WebView profile and WebKit system storage", Some(&temp.join("webview")), StorageControl::RuntimeManaged,
+        "This path is passed to the window builder, but WebKitGTK and WKWebView may ignore it or store part of their data in system directories. Full profile and cache isolation outside Windows is not guaranteed. System reference paths are listed below; exact WebKit paths are not determined by the application."));
     StorageReport { notices, entries }
 }
 

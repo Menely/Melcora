@@ -1,6 +1,7 @@
 export interface AppSettings {
   SchemaVersion: number;
   AppName: string;
+  Language?: string;
   SelectedThemeIndex: number;
   SelectedBackdropIndex: number;
   BackdropIntensity?: number;
@@ -116,10 +117,10 @@ export interface ToolCategoryInfo {
   tools: ToolDefinition[];
 }
 
-/** Граница контроля над хранением или внешним чтением. */
+/** Boundary controlling storage vs external read access. */
 export type StorageControl = "application" | "runtimeManaged" | "externalRead";
 
-/** Фактический путь и условия его использования в текущем запуске. */
+/** Actual directory or source path and how it is used during the current run. */
 export interface StorageEntry {
   id: string;
   title: string;
@@ -129,7 +130,7 @@ export interface StorageEntry {
   description: string;
 }
 
-/** Снимок расположения данных, кэшей и возможных внешних обращений. */
+/** Snapshot of data locations, caches, and potential external read sources. */
 export interface StorageReport {
   notices: string[];
   entries: StorageEntry[];
@@ -422,7 +423,7 @@ export interface NativeFileDropPayload {
   paths: string[];
 }
 
-/** Состояние одного внешнего инструмента в каталоге установки. */
+/** Status of a single external tool in the package catalog. */
 export interface ToolPackageStatus {
   id: string;
   name: string;
@@ -435,7 +436,7 @@ export interface ToolPackageStatus {
   license: string | null;
 }
 
-/** Снимок локального набора и доступных пакетов собственного GitHub. */
+/** Snapshot of the local toolset and available GitHub release packages. */
 export interface ToolPackagesCatalog {
   platform: string;
   tools_directory: string;
@@ -445,7 +446,7 @@ export interface ToolPackagesCatalog {
   packages: ToolPackageStatus[];
 }
 
-/** Прогресс установки: распаковка и фиксация отображаются отдельно от загрузки. */
+/** Package install progress: extraction and commit are reported separately from download. */
 export interface ToolPackageProgress {
   operation_id: string;
   id: string;

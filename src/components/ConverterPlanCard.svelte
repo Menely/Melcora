@@ -4,6 +4,7 @@
   import { prefersReducedMotion } from "../lib/motion";
   import { portal } from "../lib/portal";
   import SvgIcon from "./SvgIcon.svelte";
+  import { t } from "../lib/i18n/index.svelte";
   import type { FileCategory } from "../lib/types";
 
   export interface CategoryPathLine {
@@ -99,7 +100,7 @@
 />
 
 <div class="plan-card panel">
-  <div class="plan-head">План по очереди</div>
+  <div class="plan-head">{t("converter.planTitle")}</div>
   <div class="plan-chips">
     {#each queueSummary as item (item.key)}
       <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -112,7 +113,7 @@
           <button
             type="button"
             class="plan-chip-main"
-            title="Нажмите для настройки или ПКМ для выбора папки сохранения"
+            title={t("converter.planRowTitle")}
             onclick={() => onSelectCategory(item.idx)}
           >
             <span class="chip-icon cat-{item.key}">
@@ -139,8 +140,8 @@
             type="button"
             class="plan-chip-del"
             {disabled}
-            title={`Убрать все файлы категории «${item.label}»`}
-            aria-label={`Удалить категорию ${item.label} из очереди`}
+            title={t("converter.planRemoveCatTitle", { label: item.label })}
+            aria-label={t("converter.planRemoveCatAria", { label: item.label })}
             onclick={() => onRemoveCategory(item.key)}
           >
             <SvgIcon name="Close" size={16} strokeWidth={2.3} />
@@ -160,7 +161,7 @@
             {/each}
             {#if item.outputPathLines.length > 3}
               <div class="plan-chip-path" title={item.outputPathTitle ?? undefined}>
-                <span class="plan-path-text">И ещё папок: {item.outputPathLines.length - 3}</span>
+                <span class="plan-path-text">{t("converter.planMoreFolders", { count: item.outputPathLines.length - 3 })}</span>
               </div>
             {/if}
           </div>
@@ -184,7 +185,7 @@
     use:portal
     class="ctx-menu"
     role="menu"
-    aria-label={`Действия для категории ${activeCat.label}`}
+    aria-label={t("converter.planActionsAria", { label: activeCat.label })}
     style="left: {menuPos.x}px; top: {menuPos.y}px;"
     transition:fly={{ y: -4, duration: prefersReducedMotion() ? 0 : 150 }}
   >
@@ -214,7 +215,7 @@
       }}
     >
       <span class="ctx-ico"><SvgIcon name="Folder" size={15} strokeWidth={2} /></span>
-      <span class="ctx-label">Выбрать папку сохранения...</span>
+      <span class="ctx-label">{t("converter.planChooseFolder")}</span>
     </button>
 
     {#if activeCat.hasCustomPath}
@@ -229,7 +230,7 @@
         }}
       >
         <span class="ctx-ico"><SvgIcon name="Reset" size={15} strokeWidth={2} /></span>
-        <span class="ctx-label">Сбросить папку сохранения</span>
+        <span class="ctx-label">{t("converter.planResetFolder")}</span>
       </button>
     {/if}
 
@@ -246,7 +247,7 @@
         }}
       >
         <span class="ctx-ico"><SvgIcon name="ArrowUpRight" size={15} strokeWidth={2} /></span>
-        <span class="ctx-label">Открыть папку сохранения</span>
+        <span class="ctx-label">{t("converter.planOpenFolder")}</span>
       </button>
     {/if}
 
@@ -261,7 +262,7 @@
       }}
     >
       <span class="ctx-ico"><SvgIcon name="Settings" size={15} strokeWidth={2} /></span>
-      <span class="ctx-label">Параметры категории</span>
+      <span class="ctx-label">{t("converter.planCategorySettings")}</span>
     </button>
 
     <button
@@ -275,7 +276,7 @@
       }}
     >
       <span class="ctx-ico"><SvgIcon name="Trash" size={15} strokeWidth={2} /></span>
-      <span class="ctx-label">Удалить категорию из очереди</span>
+      <span class="ctx-label">{t("converter.planRemoveCategory")}</span>
     </button>
   </div>
 {/if}

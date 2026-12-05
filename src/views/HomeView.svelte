@@ -3,6 +3,7 @@
   import BrandMark from "../components/BrandMark.svelte";
   import SvgIcon from "../components/SvgIcon.svelte";
   import { categoryAccent, formatTicksAsDuration } from "../lib/icons";
+  import { localizeCategoryTitle, localizeToolDescription, localizeToolTitle, t } from "../lib/i18n/index.svelte";
   import type {
     StatisticsData,
     ToolCategoryInfo,
@@ -50,7 +51,7 @@
 />
 
 <div class="home-shell">
-  <!-- Верхняя зона: увеличенный логотип слева и сводка статистики справа -->
+  <!-- Top bar: brand wordmark on the left and usage summary on the right -->
   <header class="hero-strip">
     <div class="hero-brand">
       <div class="hero-title-row">
@@ -68,26 +69,26 @@
     <div class="stats-strip tabular">
       <div class="stat-item">
         <span class="stat-value">{statistics.TotalToolLaunches}</span>
-        <span class="stat-label">Запусков инструментов</span>
+        <span class="stat-label">{t("home.statLaunches")}</span>
       </div>
       <div class="stat-item">
         <span class="stat-value">{statistics.TotalProcessedFiles}</span>
-        <span class="stat-label">Файлов обработано</span>
+        <span class="stat-label">{t("home.statFiles")}</span>
       </div>
       <div class="stat-item">
         <span class="stat-value">{formatTicksAsDuration(statistics.TotalTimeInAppTicks)}</span>
-        <span class="stat-label">В приложении</span>
+        <span class="stat-label">{t("home.statTime")}</span>
       </div>
       <div class="stat-item">
         <span class="stat-value">
           {availableCount} <span class="stat-total">/ {totalCount}</span>
         </span>
-        <span class="stat-label">Инструментов готово</span>
+        <span class="stat-label">{t("home.statTools")}</span>
       </div>
     </div>
   </header>
 
-  <!-- Большая карточка-контейнер для всей модульной системы инструментов -->
+  <!-- Main board container hosting categorized tool cards -->
   <section class="tools-board panel">
     <div class="categories-grid">
       {#each categories as category (category.tag)}
@@ -97,7 +98,7 @@
             <span class="cat-icon">
               <SvgIcon name={category.tag} size={14} />
             </span>
-            <h2>{category.title}</h2>
+            <h2>{localizeCategoryTitle(category.tag, category.title)}</h2>
             <span class="cat-counter tabular">{readyInCat} / {category.tools.length}</span>
           </div>
 
@@ -116,9 +117,9 @@
                 </span>
                 <div class="card-body">
                   <div class="card-title-row">
-                    <span class="card-title">{tool.title}</span>
+                    <span class="card-title">{localizeToolTitle(tool.tag, tool.title)}</span>
                   </div>
-                  <div class="card-desc">{tool.description}</div>
+                  <div class="card-desc">{localizeToolDescription(tool.tag, tool.description)}</div>
                 </div>
               </button>
             {/each}
@@ -143,7 +144,7 @@
       }}
     >
       <SvgIcon name={menuTool.tag} size={14} />
-      <span>Открыть во вкладке</span>
+      <span>{t("home.openInTab")}</span>
     </button>
     <button
       class="card-menu-item"
@@ -153,7 +154,7 @@
       }}
     >
       <SvgIcon name="Detach" size={14} />
-      <span>Отдельное окно</span>
+      <span>{t("home.openDetached")}</span>
     </button>
   </div>
 {/if}
@@ -217,7 +218,7 @@
     color: var(--text-primary);
   }
 
-  /* Блок ключевых показателей работы приложения в правой части шапки */
+  /* Application KPI strip aligned on the right side of the header */
   .stats-strip {
     display: flex;
     align-items: center;
@@ -351,7 +352,7 @@
     transform: scale(0.988);
   }
 
-  /* Мягкое рассеянное свечение за иконкой в цвет категории (эффект направленного фонарика) */
+  /* Soft category-colored radial glow behind the card icon (spotlight effect) */
   .tool-item::before {
     content: "";
     position: absolute;

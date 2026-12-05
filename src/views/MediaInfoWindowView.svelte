@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { t } from "../lib/i18n/index.svelte";
   import { api } from "../lib/ipc";
   import type { MediaInfoDetails } from "../lib/types";
 
@@ -57,11 +58,11 @@
     try {
       await navigator.clipboard.writeText(text);
       if (disposed) return;
-      copiedMsg = "Скопировано";
+      copiedMsg = t("common.copied");
       if (copyTimer) clearTimeout(copyTimer);
       copyTimer = setTimeout(() => (copiedMsg = ""), 1800);
     } catch {
-      if (!disposed) copiedMsg = "Не удалось скопировать";
+      if (!disposed) copiedMsg = t("common.copyFailed");
     }
   }
 </script>
@@ -69,27 +70,27 @@
 <div class="mediainfo-page">
   <header class="mi-header panel">
     <div>
-      <h2>{details ? details.FileName : "Анализ медиафайла"}</h2>
+      <h2>{details ? details.FileName : t("mediainfo.defaultTitle")}</h2>
       <p class="mi-path">{filePath}</p>
     </div>
 
     <div class="mi-actions">
       <div class="segmented">
         <button class="seg-btn" class:active={activeView === "summary"} onclick={() => (activeView = "summary")}>
-          Сводка
+          {t("mediainfo.tabSummary")}
         </button>
         <button class="seg-btn" class:active={activeView === "text"} onclick={() => (activeView = "text")}>
-          Текст
+          {t("mediainfo.tabText")}
         </button>
         <button class="seg-btn" class:active={activeView === "json"} onclick={() => (activeView = "json")}>
-          JSON ffprobe
+          {t("mediainfo.tabJson")}
         </button>
         <button class="seg-btn" class:active={activeView === "native"} onclick={loadNativeReport}>
-          MediaInfo
+          {t("mediainfo.tabNative")}
         </button>
       </div>
       <button class="btn" disabled={activeView === "native" ? !nativeReport : !details} onclick={copyCurrent}>
-        {copiedMsg || "Копировать отчёт"}
+        {copiedMsg || t("mediainfo.copyReport")}
       </button>
     </div>
   </header>
@@ -97,28 +98,28 @@
   <div class="mi-body panel scroll-area">
     {#if activeView === "native"}
       {#if nativeLoading}
-        <div class="mi-state" role="status">Анализ файла через MediaInfo…</div>
+        <div class="mi-state" role="status">{t("mediainfo.loadingNative")}</div>
       {:else if nativeError}
         <div class="mi-state err" role="alert">{nativeError}</div>
-        <button type="button" class="btn" onclick={() => { nativeRequested = false; void loadNativeReport(); }}>Повторить анализ MediaInfo</button>
+        <button type="button" class="btn" onclick={() => { nativeRequested = false; void loadNativeReport(); }}>{t("mediainfo.retryNative")}</button>
       {:else}
         <pre class="report-pre mono">{nativeReport}</pre>
       {/if}
     {:else if loading}
-      <div class="mi-state">Анализ файла через ffprobe...</div>
+      <div class="mi-state">{t("mediainfo.loadingProbe")}</div>
     {:else if errorText}
       <div class="mi-state err">{errorText}</div>
     {:else if details}
       {#if activeView === "summary"}
         <div class="summary-grid">
-          <div class="kpi"><span class="k">Формат</span><span class="v">{details.FormatName}</span></div>
-          <div class="kpi"><span class="k">Размер</span><span class="v tabular">{details.FileSizeFormatted}</span></div>
-          <div class="kpi"><span class="k">Длительность</span><span class="v tabular">{details.DurationFormatted}</span></div>
-          <div class="kpi"><span class="k">Общий битрейт</span><span class="v tabular">{details.OverallBitrateFormatted}</span></div>
+          <div class="kpi"><span class="k">{t("mediainfo.kpiFormat")}</span><span class="v">{details.FormatName}</span></div>
+          <div class="kpi"><span class="k">{t("mediainfo.kpiSize")}</span><span class="v tabular">{details.FileSizeFormatted}</span></div>
+          <div class="kpi"><span class="k">{t("mediainfo.kpiDuration")}</span><span class="v tabular">{details.DurationFormatted}</span></div>
+          <div class="kpi"><span class="k">{t("mediainfo.kpiBitrate")}</span><span class="v tabular">{details.OverallBitrateFormatted}</span></div>
         </div>
 
         {#if details.VideoStreams.length > 0}
-          <h3>Видеопотоки</h3>
+          <h3>{t("mediainfo.sectionVideo")}</h3>
           <div class="streams-table">
             {#each details.VideoStreams as v (v.Index)}
               <div class="stream-card">
@@ -130,7 +131,7 @@
         {/if}
 
         {#if details.AudioStreams.length > 0}
-          <h3>Аудиодорожки</h3>
+          <h3>{t("mediainfo.sectionAudio")}</h3>
           <div class="streams-table">
             {#each details.AudioStreams as a (a.Index)}
               <div class="stream-card">
@@ -142,12 +143,12 @@
         {/if}
 
         {#if details.SubtitleStreams.length > 0}
-          <h3>Субтитры</h3>
+          <h3>{t("mediainfo.sectionSubtitles")}</h3>
           <div class="streams-table">
             {#each details.SubtitleStreams as s (s.Index)}
               <div class="stream-card">
                 <strong>#{s.Index} • {s.Codec} • {s.Language || "UND"}</strong>
-                <span>{s.Title || "Без названия"}</span>
+                <span>{s.Title || t("mediainfo.noTitle")}</span>
               </div>
             {/each}
           </div>

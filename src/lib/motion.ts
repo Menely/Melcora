@@ -2,7 +2,7 @@ import autoAnimate from "@formkit/auto-animate";
 import type { Action } from "svelte/action";
 
 /**
- * Проверяет системную настройку уменьшения анимаций (`prefers-reduced-motion`).
+ * Checks the OS reduced-motion preference (`prefers-reduced-motion`).
  */
 export function prefersReducedMotion(): boolean {
   return (
@@ -12,7 +12,7 @@ export function prefersReducedMotion(): boolean {
 }
 
 /**
- * Переставляет элемент массива с позиции `fromIndex` на `toIndex` без мутации исходного списка.
+ * Moves an array item from `fromIndex` to `toIndex` without mutating the source array.
  */
 export function moveArrayItem<T>(items: readonly T[], fromIndex: number, toIndex: number): T[] {
   if (
@@ -33,8 +33,8 @@ export function moveArrayItem<T>(items: readonly T[], fromIndex: number, toIndex
 }
 
 /**
- * Плавная анимация изменений DOM в списках и очередях на базе `@formkit/auto-animate`
- * с учётом настройки ОС `prefers-reduced-motion`.
+ * Smoothly animates DOM list and queue changes via `@formkit/auto-animate`
+ * while respecting the OS `prefers-reduced-motion` setting.
  */
 export const animateList: Action<HTMLElement, { duration?: number; enabled?: boolean } | undefined> = (
   node,

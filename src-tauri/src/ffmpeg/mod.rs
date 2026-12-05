@@ -1,5 +1,5 @@
-//! Интеграция с `ffmpeg` и `ffprobe`: парсеры, кодировщики аудио/видео,
-//! извлечение потоков и детальный анализ контейнеров.
+//! `ffmpeg` and `ffprobe` integration: output parsers, audio/video encoders,
+//! stream extraction, and detailed container analysis.
 
 pub mod audio;
 pub mod extract;

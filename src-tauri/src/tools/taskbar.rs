@@ -1,37 +1,37 @@
-//! Индикатор прогресса на панели задач / в доке ОС.
-//! На Windows использует COM-интерфейс `ITaskbarList3` в выделенном STA-потоке
-//! с ограниченным каналом команд; на Unix предоставляет безопасную заглушку.
+//! OS taskbar / dock progress indicator.
+//! On Windows, uses the `ITaskbarList3` COM interface on a dedicated STA thread
+//! with a bounded command channel; on Unix, provides a safe no-op stub.
 
 use serde::{Deserialize, Serialize};
 
-/// Состояние системного индикатора прогресса ОС.
+/// OS taskbar progress indicator state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[repr(u32)]
 pub enum TaskbarProgressState {
-    /// Индикатор отключён.
+    /// Indicator disabled.
     NoProgress = 0,
-    /// Неопределённое состояние.
+    /// Indeterminate progress state.
     Indeterminate = 0x1,
-    /// Обычный ход выполнения.
+    /// Normal progress state.
     Normal = 0x2,
-    /// Состояние ошибки.
+    /// Error state.
     Error = 0x4,
-    /// Состояние паузы.
+    /// Paused state.
     Paused = 0x8,
 }
 
-/// Контракт управления индикатором прогресса на панели задач ОС.
+/// Contract for controlling the OS taskbar progress indicator.
 pub trait TaskbarProgress: Send + Sync {
-    /// Устанавливает числовое значение прогресса.
+    /// Sets numeric progress value.
     fn set_progress_value(&self, current: u64, total: u64);
 
-    /// Устанавливает прогресс в процентах (`0.0..=100.0`).
+    /// Sets progress as a percentage (`0.0..=100.0`).
     fn set_progress_percent(&self, percent: f64);
 
-    /// Изменяет визуальное состояние индикатора.
+    /// Changes the visual state of the indicator.
     fn set_progress_state(&self, state: TaskbarProgressState);
 
-    /// Сбрасывает индикатор прогресса.
+    /// Resets the progress indicator.
     fn reset(&self);
 }
 
@@ -59,7 +59,7 @@ mod imp {
         SetState(TaskbarProgressState),
     }
 
-    /// Сервис управления прогрессом панели задач Windows через `ITaskbarList3`.
+    /// Windows taskbar progress service using `ITaskbarList3`.
     #[derive(Debug)]
     pub struct SystemTaskbarProgress {
         sender: Option<SyncSender<TaskbarCommand>>,
@@ -67,7 +67,7 @@ mod imp {
     }
 
     impl SystemTaskbarProgress {
-        /// Создаёт сервис и запускает выделенный COM-поток панели задач.
+        /// Creates the service and spawns a dedicated COM thread for taskbar updates.
         #[must_use]
         pub fn new() -> Self {
             let (sender, receiver) = mpsc::sync_channel::<TaskbarCommand>(TASKBAR_CHANNEL_CAPACITY);
@@ -82,7 +82,7 @@ mod imp {
             }
         }
 
-        /// Привязывает индикатор прогресса к дескриптору окна Windows (`HWND`).
+        /// Binds the progress indicator to a Windows window handle (`HWND`).
         pub fn attach_window(&self, hwnd_raw: isize) {
             if let Some(sender) = &self.sender {
                 let _ = sender.try_send(TaskbarCommand::Attach(hwnd_raw));
@@ -136,10 +136,7 @@ mod imp {
     fn run_com_worker(receiver: mpsc::Receiver<TaskbarCommand>) {
         let com_init = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
         if com_init.is_err() {
-            warn!(
-                ?com_init,
-                "Не удалось инициализировать COM для панели задач Windows"
-            );
+            warn!(?com_init, "Failed to initialize COM for Windows taskbar");
             return;
         }
 
@@ -165,7 +162,7 @@ mod imp {
                         last_value = Some((current, total));
                         let hwnd = HWND(hwnd_raw as *mut core::ffi::c_void);
                         if let Err(err) = unsafe { tb.SetProgressValue(hwnd, current, total) } {
-                            debug!(error = %err, "Ошибка вызова ITaskbarList3::SetProgressValue");
+                            debug!(error = %err, "ITaskbarList3::SetProgressValue failed");
                         }
                     }
                 }
@@ -183,7 +180,7 @@ mod imp {
                         let hwnd = HWND(hwnd_raw as *mut core::ffi::c_void);
                         let flags = map_state(state);
                         if let Err(err) = unsafe { tb.SetProgressState(hwnd, flags) } {
-                            debug!(error = %err, "Ошибка вызова ITaskbarList3::SetProgressState");
+                            debug!(error = %err, "ITaskbarList3::SetProgressState failed");
                         }
                     }
                 }
@@ -200,13 +197,13 @@ mod imp {
             match unsafe { CoCreateInstance(&TaskbarList, None, CLSCTX_INPROC_SERVER) } {
                 Ok(tb) => tb,
                 Err(err) => {
-                    warn!(error = %err, "Не удалось создать COM-объект ITaskbarList3");
+                    warn!(error = %err, "Failed to create ITaskbarList3 COM object");
                     return None;
                 }
             };
 
         if let Err(err) = unsafe { instance.HrInit() } {
-            warn!(error = %err, "ITaskbarList3::HrInit завершился с ошибкой");
+            warn!(error = %err, "ITaskbarList3::HrInit failed");
             return None;
         }
 
@@ -259,18 +256,18 @@ mod imp {
     use super::{TaskbarProgress, TaskbarProgressState};
     use tracing::debug;
 
-    /// Кроссплатформенная заглушка индикатора панели задач для Unix-систем.
+    /// Cross-platform taskbar indicator stub for Unix systems.
     #[derive(Debug, Default)]
     pub struct SystemTaskbarProgress;
 
     impl SystemTaskbarProgress {
-        /// Создаёт экземпляр сервиса индикации панели задач.
+        /// Creates a taskbar progress service instance.
         #[must_use]
         pub const fn new() -> Self {
             Self
         }
 
-        /// Регистрирует идентификатор окна (no-op на текущей ОС).
+        /// Registers a window handle (no-op on this OS).
         pub fn attach_window(&self, _window_id: isize) {}
     }
 
@@ -280,10 +277,7 @@ mod imp {
         fn set_progress_percent(&self, _percent: f64) {}
 
         fn set_progress_state(&self, state: TaskbarProgressState) {
-            debug!(
-                ?state,
-                "Смена состояния прогресса панели задач (заглушка ОС)"
-            );
+            debug!(?state, "Taskbar progress state changed (OS stub)");
         }
 
         fn reset(&self) {}

@@ -6,12 +6,11 @@
   import { onMount } from "svelte";
 
   /**
-   * Универсальный бесшовный физический индикатор жидкой заливки прогресса
-   * по образцу L-MPV (`LiquidProgressFill`):
-   * - единый SVG-контур на всю ширину области исключает вертикальные швы;
-   * - C1-гладкие сплайны Catmull-Rom с несоизмеримыми гармониками формируют живые волны;
-   * - внутренний переливающийся свет и поверхностное свечение мениска следуют по фронту;
-   * - цикл requestAnimationFrame с нулевыми аллокациями в кадре и автоостановкой на 100%.
+   * Seamless physics-based liquid progress indicator modeled after L-MPV (`LiquidProgressFill`):
+   * - a single SVG path spanning the full track avoids vertical seams;
+   * - C1-smooth Catmull-Rom splines with incommensurate harmonics create organic waves;
+   * - internal iridescent sheen and meniscus surface glow track the wave front;
+   * - zero-allocation requestAnimationFrame loop that auto-stops at 100%.
    */
 
   interface WavePoint {
@@ -28,15 +27,15 @@
     vivid = false,
     className = "",
   }: {
-    /** Текущий прогресс операции (0..100). */
+    /** Current operation progress (0..100). */
     progress?: number;
-    /** Состояние операции: активное волнение или плавное завершение до 100%. */
+    /** Operation state: active waves or smooth finish to 100%. */
     status?: "running" | "completed";
-    /** Режим неопределённой длительности (плавное дыхание фронта волны). */
+    /** Indeterminate duration mode (gentle wave-front breathing). */
     indeterminate?: boolean;
-    /** Повышенная плотность заливки для акцентированных треков. */
+    /** Higher fill opacity for accented progress tracks. */
     vivid?: boolean;
-    /** Дополнительный CSS-класс контейнера. */
+    /** Additional container CSS class. */
     className?: string;
   } = $props();
 
@@ -64,7 +63,7 @@
         : Math.max(9, Math.min(100, progress <= 0 ? 9 : progress)),
   );
 
-  // Обычные переменные для цикла RAF без лишних перерисовок Svelte.
+  // Plain variables for the RAF loop without redundant Svelte re-renders.
   let targetRef = 9;
   let statusRef: "running" | "completed" = "running";
   let indeterminateRef = false;
@@ -371,7 +370,7 @@
 </span>
 
 <style>
-  /* Единый бесшовный слой жидкой заливки прогресса, адаптированный под темы Melcora. */
+  /* Single seamless liquid progress fill layer adapted for Melcora themes. */
   .track-liquid-fill {
     --track-liquid-opacity: 0.34;
     position: absolute;

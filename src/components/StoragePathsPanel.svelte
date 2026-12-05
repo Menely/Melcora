@@ -1,5 +1,11 @@
 <script lang="ts">
   import SvgIcon from "./SvgIcon.svelte";
+  import {
+    localizeStorageDescription,
+    localizeStorageNotice,
+    localizeStorageTitle,
+    t,
+  } from "../lib/i18n/index.svelte";
   import { api } from "../lib/ipc";
   import type { StorageControl, StorageReport } from "../lib/types";
 
@@ -9,60 +15,61 @@
   } = $props();
 
   let errorMessage = $state("");
-  const controlLabels: Record<StorageControl, string> = {
-    application: "Путь задан приложением",
-    runtimeManaged: "Возможные записи ОС и среды выполнения",
-    externalRead: "Внешний источник для чтения",
-  };
+
+  function controlLabel(control: StorageControl): string {
+    return t(`storage.control.${control}`);
+  }
 
   async function openDirectory(path: string) {
     errorMessage = "";
     try {
       await api.openPathInShell(path, false);
     } catch (error) {
-      errorMessage = `Не удалось открыть каталог: ${String(error)}`;
+      errorMessage = t("storage.openDirError", { error: String(error) });
     }
   }
 </script>
 
-<section class="storage-panel module-card" aria-label="Портативность и хранение">
+<section class="storage-panel module-card" aria-label={t("storage.aria")}>
   {#if storage}
-    <p class="intro">Фактические пути текущего запуска. Рабочие подкаталоги создаются по мере необходимости.</p>
+    <p class="intro">{t("storage.intro")}</p>
     {#each storage.notices as notice (notice)}
-      <p class="notice">{notice}</p>
+      <p class="notice">{localizeStorageNotice(notice)}</p>
     {/each}
     <dl class="storage-list">
       {#each storage.entries as entry (entry.id)}
+        {@const title = localizeStorageTitle(entry.id, entry.title)}
+        {@const description = localizeStorageDescription(entry.id, entry.description)}
         <div class="storage-row">
           <div class="storage-content">
-            <dt>{entry.title}</dt>
+            <dt>{title}</dt>
             <dd>
-              <span class="control">{controlLabels[entry.control]}</span>
+              <span class="control">{controlLabel(entry.control)}</span>
               {#if entry.path}<code>{entry.path}</code>{/if}
-              <p>{entry.description}</p>
+              <p>{description}</p>
             </dd>
           </div>
           {#if entry.openPath}
-            <button type="button" class="btn" aria-label={`Открыть каталог: ${entry.title}`}
+            <button type="button" class="btn" aria-label={t("storage.openDirAria", { title })}
               onclick={() => entry.openPath && openDirectory(entry.openPath)}>
               <SvgIcon name="Folder" size={14} />
-              <span>Открыть</span>
+              <span>{t("common.open")}</span>
             </button>
           {/if}
         </div>
       {/each}
     </dl>
   {:else}
-    <p class="intro">Сведения о фактических каталогах недоступны. Перезапустите приложение, чтобы обновить снимок хранения.</p>
+    <p class="intro">{t("storage.unavailable")}</p>
   {/if}
   <div class="cleanup-row">
     <div>
-      <div class="cleanup-title">Очистить временные файлы</div>
-      <p>Удаляет остаточные файлы утилит и кэши. Профиль WebView и ресурсы активных операций защищены от очистки.</p>
+      <div class="cleanup-title">{t("storage.clearTempTitle")}</div>
+      <p>{t("storage.clearTempDesc")}</p>
     </div>
     <button type="button" class="btn" onclick={onClearTemp}>
       <SvgIcon name="Trash" size={14} />
-      <span>Очистить temp/</span>
+      <span>{t("storage.clearTempBtn")}</span>
     </button>
   </div>
   {#if errorMessage}<p class="error" role="alert">{errorMessage}</p>{/if}

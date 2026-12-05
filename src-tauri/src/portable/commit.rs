@@ -1,10 +1,10 @@
-//! Атомарная публикация готовых результатов на целевой файловой системе.
+//! Atomic publication of finished results on the target filesystem.
 use super::output_path::{TempFileGuard, build_temp_output_path, is_nonempty_file};
 use std::{fs, path::Path};
 
 pub(crate) fn commit(source: &Path, destination: &Path, overwrite: bool) -> std::io::Result<()> {
     if !is_nonempty_file(source) {
-        return Err(std::io::Error::other("Результат отсутствует или пуст"));
+        return Err(std::io::Error::other("Result is missing or empty"));
     }
     if publish(source, destination, overwrite).is_ok() {
         return Ok(());
@@ -12,10 +12,10 @@ pub(crate) fn commit(source: &Path, destination: &Path, overwrite: bool) -> std:
     if !overwrite && destination.exists() {
         return Err(std::io::Error::new(
             std::io::ErrorKind::AlreadyExists,
-            "Файл назначения уже существует",
+            "Destination file already exists",
         ));
     }
-    // Копируем между ФС только в staging; окончательное имя появляется после публикации.
+    // Copy across filesystems only into staging; the final name appears upon publication.
     let staging = build_temp_output_path(destination);
     let _guard = TempFileGuard::new(staging.clone());
     fs::copy(source, &staging)?;
@@ -25,7 +25,7 @@ pub(crate) fn commit(source: &Path, destination: &Path, overwrite: bool) -> std:
         .sync_all()?;
     publish(&staging, destination, overwrite)?;
     if let Err(err) = fs::remove_file(source) {
-        tracing::warn!(error=%err,"Не удалось удалить перенесённый временный результат");
+        tracing::warn!(error=%err,"Failed to remove moved temporary result");
     }
     Ok(())
 }
@@ -43,11 +43,11 @@ pub(crate) fn publish_new(source: &Path, destination: &Path) -> std::io::Result<
     {
         use std::{ffi::CString, os::unix::ffi::OsStrExt};
         let old = CString::new(source.as_os_str().as_bytes())
-            .map_err(|_| std::io::Error::other("NUL в исходном пути"))?;
+            .map_err(|_| std::io::Error::other("NUL byte in source path"))?;
         let new = CString::new(destination.as_os_str().as_bytes())
-            .map_err(|_| std::io::Error::other("NUL в целевом пути"))?;
+            .map_err(|_| std::io::Error::other("NUL byte in destination path"))?;
         #[allow(unsafe_code)]
-        // SAFETY: NUL-завершённые пути живы во время вызова; флаг запрещает замену существующего назначения.
+        // SAFETY: NUL-terminated paths remain valid during the call; flag forbids replacing an existing destination.
         let result = unsafe {
             #[cfg(target_os = "linux")]
             {
@@ -74,11 +74,11 @@ pub(crate) fn publish_new(source: &Path, destination: &Path) -> std::io::Result<
         ) {
             return Err(error);
         }
-        tracing::debug!(error=%error,"Атомарное переименование без замены недоступно; пробуем жёсткую ссылку");
+        tracing::debug!(error=%error,"Atomic no-replace rename unavailable; trying hard link");
     }
     fs::hard_link(source, destination)?;
     if let Err(err) = fs::remove_file(source) {
-        tracing::warn!(error=%err,"Результат опубликован, но временная ссылка не удалена");
+        tracing::warn!(error=%err,"Result published, but temporary link was not removed");
     }
     Ok(())
 }
@@ -96,7 +96,7 @@ pub(crate) fn publish_new(source: &Path, destination: &Path) -> std::io::Result<
         fs::canonicalize(destination.parent().unwrap_or_else(|| Path::new(".")))?;
     let destination_name = destination
         .file_name()
-        .ok_or_else(|| std::io::Error::other("Не указано имя результата"))?;
+        .ok_or_else(|| std::io::Error::other("Result filename is missing"))?;
     let destination_path = destination_parent.join(destination_name);
     let source = source_path.as_path();
     let destination = destination_path.as_path();
@@ -106,7 +106,7 @@ pub(crate) fn publish_new(source: &Path, destination: &Path) -> std::io::Result<
         .encode_wide()
         .chain(Some(0))
         .collect();
-    // SAFETY: буферы UTF-16 завершаются NUL и живут до возврата; флаги 0 запрещают замену назначения.
+    // SAFETY: UTF-16 buffers are NUL-terminated and live until return; flags = 0 forbids replacing destination.
     if unsafe { MoveFileExW(source.as_ptr(), destination.as_ptr(), 0) } == 0 {
         Err(std::io::Error::last_os_error())
     } else {

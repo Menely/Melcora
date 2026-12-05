@@ -1,5 +1,5 @@
-//! Сборка дополнительных аргументов `yt-dlp`, подготовка временного `.netrc`
-//! и форматирование прогресса и размеров загрузки.
+//! Builds extra `yt-dlp` arguments, prepares temporary `.netrc` files,
+//! and formats download progress and file sizes.
 
 use crate::VideoFormat;
 use crate::auth::AuthStore;
@@ -7,14 +7,14 @@ use crate::write_netrc;
 use std::path::Path;
 use tracing::warn;
 
-/// Аргументы с владением временными файлами на всё время операции.
+/// Arguments owning temporary files for the duration of the operation.
 pub struct PreparedFlags {
-    /// Дополнительные аргументы yt-dlp в совместимом строковом представлении.
+    /// Additional `yt-dlp` arguments in a CLI-compatible string representation.
     pub flags: String,
     _netrc: Option<super::netrc::NetrcGuard>,
 }
 
-/// Подготавливает авторизацию, удаляемую вместе с результатом этой функции.
+/// Prepares authentication credentials that are cleaned up when this result is dropped.
 pub fn prepare_extra_flags(
     temp_dir: &Path,
     auth_store: &AuthStore,
@@ -25,7 +25,7 @@ pub fn prepare_extra_flags(
     let mut parts = Vec::new();
     let netrc = if is_auth_enabled {
         let preset = auth_store.selected_preset().ok_or_else(|| crate::MelcoraError::InvalidInput(
-            "Выбранный пароль авторизации недоступен. Восстановите мастер-ключ или введите пароль заново.".to_owned()
+            "Selected authentication password is unavailable. Restore the master key or re-enter the password.".to_owned()
         ))?;
         let guard =
             super::netrc::NetrcGuard::new(temp_dir, &preset.url, &preset.login, &preset.password)?;
@@ -46,7 +46,7 @@ pub fn prepare_extra_flags(
     })
 }
 
-/// Формирует флаги скачивания с автоматическим удалением учётных данных.
+/// Builds download flags with automatic cleanup of temporary credentials.
 pub fn prepare_download_flags(
     temp_dir: &Path,
     auth_store: &AuthStore,
@@ -80,30 +80,30 @@ fn netrc_flag(path: &Path) -> String {
     format!("--netrc-location \"{encoded}\"")
 }
 
-/// Параметры формирования дополнительных флагов скачивания `yt-dlp`.
+/// Options for building extra `yt-dlp` download flags.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DownloadFlagsOptions<'a> {
-    /// Режим загрузки (`0` — видео+аудио, `1` — только аудио, `2` — видео+субтитры).
+    /// Download mode (`0` — video+audio, `1` — audio only, `2` — video+subtitles).
     pub download_type_index: i32,
-    /// Расширение выбранного видеоформата (`mp4`, `webm`, `mkv`), если есть.
+    /// Selected video container extension (`mp4`, `webm`, `mkv`), if any.
     pub video_extension: Option<&'a str>,
-    /// Код языка выбранных субтитров (например `"ru"`), если есть.
+    /// Selected subtitle language code (e.g., `"ru"`), if any.
     pub subtitle_language: Option<&'a str>,
-    /// Являются ли выбранные субтитры автосгенерированными.
+    /// Whether the selected subtitles are auto-generated.
     pub subtitle_is_auto: bool,
-    /// Упаковывать ли субтитры внутрь MKV.
+    /// Whether to embed subtitles inside an MKV container.
     pub pack_subs_into_mkv: bool,
-    /// Встраивать ли метаданные и обложку в итоговый файл.
+    /// Whether to embed metadata and thumbnail into the output file.
     pub embed_metadata: bool,
-    /// Включена ли авторизация сохранённым пресетом.
+    /// Whether saved-preset authentication is enabled.
     pub is_auth_enabled: bool,
-    /// Использовать ли cookies из браузера.
+    /// Whether to use cookies from a browser.
     pub use_browser_cookies: bool,
-    /// Индекс выбранного браузера.
+    /// Index of the selected browser.
     pub selected_browser_index: i32,
 }
 
-/// Возвращает строковый идентификатор аудиоформата для `--audio-format` `yt-dlp`.
+/// Returns the audio format string identifier for `yt-dlp` `--audio-format`.
 #[must_use]
 pub const fn audio_format_arg(download_audio_format_index: i32) -> &'static str {
     match download_audio_format_index {
@@ -114,8 +114,8 @@ pub const fn audio_format_arg(download_audio_format_index: i32) -> &'static str 
     }
 }
 
-/// Возвращает имя браузера для флага `--cookies-from-browser`.
-/// Вне macOS индекс `4` (`safari`) безопасно переводится в `"chrome"`, так как Safari недоступен.
+/// Returns the browser name for the `--cookies-from-browser` flag.
+/// Outside macOS, index `4` (`safari`) safely falls back to `"chrome"` since Safari is unavailable.
 #[must_use]
 pub fn resolve_browser_name(selected_browser_index: i32) -> &'static str {
     let raw = usize::try_from(selected_browser_index)
@@ -124,13 +124,13 @@ pub fn resolve_browser_name(selected_browser_index: i32) -> &'static str {
         .unwrap_or("chrome");
     #[cfg(not(target_os = "macos"))]
     if raw == "safari" {
-        warn!("Браузер Safari недоступен на этой ОС — для cookies выбран Chrome");
+        warn!("Safari browser is unavailable on this OS — falling back to Chrome for cookies");
         return "chrome";
     }
     raw
 }
 
-/// Формирует полную строку дополнительных флагов `yt-dlp` для команды скачивания.
+/// Builds the full extra `yt-dlp` flags string for a download command.
 #[must_use]
 pub fn build_download_flags(
     data_dir: &Path,
@@ -187,7 +187,7 @@ pub fn build_download_flags(
     parts.join(" ")
 }
 
-/// Формирует строку дополнительных флагов `yt-dlp` для анализа URL (авторизация + cookies).
+/// Builds the extra `yt-dlp` flags string for URL inspection (auth + cookies).
 #[must_use]
 pub fn build_extra_flags(
     data_dir: &Path,
@@ -209,7 +209,7 @@ pub fn build_extra_flags(
                 }
                 Err(err) => {
                     warn!(
-                        "Не удалось подготовить файл учётных данных для {}: {err}",
+                        "Failed to prepare credentials file for {}: {err}",
                         crate::process::buffer::redact_url(&preset.url)
                     );
                 }
@@ -227,7 +227,7 @@ pub fn build_extra_flags(
     parts.join(" ")
 }
 
-/// Форматирует строку прогресса скачивания (`"120.50 MiB / ~1.50GiB"`).
+/// Formats a download progress string (`"120.50 MiB / ~1.50GiB"`).
 #[must_use]
 pub fn format_download_progress(percent: f64, total_size: &str) -> String {
     let trimmed = total_size.trim();
@@ -240,10 +240,10 @@ pub fn format_download_progress(percent: f64, total_size: &str) -> String {
         return format!("{downloaded:.2} {unit} / {trimmed}");
     }
 
-    format!("{percent:.1}% из {trimmed}")
+    format!("{percent:.1}% of {trimmed}")
 }
 
-/// Оценивает суммарный размер загрузки выбранных видео- и аудиодорожек в мегабайтах.
+/// Estimates the total download size of the selected video and audio tracks in megabytes.
 #[must_use]
 pub fn estimate_total_size_mb(video: Option<&VideoFormat>, audio: Option<&VideoFormat>) -> f64 {
     let v_mb = video.map_or(0.0, |fmt| parse_size_to_mb(&fmt.file_size));

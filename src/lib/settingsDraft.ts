@@ -1,6 +1,6 @@
 import type { AppSettings } from "./types";
 
-/** Сохраняет локальные несохранённые поля при получении нового серверного снимка. */
+/** Preserve unsaved local draft fields when a newer server settings snapshot arrives. */
 export function mergeSettingsDraft(
   previous: AppSettings | null,
   incoming: AppSettings,

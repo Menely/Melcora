@@ -1,5 +1,5 @@
-//! Интеграционные тесты прикладного слоя `melcora-services`
-//! на реальных C#-фикстурах настроек, статистики, авторизации и потоков.
+//! Integration tests for the `melcora-services` application layer
+//! using real C# fixtures for settings, statistics, auth, and streams.
 
 use async_trait::async_trait;
 use melcora_lib::{
@@ -138,7 +138,7 @@ fn settings_load_and_migrate_all_fixture_versions() {
         "settings_v3_current.json",
     ] {
         let raw = fs::read_to_string(fixtures_dir().join(fixture));
-        assert!(raw.is_ok(), "не удалось прочитать фикстуру {fixture}");
+        assert!(raw.is_ok(), "failed to read fixture {fixture}");
         if let Ok(content) = raw {
             let target = paths.data_directory().join("settings.json");
             assert!(fs::write(&target, content).is_ok());
@@ -369,7 +369,7 @@ async fn conversion_plan_and_orchestrator_route_by_category() {
             let cur = ev.overall_percent.unwrap_or(0.0);
             assert!(
                 cur + 1e-6 >= prev,
-                "overall_percent уменьшился: {prev} -> {cur}"
+                "overall_percent decreased: {prev} -> {cur}"
             );
             prev = cur;
         }
@@ -399,7 +399,7 @@ fn extractor_tree_tristate_and_filter_engine_behave_accurately() {
             codec: "aac".to_string(),
             language: "rus".to_string(),
             channels: 2,
-            title: "Дубляж".to_string(),
+            title: "Dubbing".to_string(),
             ..MediaStreamInfo::default()
         },
         MediaStreamInfo {
@@ -561,7 +561,7 @@ fn conversion_plan_resolves_shared_and_per_category_concurrency_and_suffixes() {
         assert!(fs::write(file, b"stub").is_ok());
     }
 
-    // 1. Раздельные настройки параллельности и приписки
+    // 1. Per-category concurrency and suffix settings
     let split_settings = AppSettings {
         converter_shared_concurrency_enabled: false,
         converter_concurrency_video: 3,
@@ -603,7 +603,7 @@ fn conversion_plan_resolves_shared_and_per_category_concurrency_and_suffixes() {
         Some("true")
     );
 
-    // 2. Общие настройки параллельности и приписки переопределяют раздельные значения
+    // 2. Global concurrency and suffix settings override per-category values
     let shared_settings = AppSettings {
         converter_shared_concurrency_enabled: true,
         converter_shared_concurrency: 4,
@@ -692,7 +692,7 @@ fn downloader_groups_formats_and_prioritizes_russian_tracks() {
                 video_codec: "none".to_string(),
                 audio_codec: "mp4a".to_string(),
                 language: "rus".to_string(),
-                note: "Дубляж".to_string(),
+                note: "Dubbing".to_string(),
                 file_size: "20MiB".to_string(),
                 ..VideoFormat::default()
             },
@@ -777,7 +777,7 @@ fn conversion_plan_resolves_file_category_and_alongside_original_directories() {
         audio_b.to_string_lossy().to_string(),
         file_override_out.clone(),
     );
-    // Пустые значения не должны перекрывать общие правила
+    // Empty values must not override global rules
     options
         .category_target_directories
         .insert(FileCategory::Image, PathBuf::from("   "));
@@ -802,7 +802,7 @@ fn conversion_plan_resolves_file_category_and_alongside_original_directories() {
     assert_eq!(plan.audio_jobs[0].output_directory, cat_audio_out);
     assert_eq!(plan.audio_jobs[1].output_directory, file_override_out);
 
-    // При отключённом save_alongside_original файлы без переопределений идут в global_out
+    // With save_alongside_original disabled, files without overrides go to global_out
     options.save_alongside_original = false;
     options.category_target_directories.clear();
     options.file_target_directories.clear();

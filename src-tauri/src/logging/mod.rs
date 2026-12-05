@@ -1,11 +1,11 @@
-//! Потокобезопасный журнал приложения с неблокирующей ограниченной очередью,
-//! подсчётом байтов в памяти для ротации, мостом `tracing` и записью падений (`crash.log`).
+//! Thread-safe application logger with a non-blocking bounded queue,
+//! in-memory byte tracking for rotation, a `tracing` bridge, and crash reporting (`crash.log`).
 
 pub mod bridge;
 
 pub use bridge::{install_tracing_bridge, tool_span, with_tool_log_context};
 
-/// Источник сообщений по умолчанию для системных событий оболочки.
+/// Default message source for system shell events.
 pub const DEFAULT_LOG_SOURCE: &str = "System";
 
 use chrono::Local;
@@ -26,25 +26,25 @@ const CRASH_FILE_NAME: &str = "crash.log";
 
 static CRASH_HOOK_ONCE: Once = Once::new();
 
-/// Уровни детализации сообщений журнала приложения.
+/// Application log severity levels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum LogLevel {
-    /// Трассировка (`TRC`).
+    /// Trace (`TRC`).
     Trace,
-    /// Отладка (`DBG`).
+    /// Debug (`DBG`).
     Debug,
-    /// Информационное сообщение (`INF`).
+    /// Information (`INF`).
     Information,
-    /// Предупреждение (`WRN`).
+    /// Warning (`WRN`).
     Warning,
-    /// Ошибка (`ERR`).
+    /// Error (`ERR`).
     Error,
-    /// Критический сбой (`CRT`).
+    /// Critical failure (`CRT`).
     Critical,
 }
 
 impl LogLevel {
-    /// Возвращает трёхбуквенный код уровня для файла и интерфейса журнала.
+    /// Returns the three-letter code for log files and UI display.
     #[must_use]
     pub const fn short_code(self) -> &'static str {
         match self {
@@ -58,22 +58,22 @@ impl LogLevel {
     }
 }
 
-/// Единичная запись журнала приложения для файла и UI.
+/// Single application log entry for file storage and UI display.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub struct LogEntry {
-    /// Отметка времени в формате `"HH:MM:SS"` для отображения в интерфейсе.
+    /// Timestamp formatted as `"HH:MM:SS"` for UI display.
     pub formatted_timestamp: String,
-    /// Полная отметка времени для записи в файл (`YYYY-MM-DD HH:MM:SS`).
+    /// Full timestamp for file logging (`YYYY-MM-DD HH:MM:SS`).
     pub full_timestamp: String,
-    /// Уровень сообщения (`TRC`, `DBG`, `INF`, `WRN`, `ERR`, `CRT`).
+    /// Severity code (`TRC`, `DBG`, `INF`, `WRN`, `ERR`, `CRT`).
     pub level: String,
-    /// Источник записи (тег инструмента, например `Converter`, `Downloader`, или `System`).
+    /// Entry source (tool tag such as `Converter`, `Downloader`, or `System`).
     #[serde(default = "default_log_source")]
     pub source: String,
-    /// Текст сообщения.
+    /// Log message text.
     pub message: String,
-    /// Дополнительная информация об ошибке или пустая строка.
+    /// Optional error/exception details, or empty string.
     pub exception_info: String,
 }
 
@@ -81,20 +81,20 @@ fn default_log_source() -> String {
     DEFAULT_LOG_SOURCE.to_owned()
 }
 
-/// Приёмник сообщений журнала для рассылки в интерфейс и записи на диск.
+/// Log entry sink for broadcasting to the UI and writing to disk.
 pub trait LogSink: Send + Sync {
-    /// Отправляет сформированную запись в журнал.
+    /// Publishes a formatted log entry.
     fn publish(&self, entry: LogEntry);
 }
 
-/// Подписчик на живые записи журнала для отображения в интерфейсе.
+/// Subscriber callback for live UI log entries.
 pub type LogSubscriber = Arc<dyn Fn(&LogEntry) + Send + Sync>;
 
 enum WriterCommand {
     Line(String),
 }
 
-/// Асинхронный сервис журналирования с фоновым потоком записи и пакетным сбросом буфера.
+/// Asynchronous logging service with a background writer thread and batched flushing.
 pub struct FileLogService {
     sender: Option<Sender<WriterCommand>>,
     subscribers: Mutex<Vec<LogSubscriber>>,
@@ -108,7 +108,7 @@ impl std::fmt::Debug for FileLogService {
 }
 
 impl FileLogService {
-    /// Создаёт сервис журналирования и запускает фоновый поток записи в `logs_dir`.
+    /// Creates the logging service and spawns the background writer thread for `logs_dir`.
     #[must_use]
     pub fn new(logs_dir: impl Into<PathBuf>) -> Self {
         let dir = logs_dir.into();
@@ -126,19 +126,19 @@ impl FileLogService {
         }
     }
 
-    /// Подписывает обработчик на получение новых сообщений журнала.
+    /// Registers a subscriber callback for incoming log entries.
     pub fn subscribe(&self, subscriber: LogSubscriber) {
         if let Ok(mut list) = self.subscribers.lock() {
             list.push(subscriber);
         }
     }
 
-    /// Записывает сообщение указанного уровня (с системным источником) в журнал.
+    /// Writes a message with the specified level and the default system source.
     pub fn log_message(&self, level: LogLevel, message: impl Into<String>, exception_info: &str) {
         self.log_message_with_source(level, DEFAULT_LOG_SOURCE, message, exception_info);
     }
 
-    /// Записывает сообщение указанного уровня и источника в журнал и оповещает подписчиков.
+    /// Writes a message with the specified level and source and notifies subscribers.
     pub fn log_message_with_source(
         &self,
         level: LogLevel,
@@ -192,7 +192,7 @@ impl LogSink for FileLogService {
             line.push_str(&entry.exception_info);
         }
 
-        // При переполнении очереди запись отбрасывается без блокировки потоков чтения процессов.
+        // Drop the entry if the queue is full so process reader threads never block.
         if let Some(sender) = &self.sender
             && let Err(TrySendError::Full(_)) = sender.try_send(WriterCommand::Line(line))
         {}
@@ -211,8 +211,8 @@ impl Drop for FileLogService {
     }
 }
 
-/// Однократно устанавливает глобальный перехватчик паник, сохраняющий отчёт
-/// в `logs_dir/crash.log` с ограничением числа архивных копий.
+/// Installs the global panic hook once, saving crash reports to `logs_dir/crash.log`
+/// with backup file rotation.
 pub fn install_crash_hook(logs_dir: PathBuf) {
     CRASH_HOOK_ONCE.call_once(|| {
         let previous_hook = std::panic::take_hook();
@@ -250,7 +250,7 @@ fn writer_loop(logs_dir: &Path, receiver: &Receiver<WriterCommand>) {
 
     while let Ok(first) = receiver.recv() {
         handle_command(first, logs_dir, &log_path, &mut active);
-        // Вычитываем накопленную пачку; закрытый канал сначала отдаёт принятые записи.
+        // Drain any queued batch; a closed channel still yields already-accepted entries first.
         while let Ok(command) = receiver.try_recv() {
             handle_command(command, logs_dir, &log_path, &mut active);
         }
@@ -354,7 +354,7 @@ mod regression_tests {
     -> Result<(), Box<dyn std::error::Error>> {
         let dir = tempfile::TempDir::new()?;
         let (sender, receiver) = bounded(1);
-        sender.send(WriterCommand::Line("сохранено".to_owned()))?;
+        sender.send(WriterCommand::Line("persisted".to_owned()))?;
         let (release, start) = std::sync::mpsc::channel();
         let path = dir.path().to_path_buf();
         let worker = thread::spawn(move || {
@@ -374,7 +374,7 @@ mod regression_tests {
         thread::sleep(Duration::from_millis(50));
         release.send(())?;
         assert!(done.recv_timeout(Duration::from_secs(2)).is_ok());
-        assert!(fs::read_to_string(dir.path().join("app.log"))?.contains("сохранено"));
+        assert!(fs::read_to_string(dir.path().join("app.log"))?.contains("persisted"));
         Ok(())
     }
 }

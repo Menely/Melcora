@@ -1,6 +1,6 @@
-//! Управление главным окном, дочерними окнами инструментов (`ToolWindow`),
-//! окном подробного анализа (`MediaInfoWindow`), системным фоном (`window-vibrancy`)
-//! и переносимым профилем WebView2 в `temp/webview/`.
+//! Management of the main window, detached tool windows (`ToolWindow`),
+//! detailed media inspector windows (`MediaInfoWindow`), system backdrop (`window-vibrancy`),
+//! and portable WebView2 profile under `temp/webview/`.
 
 use crate::AppPaths;
 use crate::state::AppState;
@@ -38,18 +38,18 @@ static CLOAKED_WINDOWS: OnceLock<Mutex<HashMap<String, Instant>>> = OnceLock::ne
 #[cfg(target_os = "linux")]
 static LINUX_TRANSPARENT_WINDOWS: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
 
-/// Полезная нагрузка события перетаскивания файлов на окно ОС.
+/// Payload for OS file drag-and-drop events on a window.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NativeFileDropPayload {
-    /// Метка окна-приёмника (`main`, `tool-*` и т.д.).
+    /// Target window label (`main`, `tool-*`, etc.).
     pub window_label: String,
-    /// Список путей, переданных системой при сбросе файлов/папок.
+    /// List of dropped file or folder paths.
     pub paths: Vec<String>,
 }
 
-/// Создаёт главное окно с размером по умолчанию (или сохранённой геометрией,
-/// если включено `remember_window_size`), переносимым кэшем WebView и нативным Drag&Drop.
+/// Creates the main window with default dimensions (or saved geometry when
+/// `remember_window_size` is enabled), portable WebView cache, and native Drag&Drop.
 pub fn create_main_window(app: &AppHandle, state: &AppState) -> Result<WebviewWindow, String> {
     let settings = state.settings.snapshot();
     let (width, height, position) = resolve_main_window_geometry(&settings);
@@ -75,7 +75,7 @@ pub fn create_main_window(app: &AppHandle, state: &AppState) -> Result<WebviewWi
 
     let window = builder
         .build()
-        .map_err(|err| format!("Не удалось создать главное окно: {err}"))?;
+        .map_err(|err| format!("Failed to create main window: {err}"))?;
 
     attach_windows_taskbar(&window, state);
     cloak_and_prime_webview(&window);
@@ -92,12 +92,12 @@ pub fn create_main_window(app: &AppHandle, state: &AppState) -> Result<WebviewWi
         width,
         height,
         url = %window.url().map(|u| u.to_string()).unwrap_or_default(),
-        "Главное окно Melcora создано"
+        "Main Melcora window created"
     );
     Ok(window)
 }
 
-/// Открывает отдельное окно инструмента (`ToolWindow`) с возможностью возврата вкладки обратно.
+/// Opens a detached tool window (`ToolWindow`) that can be reattached as a tab later.
 pub fn open_detached_tool_window(
     app: &AppHandle,
     state: &AppState,
@@ -131,7 +131,7 @@ pub fn open_detached_tool_window(
         .center()
         .data_directory(webview_dir)
         .build()
-        .map_err(|err| format!("Не удалось открыть отдельное окно инструмента: {err}"))?;
+        .map_err(|err| format!("Failed to open detached tool window: {err}"))?;
 
     cloak_and_prime_webview(&window);
     apply_window_appearance(
@@ -146,7 +146,7 @@ pub fn open_detached_tool_window(
     Ok(label)
 }
 
-/// Открывает отдельное окно подробного анализа медиафайла (`MediaInfoWindow`).
+/// Opens a separate detailed media inspector window (`MediaInfoWindow`).
 pub fn open_media_info_window(
     app: &AppHandle,
     state: &AppState,
@@ -170,7 +170,7 @@ pub fn open_media_info_window(
         .center()
         .data_directory(webview_dir)
         .build()
-        .map_err(|err| format!("Не удалось открыть окно MediaInfo: {err}"))?;
+        .map_err(|err| format!("Failed to open MediaInfo window: {err}"))?;
 
     cloak_and_prime_webview(&window);
     apply_window_appearance(
@@ -185,8 +185,8 @@ pub fn open_media_info_window(
     Ok(label)
 }
 
-/// Маскирует окно на уровне DWM (`DWMWA_CLOAK`) и переводит `HWND` в состояние `WS_VISIBLE`,
-/// чтобы движок WebView2 заранее отрисовал GPU-кадр в фоне без прозрачной или белой вспышки.
+/// Cloaks the window at the DWM level (`DWMWA_CLOAK`) and sets `HWND` to `WS_VISIBLE`
+/// so WebView2 renders its initial GPU frame in the background without a transparent or white flash.
 fn cloak_and_prime_webview(window: &WebviewWindow) {
     let created_at = Instant::now();
     set_window_transitions_disabled(window, true);
@@ -199,8 +199,8 @@ fn cloak_and_prime_webview(window: &WebviewWindow) {
     }
 }
 
-/// Снимает DWM-маскировку и показывает окно в одном кадре с уже активным системным фоном
-/// (Acrylic/Vibrancy) и готовым содержимым WebView2.
+/// Removes DWM cloaking and reveals the window in a single frame with the system backdrop
+/// (Acrylic/Vibrancy) active and WebView2 content ready.
 pub fn reveal_prepared_window(
     window: &WebviewWindow,
     state: Option<&AppState>,
@@ -246,7 +246,7 @@ pub fn reveal_prepared_window(
         elapsed_ms,
         reason,
         was_cloaked = cloaked_since.is_some(),
-        "Окно показано после готовности кадра WebView и материала DWM"
+        "Window revealed after WebView frame and DWM material readiness"
     );
     true
 }
@@ -259,14 +259,14 @@ fn schedule_visibility_fallback(window: &WebviewWindow, app_handle: AppHandle) {
         if reveal_prepared_window(&win_clone, state_guard.as_deref(), "fallback-1500ms") {
             warn!(
                 window = %win_clone.label(),
-                "Сработал резервный таймер показа окна (1500 мс)"
+                "Window visibility fallback timer fired (1500 ms)"
             );
         }
     });
 }
 
-/// Применяет тему (`0` — Светлая, `1` — Тёмная, `2` — Системная) и эффект фона (`0..=3`) ко всем окнам.
-/// Возвращает `true`, если системный эффект прозрачности фактически применён.
+/// Applies the theme (`0` = Light, `1` = Dark, `2` = System) and backdrop effect (`0..=6`) to all windows.
+/// Returns `true` if a system transparency effect was actually applied.
 pub fn apply_appearance_to_all_windows(
     app: &AppHandle,
     theme_index: i32,
@@ -284,8 +284,8 @@ pub fn apply_appearance_to_all_windows(
     main_active
 }
 
-/// Принудительно переприменяет тему и системный материал фона в обход кэша
-/// (используется сразу после `show()` на Windows для мгновенной активации Acrylic/Blur в DWM).
+/// Forces reapplication of the theme and system backdrop material bypassing the cache
+/// (used right after `show()` on Windows so DWM activates Acrylic/Blur immediately).
 pub fn reapply_window_appearance(
     window: &WebviewWindow,
     theme_index: i32,
@@ -301,15 +301,15 @@ pub fn reapply_window_appearance(
     if backdrop_index == 4 {
         let _ = window_vibrancy::clear_blur(window);
     } else if backdrop_index != 3 {
-        // Сбрасываем политику акцента перед повторным применением на размаскированном HWND,
-        // чтобы Win32 гарантированно отправил свежий пакет размытия Acrylic в DWM.
+        // Clear the accent policy before reapplying on the uncloaked HWND so Win32
+        // reliably sends a fresh Acrylic blur packet to DWM.
         let _ = window_vibrancy::clear_acrylic(window);
     }
     apply_window_appearance(window, theme_index, backdrop_index, backdrop_intensity)
 }
 
-/// Применяет выбранную тему и системный материал фона через `window-vibrancy` к конкретному окну.
-/// Возвращает `true`, если системный эффект прозрачности применён; `false` означает сплошной фон.
+/// Applies the selected theme and system backdrop material via `window-vibrancy` to a specific window.
+/// Returns `true` if a system transparency effect is active; `false` means a solid background.
 pub fn apply_window_appearance(
     window: &WebviewWindow,
     theme_index: i32,
@@ -324,7 +324,7 @@ pub fn apply_window_appearance(
     };
 
     if let Err(err) = window.set_theme(target_theme) {
-        warn!("Не удалось применить тему окна: {err}");
+        warn!("Failed to apply window theme: {err}");
     }
 
     let is_dark = match target_theme {
@@ -412,14 +412,14 @@ fn apply_backdrop_effect(
             Err(err) => {
                 warn!(
                     backdrop_index,
-                    "Не удалось применить системный эффект Glass Blur: {err}"
+                    "Failed to apply system Glass Blur effect: {err}"
                 );
                 false
             }
         };
     }
 
-    // Для Acrylic на Win10 передаётся настраиваемая альфа тинта, на Win11 интенсивность также регулируется CSS-слоем.
+    // On Win10, Acrylic takes a configurable tint alpha; on Win11, intensity is also adjusted by the CSS layer.
     let acrylic_alpha = ((intensity * 96) / 100).clamp(10, 115) as u8;
     let acrylic_tint = if is_dark {
         (18, 20, 26, acrylic_alpha)
@@ -432,7 +432,7 @@ fn apply_backdrop_effect(
         Err(err) => {
             warn!(
                 backdrop_index,
-                "Не удалось применить системный эффект Acrylic: {err}"
+                "Failed to apply system Acrylic effect: {err}"
             );
             false
         }
@@ -472,7 +472,7 @@ fn apply_backdrop_effect(
             Err(err) => {
                 warn!(
                     backdrop_index,
-                    "Не удалось применить Liquid Glass/ContentBackground: {err}"
+                    "Failed to apply Liquid Glass/ContentBackground: {err}"
                 );
                 let _ = window.set_background_color(Some(solid_color(is_dark)));
                 false
@@ -497,7 +497,7 @@ fn apply_backdrop_effect(
         Err(err) => {
             warn!(
                 backdrop_index,
-                "Не удалось применить эффект NSVisualEffectView: {err}"
+                "Failed to apply NSVisualEffectView effect: {err}"
             );
             let _ = window.set_background_color(Some(solid_color(is_dark)));
             false
@@ -548,7 +548,7 @@ fn attach_window_handlers(window: &WebviewWindow, app_handle: AppHandle, persist
                     paths: path_strings,
                 };
                 if let Err(err) = app_handle.emit("melcora://file-drop", payload) {
-                    warn!("Ошибка отправки события сброса файлов в UI: {err}");
+                    warn!("Failed to emit file-drop event to UI: {err}");
                 }
             }
         }
@@ -667,8 +667,8 @@ const fn solid_color(is_dark: bool) -> Color {
     }
 }
 
-/// Определяет прозрачность окна и начальный цвет фона с учётом ОС.
-/// На Linux прозрачный RGBA-буфер создаётся только при явно выбранном режиме `2` (под композиторный blur).
+/// Determines window transparency and initial background color per OS.
+/// On Linux, a transparent RGBA buffer is only created when mode `2` (compositor blur) is explicitly selected.
 fn resolve_window_surface(label: &str, settings: &crate::AppSettings) -> (bool, Color) {
     let solid_bg = solid_color(settings.selected_theme_index != 0);
 
@@ -702,7 +702,7 @@ fn resolve_window_surface(label: &str, settings: &crate::AppSettings) -> (bool, 
     }
 }
 
-/// Вычисляет стартовый размер и позицию главного окна в зависимости от `remember_window_size`.
+/// Computes the initial main window size and position depending on `remember_window_size`.
 fn resolve_main_window_geometry(settings: &crate::AppSettings) -> (f64, f64, Option<(f64, f64)>) {
     if !settings.remember_window_size {
         return (DEFAULT_WIDTH, DEFAULT_HEIGHT, None);
@@ -749,9 +749,9 @@ fn set_dwm_bool_attribute(
     }
     let hwnd = HWND(raw_hwnd.0);
     let flag: i32 = i32::from(enabled);
-    // SAFETY: дескриптор `hwnd` принадлежит активному окну `WebviewWindow` и проверен на ненулевой
-    // указатель; `flag` — локальное 4-байтовое значение Win32 `BOOL` с корректным выравниванием,
-    // действительное на протяжении синхронного вызова `DwmSetWindowAttribute`.
+    // SAFETY: `hwnd` belongs to an active `WebviewWindow` and was checked to be non-null;
+    // `flag` is a local properly aligned 4-byte Win32 `BOOL` that remains valid for the
+    // duration of the synchronous `DwmSetWindowAttribute` call.
     unsafe {
         DwmSetWindowAttribute(
             hwnd,

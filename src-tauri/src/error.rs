@@ -1,81 +1,81 @@
-//! Типизированные ошибки доменного и инфраструктурного слоёв Melcora.
+//! Typed errors for Melcora's domain and infrastructure layers.
 
 use std::path::PathBuf;
 use thiserror::Error;
 
-/// Единый тип результата для операций Melcora.
+/// Unified result type for Melcora operations.
 pub type Result<T> = std::result::Result<T, MelcoraError>;
 
-/// Перечисление ошибок домена, процессов, файловой системы и шифрования.
+/// Errors across domain logic, child processes, filesystem I/O, and cryptography.
 #[derive(Debug, Error)]
 pub enum MelcoraError {
-    /// Не найдена требуемая внешняя утилита (ffmpeg, yt-dlp и т.д.).
-    #[error("Исполняемый файл инструмента '{tool}' не найден: {details}")]
+    /// Required external utility (ffmpeg, yt-dlp, etc.) was not found.
+    #[error("Tool executable '{tool}' was not found: {details}")]
     BinaryNotFound {
-        /// Короткое имя инструмента.
+        /// Short tool name.
         tool: String,
-        /// Пояснение о проверенных путях.
+        /// Details about the searched paths.
         details: String,
     },
 
-    /// Исходный файл или каталог не найден.
-    #[error("Файл или каталог не найден: {path}")]
+    /// Source file or directory does not exist.
+    #[error("File or directory not found: {path}")]
     PathNotFound {
-        /// Путь, который не удалось обнаружить.
+        /// Path that could not be found.
         path: PathBuf,
     },
 
-    /// Переданы некорректные входные данные или параметры задания.
-    #[error("Некорректные входные параметры: {0}")]
+    /// Invalid input data or job parameters were provided.
+    #[error("Invalid input parameters: {0}")]
     InvalidInput(String),
 
-    /// Ошибка запуска или выполнения внешнего процесса.
-    #[error("Ошибка внешнего процесса '{executable}' (код {exit_code:?}): {message}")]
+    /// Failed to start or execute an external process.
+    #[error("External process '{executable}' failed (exit code {exit_code:?}): {message}")]
     ProcessFailed {
-        /// Имя или путь исполняемого файла.
+        /// Executable name or path.
         executable: String,
-        /// Код возврата процесса, если он успел завершиться.
+        /// Process exit code, if it exited normally.
         exit_code: Option<i32>,
-        /// Осмысленная диагностика ошибки из stderr/stdout.
+        /// Diagnostic error message extracted from stderr/stdout.
         message: String,
     },
 
-    /// Превышено допустимое время ожидания операции.
-    #[error("Превышено время ожидания операции '{operation}' ({timeout_secs} с)")]
+    /// Operation exceeded its allowed execution timeout.
+    #[error("Operation '{operation}' timed out ({timeout_secs} s)")]
     Timeout {
-        /// Имя операции или исполняемого файла.
+        /// Operation or executable name.
         operation: String,
-        /// Ограничение по времени в секундах.
+        /// Timeout duration in seconds.
         timeout_secs: u64,
     },
 
-    /// Операция была отменена пользователем через токен отмены.
-    #[error("Операция отменена пользователем")]
+    /// Operation was cancelled by the user via a cancellation token.
+    #[error("Operation cancelled")]
     Cancelled,
 
-    /// Внешний инструмент завершился с кодом 0, но не создал ожидаемый выходной файл.
-    #[error("Выходной файл не создан после выполнения '{tool}': {expected_path}")]
+    /// External tool exited with code 0 without producing the expected output file.
+    #[error("Expected output file was not created by '{tool}': {expected_path}")]
     OutputMissing {
-        /// Инструмент, выполнявший операцию.
+        /// Tool that executed the operation.
         tool: String,
-        /// Ожидаемый путь результата.
+        /// Expected output path.
         expected_path: PathBuf,
     },
 
-    /// Ошибка разбора вывода (JSON, XML, HLS, строки прогресса).
-    #[error("Ошибка разбора данных ({context}): {message}")]
+    /// Failed to parse structured or streaming output (JSON, XML, HLS, progress lines).
+    #[error("Failed to parse data ({context}): {message}")]
     ParseError {
-        /// Источник данных (например, ffprobe, yt-dlp, MPD).
+        /// Data source (e.g., ffprobe, yt-dlp, MPD).
         context: String,
-        /// Подробности сбоя разбора.
+        /// Parsing failure details.
         message: String,
     },
 
-    /// Ошибка шифрования или расшифровки учётных данных.
-    #[error("Ошибка криптографии: {0}")]
+    /// Error encrypting or decrypting credentials.
+    #[error("Cryptography error: {0}")]
     Crypto(String),
 
-    /// Ошибка ввода-вывода файловой системы.
-    #[error("Ошибка ввода-вывода: {0}")]
+    /// Filesystem I/O error.
+    #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
 }

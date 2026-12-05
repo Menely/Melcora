@@ -1,7 +1,7 @@
 /**
- * Чистые утилиты sRGB / OKLab / OKLCH для адаптации цветовых тем,
- * расчёта перцептивной иерархии поверхностей (в т.ч. поверх Mica и Acrylic)
- * и гарантированного контраста текста по стандартам WCAG / APCA.
+ * Pure sRGB / OKLab / OKLCH utilities for adapting color themes,
+ * computing perceptual surface hierarchy (including over Mica and Acrylic),
+ * and ensuring WCAG / APCA text contrast.
  */
 
 export type Rgb = [number, number, number];
@@ -9,7 +9,7 @@ export type Rgb = [number, number, number];
 export interface ThemeModePalette {
   canvas: string;
   panel: string;
-  /** Оттенок светового блика/подъёма (в тёмных темах для выделения карточек поверх панели, в светлых — цвет самих чистых карточек). */
+  /** Highlight tint (used to separate cards from panel in dark mode, and as pure card color in light mode). */
   highlight: string;
   hover?: string;
   input: string;
@@ -41,7 +41,7 @@ export interface ThemeSurfaceRoles {
   backgrounds: string[];
 }
 
-/** Проверяет и нормализует HEX-цвет в нижний регистр `#rrggbb`. */
+/** Validates and normalizes a HEX color string to lowercase `#rrggbb`. */
 export function normalizeHex(value: string): string | null {
   const trimmed = value.trim();
   if (/^#[\da-f]{6}$/i.test(trimmed)) return trimmed.toLowerCase();
@@ -55,20 +55,20 @@ export function normalizeHex(value: string): string | null {
   return null;
 }
 
-/** Преобразует HEX в кортеж `[r, g, b]` (`0..255`). */
+/** Converts a HEX color into an `[r, g, b]` tuple (`0..255`). */
 export function colorRgb(hex: string): Rgb {
   const value = normalizeHex(hex) || "#5b76a8";
   return [1, 3, 5].map((i) => parseInt(value.slice(i, i + 2), 16)) as Rgb;
 }
 
-/** Преобразует кортеж RGB в строку `#rrggbb`. */
+/** Formats an RGB tuple as a `#rrggbb` string. */
 export function colorHex(rgb: Rgb): string {
   return `#${rgb
     .map((c) => Math.round(Math.max(0, Math.min(255, c))).toString(16).padStart(2, "0"))
     .join("")}`;
 }
 
-/** Линейно смешивает два цвета в sRGB с долей `amount` (`0..1`). */
+/** Linearly interpolates two sRGB colors by `amount` (`0..1`). */
 export function mixColor(base: string, tint: string, amount: number): string {
   const a = colorRgb(base);
   const b = colorRgb(tint);
@@ -80,14 +80,14 @@ const toLinear = (v: number) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055
 const toEncoded = (v: number) =>
   v <= 0.0031308 ? v * 12.92 : 1.055 * Math.max(0, v) ** (1 / 2.4) - 0.055;
 
-/** Вычисляет относительную яркость цвета по WCAG (`0..1`). */
+/** Computes WCAG relative luminance (`0..1`). */
 export function relativeLuminance(hex: string): number {
   return colorRgb(hex)
     .map((v) => toLinear(v / 255))
     .reduce((sum, v, idx) => sum + v * [0.2126, 0.7152, 0.0722][idx], 0);
 }
 
-/** Возвращает коэффициент контраста WCAG 2.1 между двумя цветами. */
+/** Returns the WCAG 2.1 contrast ratio between two colors. */
 export function contrastRatio(a: string, b: string): number {
   const x = relativeLuminance(a);
   const y = relativeLuminance(b);
@@ -140,7 +140,7 @@ function fromOklch(lightness: number, chroma: number, h: number): string {
   return colorHex(oklchToLinearRgb(L, C, h).map((v) => toEncoded(v) * 255) as Rgb);
 }
 
-/** Смешивает два цвета в перцептивно равномерном пространстве OKLab. */
+/** Mixes two colors in perceptually uniform OKLab space. */
 export function mixOklabHex(base: string, tint: string, amount: number): string {
   const t = Math.max(0, Math.min(1, amount));
   const [l1, c1, h1] = toOklch(base);
@@ -150,13 +150,13 @@ export function mixOklabHex(base: string, tint: string, amount: number): string 
   return fromOklch(l1 + (l2 - l1) * t, Math.hypot(a, b), Math.atan2(b, a));
 }
 
-/** Сдвигает светлоту в OKLCH с сохранением тона и обрезкой только при выходе за охват sRGB. */
+/** Shifts OKLCH lightness while preserving hue, gamut-clipping only when leaving sRGB. */
 export function shiftLightness(hex: string, delta: number): string {
   const [oldL, oldC, h] = toOklch(hex);
   return fromOklch(oldL + delta, oldC, h);
 }
 
-/** Сдвигает яркость в sRGB на заданную величину (для состояния hover/active). */
+/** Shifts sRGB brightness by the given percentage (for hover/active states). */
 export function adjustBrightness(hex: string, percent: number): string {
   const [r, g, b] = colorRgb(hex);
   const amt = Math.round(2.55 * percent);
@@ -170,8 +170,8 @@ function shiftReadableTone(hex: string, delta: number): string {
 }
 
 /**
- * Подбирает читаемый оттенок исходного цвета поверх списка фонов (`>= minimum` по WCAG).
- * Автоматически выбирает направление сдвига светлоты: вверх для тёмных фонов и вниз для светлых.
+ * Finds a readable shade of the input color over a set of backgrounds (`>= minimum` WCAG).
+ * Automatically shifts lightness up for dark backgrounds and down for light backgrounds.
  */
 export function readableColor(color: string, backgrounds: string[], minimum = 4.5): string {
   const source = normalizeHex(color) || "#5b76a8";
@@ -193,7 +193,7 @@ export function readableColor(color: string, backgrounds: string[], minimum = 4.
   return lightSurface ? "#111318" : "#f5f7fb";
 }
 
-/** Возвращает контрастный цвет текста (`#111318` или `#ffffff`) поверх заданного фона. */
+/** Returns a high-contrast foreground text color (`#111318` or `#ffffff`) for a background. */
 export function onColor(background: string): string {
   return contrastRatio("#111318", background) >= contrastRatio("#ffffff", background)
     ? "#111318"
@@ -201,10 +201,10 @@ export function onColor(background: string): string {
 }
 
 /**
- * Подбирает фон акцентной кнопки с сохранением истинного оттенка (включая фирменный `#ff5126`)
- * и гарантией контраста текста `>= 4.65:1`.
- * Глубокие тона (`L <= 0.635`: синий, фиолетовый, алый) используют белый текст `#ffffff`,
- * а светлые, пастельные и коралловый `#ff5126` (`L > 0.635`) — тёмный `#111318`.
+ * Resolves an accent button fill preserving its true hue (including brand `#ff5126`)
+ * while guaranteeing text contrast `>= 4.65:1`.
+ * Deep tones (`L <= 0.635`: blue, purple, crimson) use white text `#ffffff`,
+ * while light, pastel, and coral `#ff5126` (`L > 0.635`) use dark text `#111318`.
  */
 export function resolveAccessibleButtonFill(
   accent: string,
@@ -213,7 +213,7 @@ export function resolveAccessibleButtonFill(
   const norm = normalizeHex(accent) || "#ff5126";
   const [rawL, rawC, h] = toOklch(norm);
 
-  // Мягко ограничиваем только экстремальную «неоновую» кислотность, сохраняя коралловый `#ff5126`.
+  // Gently clamp only extreme neon chroma while keeping brand coral `#ff5126` intact.
   const maxC = isLight ? 0.28 : 0.24;
   let tunedL = rawL;
   const tunedC = Math.min(rawC, maxC);
@@ -243,10 +243,10 @@ export function resolveAccessibleButtonFill(
 }
 
 /**
- * Строит согласованную иерархию поверхностей и текста по принципам WinUI 3 / APCA:
- * - в тёмных темах: `canvas < panel < stub < card < hover` за счёт светлого сдвига (`mixColor` toward `highlight`),
- *   чтобы даже поверх яркой системной Mica / Acrylic карточки всегда были заметно светлее панели;
- * - текст и иконки проверяются против худших осветлённых поверхностей (включая просвет Mica).
+ * Builds a consistent surface and text hierarchy following WinUI 3 / APCA guidelines:
+ * - in dark themes: `canvas < panel < stub < card < hover` via upward mixing (`mixColor` toward `highlight`),
+ *   so cards remain visibly brighter than panels even over bright system Mica / Acrylic;
+ * - text and icons are verified against worst-case brightened surfaces (including Mica bleed-through).
  */
 export function buildThemeSurfaceRoles(
   palette: ThemeModePalette,
@@ -291,8 +291,8 @@ export function buildThemeSurfaceRoles(
     };
   }
 
-  // Тёмные темы: ступень светлоты строится от панели вверх к highlight,
-  // а для полупрозрачной Mica панель дополнительно приподнимается, чтобы не провалиться ниже фона окна.
+  // Dark themes: build luminance steps from panel upward toward highlight,
+  // slightly lifting the panel under translucent Mica so it never sinks below the window backdrop.
   const vibrancyPanelBg = mixColor(palette.panel, palette.highlight, isOled ? 0.03 : 0.075);
   const cardStubBg = mixColor(palette.panel, palette.highlight, isOled ? 0.05 : 0.05);
   const cardBg = mixColor(palette.panel, palette.highlight, isOled ? 0.115 : 0.12);
@@ -302,7 +302,7 @@ export function buildThemeSurfaceRoles(
   const queueCardHoverBg = mixOklabHex(mixColor(palette.panel, palette.input, 0.35), accent, 0.085);
   const borderBase = mixOklabHex(palette.highlight, accent, 0.08);
 
-  // Симулируем осветление карты поверх светлой Mica/Acrylic, чтобы текст всегда оставался чётким.
+  // Simulate card brightening over light Mica/Acrylic so text stays crisp in worst-case contrast.
   const worstMicaCard = mixColor(cardBg, palette.highlight, isOled ? 0.05 : 0.14);
   const restingBgs = [
     palette.canvas,

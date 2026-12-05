@@ -1,5 +1,5 @@
-//! Обогащение метаданных ролика разбором потоковых манифестов
-//! MPEG-DASH (`.mpd`), HLS (`.m3u8`) и Smooth Streaming (`.ism`/`.manifest`).
+//! Enriches video metadata by parsing streaming manifests:
+//! MPEG-DASH (`.mpd`), HLS (`.m3u8`), and Smooth Streaming (`.ism`/`.manifest`).
 
 use crate::{VideoFormat, VideoMetadata};
 use quick_xml::Reader;
@@ -23,7 +23,7 @@ struct MpdRepInfo {
     language: String,
 }
 
-/// Загружает и разбирает потоковый манифест, если `url` указывает на MPD, M3U8 или ISM.
+/// Fetches and parses a streaming manifest if `url` points to an MPD, M3U8, or ISM resource.
 pub async fn enrich_if_manifest_url(
     http: &Client,
     url: &str,
@@ -77,7 +77,7 @@ async fn fetch_and_enrich<F>(
 where
     F: FnOnce(&str, &str, VideoMetadata) -> VideoMetadata,
 {
-    info!(kind, "Начало обогащения метаданных из потокового манифеста");
+    info!(kind, "Starting metadata enrichment from streaming manifest");
 
     let fetch_fut = async {
         let resp = http.get(url).send().await?;
@@ -92,7 +92,7 @@ where
             Ok(txt) if !txt.trim().is_empty() => txt,
             Ok(_) => return metadata,
             Err(err) => {
-                warn!(error = %err, kind, "Не удалось загрузить манифест; использованы исходные данные");
+                warn!(error = %err, kind, "Failed to fetch manifest; using original metadata");
                 return metadata;
             }
         }
@@ -101,7 +101,7 @@ where
     parser(url, &content, metadata)
 }
 
-/// Чистая функция обогащения метаданных из XML-содержимого MPEG-DASH (`.mpd`).
+/// Pure function that enriches metadata from MPEG-DASH (`.mpd`) XML content.
 #[must_use]
 pub fn enrich_from_mpd_xml(url: &str, xml_content: &str, metadata: VideoMetadata) -> VideoMetadata {
     if xml_content.trim().is_empty() {
@@ -141,7 +141,7 @@ pub fn enrich_from_mpd_xml(url: &str, xml_content: &str, metadata: VideoMetadata
         .collect();
 
     let title = if metadata.title == "manifest" || metadata.title.trim().is_empty() {
-        "DASH Видеопоток".to_owned()
+        "DASH Video Stream".to_owned()
     } else {
         metadata.title
     };
@@ -155,7 +155,7 @@ pub fn enrich_from_mpd_xml(url: &str, xml_content: &str, metadata: VideoMetadata
     }
 }
 
-/// Чистая функция обогащения метаданных из HLS-плейлиста (`.m3u8`).
+/// Pure function that enriches metadata from an HLS (`.m3u8`) playlist.
 #[must_use]
 pub fn enrich_from_m3u8_content(
     url: &str,
@@ -187,7 +187,7 @@ pub fn enrich_from_m3u8_content(
 
     let enriched_formats = estimate_formats_size(metadata.formats, duration_seconds, true);
     let title = if is_generic_manifest_title(&metadata.title) {
-        "HLS Видеопоток".to_owned()
+        "HLS Video Stream".to_owned()
     } else {
         metadata.title
     };
@@ -201,7 +201,7 @@ pub fn enrich_from_m3u8_content(
     }
 }
 
-/// Чистая функция обогащения метаданных из XML Smooth Streaming (`.ism`/`.manifest`).
+/// Pure function that enriches metadata from Smooth Streaming (`.ism`/`.manifest`) XML.
 #[must_use]
 pub fn enrich_from_smooth_streaming_xml(
     url: &str,
@@ -216,7 +216,7 @@ pub fn enrich_from_smooth_streaming_xml(
     let enriched_formats = estimate_formats_size(metadata.formats, duration_seconds, false);
 
     let title = if is_generic_manifest_title(&metadata.title) {
-        "Smooth Streaming Видеопоток".to_owned()
+        "Smooth Streaming Video Stream".to_owned()
     } else {
         metadata.title
     };
@@ -402,7 +402,7 @@ fn parse_mpd_frame_rate(raw: &str) -> String {
     }
 }
 
-/// Разбирает длительность стандарта ISO-8601 вида `PT2M30.5S`, `PT1H5M`, `P1DT2H`.
+/// Parses an ISO-8601 duration string such as `PT2M30.5S`, `PT1H5M`, or `P1DT2H`.
 fn parse_iso8601_duration(raw: &str) -> Option<f64> {
     let rest = raw.trim().strip_prefix('P')?;
     let (date_part, time_part) = match rest.split_once('T') {

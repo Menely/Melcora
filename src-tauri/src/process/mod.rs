@@ -1,5 +1,5 @@
-//! Асинхронный запуск внешних процессов с потоковым чтением вывода,
-//! таймаутом, отменой и завершением всего дерева дочерних процессов.
+//! Asynchronous external process execution with streaming output capture,
+//! timeouts, cancellation, and full child process tree termination.
 
 pub mod buffer;
 pub mod encoding;
@@ -25,45 +25,45 @@ use tokio_util::sync::CancellationToken;
 use tracing::{debug, error, warn};
 use tree::{ProcessTreeGuard, configure_command};
 
-/// Таймаут дочитывания каналов stdout/stderr после принудительной остановки процесса,
-/// чтобы подвисший внучатый процесс с унаследованным дескриптором не блокировал возврат.
+/// Timeout for draining stdout/stderr pipes after a forced process kill,
+/// so a hung grandchild inheriting a pipe handle does not block return.
 const STREAM_DRAIN_AFTER_KILL_TIMEOUT: Duration = Duration::from_millis(500);
 
-/// Максимальный объём структурированных данных stdout (16 МиБ).
+/// Maximum size of structured stdout output (16 MiB).
 pub const MAX_STRUCTURED_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
 
-/// Потокобезопасный обратный вызов для получения строк вывода процесса в реальном времени.
+/// Thread-safe callback for receiving process output lines in real time.
 pub type OutputCallback = Arc<dyn Fn(&str) + Send + Sync>;
 
-/// Кодировка вывода внешнего процесса.
+/// Character encoding of external process output.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum OutputEncoding {
-    /// Кодировка UTF-8 (по умолчанию).
+    /// UTF-8 encoding (default).
     #[default]
     Utf8,
-    /// Кодировка Windows-1251 (CP1251).
+    /// Windows-1251 (CP1251) encoding.
     Windows1251,
 }
 
-/// Параметры запуска внешнего процесса через [`ProcessRunner`].
+/// Parameters for launching an external process via [`ProcessRunner`].
 #[derive(Debug, Clone)]
 pub struct ProcessRequest {
-    /// Абсолютный путь к исполняемому файлу.
+    /// Absolute path to the executable.
     pub executable_path: PathBuf,
-    /// Аргументы командной строки списком (без ручного экранирования).
+    /// Command-line arguments as a list (without manual quoting).
     pub arguments: Vec<String>,
-    /// Дополнительные переменные окружения для дочернего процесса.
+    /// Additional environment variables for the child process.
     pub environment_variables: BTreeMap<String, String>,
-    /// Максимальное время выполнения процесса (`None` — без ограничения).
+    /// Maximum process execution duration (`None` for unlimited).
     pub timeout: Option<Duration>,
-    /// Кодировка декодирования stdout и stderr.
+    /// Encoding used to decode stdout and stderr.
     pub output_encoding: OutputEncoding,
-    /// Накапливать ли stdout/stderr в памяти для итогового результата.
+    /// Whether to buffer stdout/stderr in memory for the final result.
     pub capture_output: bool,
 }
 
 impl ProcessRequest {
-    /// Создаёт базовый запрос запуска процесса с параметрами по умолчанию.
+    /// Creates a basic process launch request with default parameters.
     #[must_use]
     pub fn new(executable_path: impl Into<PathBuf>, arguments: Vec<String>) -> Self {
         Self {
@@ -77,31 +77,31 @@ impl ProcessRequest {
     }
 }
 
-/// Результат выполнения внешнего процесса.
+/// Execution result of an external process.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProcessOutput {
-    /// Код завершения процесса (`0` означает успешное завершение).
+    /// Process exit code (`0` indicates success).
     pub exit_code: i32,
-    /// Накопленный стандартный вывод (или его хвост при превышении лимита).
+    /// Captured standard output (or its tail if the buffer limit was exceeded).
     pub standard_output: String,
-    /// Накопленный поток ошибок (или его хвост при превышении лимита).
+    /// Captured standard error (or its tail if the buffer limit was exceeded).
     pub standard_error: String,
-    /// Признак усечения вывода из-за превышения лимита буфера.
+    /// Indicates whether output was truncated due to exceeding the buffer limit.
     pub is_output_truncated: bool,
 }
 
 impl ProcessOutput {
-    /// Возвращает `true`, если процесс завершился с кодом `0`.
+    /// Returns `true` if the process exited with code `0`.
     #[must_use]
     pub const fn is_success(&self) -> bool {
         self.exit_code == 0
     }
 }
 
-/// Контракт безопасного запуска внешних процессов.
+/// Contract for safely executing external processes.
 #[async_trait]
 pub trait ProcessRunner: Send + Sync {
-    /// Запускает процесс по описанию `request` и ожидает завершения.
+    /// Launches a process according to `request` and awaits completion.
     async fn run(
         &self,
         request: ProcessRequest,
@@ -109,8 +109,8 @@ pub trait ProcessRunner: Send + Sync {
         on_output: Option<OutputCallback>,
     ) -> Result<ProcessOutput>;
 
-    /// Получает структурированный stdout без преобразования строк и диагностических пометок.
-    /// При превышении лимита возвращает ошибку, а не повреждённые данные.
+    /// Captures structured stdout without line-splitting or diagnostic notices.
+    /// Returns an error rather than corrupted data if the limit is exceeded.
     async fn run_structured(
         &self,
         request: ProcessRequest,
@@ -119,28 +119,28 @@ pub trait ProcessRunner: Send + Sync {
         let output = self.run(request, cancellation_token, None).await?;
         if output.is_output_truncated {
             return Err(MelcoraError::InvalidInput(
-                "Структурированный вывод инструмента усечён.".to_owned(),
+                "Structured tool output was truncated.".to_owned(),
             ));
         }
         Ok(output)
     }
 }
 
-/// Реализация [`ProcessRunner`] на базе `tokio::process::Command`.
+/// [`ProcessRunner`] implementation backed by `tokio::process::Command`.
 #[derive(Debug, Default, Clone)]
 pub struct SystemProcessRunner {
     temp_directory: Option<PathBuf>,
 }
 
 impl SystemProcessRunner {
-    /// Создаёт новый экземпляр запускателя процессов.
+    /// Creates a new process runner instance.
     #[must_use]
     pub const fn new() -> Self {
         Self {
             temp_directory: None,
         }
     }
-    /// Создаёт запускатель с изолированным временным окружением дочерних инструментов.
+    /// Creates a runner with an isolated temporary environment for child tools.
     pub fn with_temp_directory(directory: PathBuf) -> Self {
         Self {
             temp_directory: Some(directory),
@@ -198,7 +198,7 @@ async fn run_process(
     debug!(
         exe = %exe_display,
         args = %redact_arguments(&request.arguments),
-        "Запуск внешнего процесса"
+        "Starting external process"
     );
 
     let pause = current_pause_controller();
@@ -242,18 +242,18 @@ async fn run_process(
             error!(
                 error = %err,
                 exe = %exe_display,
-                "Не удалось запустить внешний процесс"
+                "Failed to spawn external process"
             );
             return Err(MelcoraError::ProcessFailed {
                 executable: exe_display,
                 exit_code: None,
-                message: format!("Не удалось запустить процесс: {err}"),
+                message: format!("Failed to spawn process: {err}"),
             });
         }
     };
 
     let pid = child.id();
-    debug!(?pid, exe = %exe_display, "Внешний процесс запущен");
+    debug!(?pid, exe = %exe_display, "External process started");
 
     let mut tree_guard = ProcessTreeGuard::attach(&child);
     let _pause_guard = pause
@@ -302,7 +302,7 @@ async fn run_process(
     if structured_stdout && stdout_truncated {
         tree_guard.kill_tree(&mut child).await;
         return Err(MelcoraError::InvalidInput(format!(
-            "Не удалось полностью получить структурированный stdout (лимит {MAX_STRUCTURED_OUTPUT_BYTES} байт или истекло время дочитывания)."
+            "Failed to capture full structured stdout (exceeded {MAX_STRUCTURED_OUTPUT_BYTES} byte limit or drain timed out)."
         )));
     }
     let exit_code = exit_status.code().unwrap_or(-1);
@@ -312,10 +312,10 @@ async fn run_process(
             tool_bin = %exe_name,
             exit_code,
             stderr = %truncate_for_log(&redact_urls(&stderr_text)),
-            "Утилита «{exe_name}» завершилась с кодом {exit_code}"
+            "Tool '{exe_name}' exited with code {exit_code}"
         );
     } else {
-        debug!(tool_bin = %exe_name, exit_code, "Внешний процесс успешно завершён");
+        debug!(tool_bin = %exe_name, exit_code, "External process finished successfully");
     }
 
     Ok(ProcessOutput {
@@ -367,7 +367,7 @@ async fn wait_with_timeout_and_cancel(
         Err(WaitInterrupt::Cancelled) => {
             warn!(
                 ?exe_display,
-                "Получен запрос на отмену; дерево дочерних процессов принудительно завершается"
+                "Cancellation requested; terminating child process tree"
             );
             tree_guard.kill_tree(child).await;
             Err(MelcoraError::Cancelled)
@@ -376,7 +376,7 @@ async fn wait_with_timeout_and_cancel(
             warn!(
                 ?exe_display,
                 timeout_secs = limit.as_secs(),
-                "Превышено время ожидания процесса; дерево процессов принудительно завершается"
+                "Process timed out; terminating child process tree"
             );
             tree_guard.kill_tree(child).await;
             Err(MelcoraError::Timeout {
@@ -467,7 +467,7 @@ where
                     append_bounded(&mut pending, slice);
                 }
                 Err(err) => {
-                    debug!(error = %err, "Чтение потока вывода процесса завершено с ошибкой");
+                    debug!(error = %err, "Process output stream reading ended with error");
                     break;
                 }
             }
@@ -504,7 +504,7 @@ fn emit_decoded_line(
     }
 }
 
-/// Владеет задачей чтения: abort внешнего future не оставляет её отделённой.
+/// Owns the reader task: aborting the outer future does not leave it detached.
 struct StreamTask(JoinHandle<(String, bool)>);
 
 impl Drop for StreamTask {
@@ -529,7 +529,7 @@ fn spawn_structured_reader<R: AsyncRead + Unpin + Send + 'static>(mut reader: R)
                     bytes.extend_from_slice(&chunk[..count.min(remaining)]);
                 }
                 Err(error) => {
-                    warn!(error = %error, "Не удалось дочитать структурированный stdout");
+                    warn!(error = %error, "Failed to finish reading structured stdout");
                     incomplete = true;
                     break;
                 }
@@ -538,7 +538,7 @@ fn spawn_structured_reader<R: AsyncRead + Unpin + Send + 'static>(mut reader: R)
         match String::from_utf8(bytes) {
             Ok(text) => (text, incomplete),
             Err(error) => {
-                warn!(error = %error.utf8_error(), "Структурированный stdout содержит некорректный UTF-8");
+                warn!(error = %error.utf8_error(), "Structured stdout contains invalid UTF-8");
                 (String::new(), true)
             }
         }
@@ -559,11 +559,11 @@ async fn collect_stream(
             match result {
                 Ok(Ok(output)) => output,
                 Ok(Err(error)) => {
-                    warn!(error = %error, "Задача чтения вывода завершилась с ошибкой");
+                    warn!(error = %error, "Output reader task failed");
                     (String::new(), true)
                 }
                 Err(_) => {
-                    warn!("Истекло время дочитывания stdout/stderr после завершения процесса");
+                    warn!("Timed out draining stdout/stderr after process exit");
                     (String::new(), true)
                 }
             }

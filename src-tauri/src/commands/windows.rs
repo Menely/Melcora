@@ -1,11 +1,11 @@
-//! Tauri-команды управления окнами: открепление вкладок (`ToolWindow`),
-//! возврат обратно, открытие `MediaInfoWindow` и кастомные кнопки рамки окна.
+//! Tauri commands for window management: detaching tabs (`ToolWindow`),
+//! reattaching them, opening `MediaInfoWindow`, and custom window frame buttons.
 
 use crate::state::AppState;
 use crate::window::{open_detached_tool_window, open_media_info_window, reveal_prepared_window};
 use tauri::{AppHandle, Emitter, Manager, State};
 
-/// Открепляет вкладку инструмента в отдельное окно `ToolWindow`.
+/// Detaches a tool tab into a standalone `ToolWindow`.
 #[tauri::command]
 pub fn open_detached_tool_window_cmd(
     app: AppHandle,
@@ -16,7 +16,7 @@ pub fn open_detached_tool_window_cmd(
     open_detached_tool_window(&app, &state, &tag, &title)
 }
 
-/// Возвращает откреплённую вкладку обратно в главное окно и закрывает дочернее окно.
+/// Reattaches a detached tab back to the main window and closes the child window.
 #[tauri::command]
 pub fn reattach_tool_window_cmd(
     app: AppHandle,
@@ -35,7 +35,7 @@ pub fn reattach_tool_window_cmd(
     Ok(())
 }
 
-/// Открывает окно подробного анализа медиафайла `MediaInfoWindow`.
+/// Opens the detailed media inspection window `MediaInfoWindow`.
 #[tauri::command]
 pub fn open_media_info_window_cmd(
     app: AppHandle,
@@ -45,8 +45,8 @@ pub fn open_media_info_window_cmd(
     open_media_info_window(&app, &state, &file_path)
 }
 
-/// Снимает DWM-маскировку и показывает окно после полной готовности интерфейса WebView2,
-/// мгновенно активируя системный материал фона (Acrylic/Mica) без начальной прозрачности.
+/// Removes DWM cloaking and reveals the window once WebView2 UI is ready,
+/// immediately activating the system backdrop material (Acrylic/Mica) without initial transparency.
 #[tauri::command]
 pub fn window_show_cmd(
     app: AppHandle,
@@ -60,7 +60,7 @@ pub fn window_show_cmd(
     }
 }
 
-/// Сворачивает указанное окно.
+/// Minimizes the specified window.
 #[tauri::command]
 pub fn window_minimize_cmd(app: AppHandle, window_label: String) {
     if let Some(win) = app.get_webview_window(&window_label) {
@@ -68,7 +68,7 @@ pub fn window_minimize_cmd(app: AppHandle, window_label: String) {
     }
 }
 
-/// Разворачивает или восстанавливает размер указанного окна.
+/// Toggles maximize/restore on the specified window.
 #[tauri::command]
 pub fn window_toggle_maximize_cmd(app: AppHandle, window_label: String) {
     if let Some(win) = app.get_webview_window(&window_label) {
@@ -81,7 +81,7 @@ pub fn window_toggle_maximize_cmd(app: AppHandle, window_label: String) {
     }
 }
 
-/// Закрывает указанное окно.
+/// Closes the specified window.
 #[tauri::command]
 pub fn window_close_cmd(app: AppHandle, window_label: String) {
     if let Some(win) = app.get_webview_window(&window_label) {

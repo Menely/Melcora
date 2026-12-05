@@ -1,4 +1,4 @@
-//! Чистые функции разбора вывода, аргументов и JSON-метаданных `yt-dlp`.
+//! Pure functions for parsing `yt-dlp` output, CLI arguments, and JSON metadata.
 
 use crate::ffmpeg::parser::{json_f64, json_i64, json_str};
 use crate::{DownloadProgress, MelcoraError, Result, SubtitleFormat, VideoFormat, VideoMetadata};
@@ -16,7 +16,7 @@ static SPEED_REGEX: OnceLock<Option<Regex>> = OnceLock::new();
 static ETA_REGEX: OnceLock<Option<Regex>> = OnceLock::new();
 static SIZE_REGEX: OnceLock<Option<Regex>> = OnceLock::new();
 
-/// Проверяет, что формат аудио входит в белый список форматов, поддерживаемых `yt-dlp`.
+/// Checks whether the audio format is in the whitelist of formats supported by `yt-dlp`.
 #[must_use]
 pub fn is_valid_audio_format(format: Option<&str>) -> bool {
     let Some(raw) = format.map(str::trim).filter(|s| !s.is_empty()) else {
@@ -27,7 +27,7 @@ pub fn is_valid_audio_format(format: Option<&str>) -> bool {
         .any(|allowed| allowed.eq_ignore_ascii_case(raw))
 }
 
-/// Разбивает строку дополнительных флагов на отдельные аргументы с учётом кавычек и экранирования.
+/// Splits an extra flags string into individual arguments, respecting quotes and escapes.
 #[must_use]
 pub fn split_arguments(input: Option<&str>) -> Vec<String> {
     let Some(raw) = input.filter(|s| !s.trim().is_empty()) else {
@@ -88,11 +88,11 @@ pub fn split_arguments(input: Option<&str>) -> Vec<String> {
     args
 }
 
-/// Отделяет содержательные строки ошибок `yt-dlp` от служебных строк прогресса и отладки.
+/// Extracts meaningful `yt-dlp` error lines, filtering out progress and debug lines.
 #[must_use]
 pub fn extract_meaningful_error(standard_error: &str) -> String {
     if standard_error.trim().is_empty() {
-        return "yt-dlp не вернул описание ошибки.".to_owned();
+        return "yt-dlp returned no error details.".to_owned();
     }
 
     let lines: Vec<&str> = standard_error
@@ -115,7 +115,7 @@ pub fn extract_meaningful_error(standard_error: &str) -> String {
     }
 }
 
-/// Пытается разобрать строку вывода `yt-dlp` в структуру [`DownloadProgress`].
+/// Attempts to parse a `yt-dlp` output line into [`DownloadProgress`].
 #[must_use]
 pub fn try_parse_progress(line: &str) -> Option<DownloadProgress> {
     if line.trim().is_empty() {
@@ -192,13 +192,13 @@ pub fn try_parse_progress(line: &str) -> Option<DownloadProgress> {
     })
 }
 
-/// Разбирает JSON/JSONL-вывод `yt-dlp --dump-json` в доменную модель [`VideoMetadata`].
+/// Parses JSON/JSONL output from `yt-dlp --dump-json` into [`VideoMetadata`].
 pub fn parse_metadata(standard_output: &str) -> Result<VideoMetadata> {
     let trimmed = standard_output.trim();
     if trimmed.is_empty() {
         return Err(MelcoraError::ParseError {
             context: "yt-dlp".to_owned(),
-            message: "Пустой вывод метаданных от yt-dlp.".to_owned(),
+            message: "Empty metadata output from yt-dlp.".to_owned(),
         });
     }
 
@@ -216,7 +216,7 @@ pub fn parse_metadata(standard_output: &str) -> Result<VideoMetadata> {
 
     let root: Value = serde_json::from_str(json_slice).map_err(|err| MelcoraError::ParseError {
         context: "yt-dlp".to_owned(),
-        message: format!("Ошибка разбора JSON от yt-dlp: {err}"),
+        message: format!("Failed to parse yt-dlp JSON: {err}"),
     })?;
 
     let mut formats = Vec::new();
@@ -246,7 +246,7 @@ pub fn parse_metadata(standard_output: &str) -> Result<VideoMetadata> {
     })
 }
 
-/// Форматирует размер в мегабайтах по двоичной шкале (`1024 * 1024`).
+/// Formats a byte size in mebibytes using binary units (`1024 * 1024`).
 #[must_use]
 pub fn format_megabytes(bytes: i64) -> String {
     let mb = (bytes as f64) / 1024.0 / 1024.0;

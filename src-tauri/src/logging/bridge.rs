@@ -1,6 +1,6 @@
-//! Мост глобального журнала `tracing` в [`FileLogService`],
-//! позволяющий направлять события `info!`/`warn!`/`error!` из ядра и общих сервисов
-//! в файл `logs/app.log`, общий журнал и локальный журнал конкретного инструмента.
+//! Bridge from the global `tracing` subscriber to [`FileLogService`],
+//! routing `info!`/`warn!`/`error!` events from the core and shared services
+//! into `logs/app.log`, the global log view, and the active tool's local log.
 
 use crate::FileLogService;
 use crate::LogLevel;
@@ -20,14 +20,14 @@ thread_local! {
     static ACTIVE_TOOL_SPANS: RefCell<Vec<(u64, String)>> = const { RefCell::new(Vec::new()) };
 }
 
-/// Создаёт `tracing::Span` с привязкой всех дочерних логов к источнику `tool_tag`.
+/// Creates a `tracing::Span` binding all child logs to the `tool_tag` source.
 #[must_use]
 pub fn tool_span(tool_tag: &str) -> Span {
     info_span!("melcora_tool", tool_source = tool_tag)
 }
 
-/// Выполняет асинхронную операцию инструмента в изолированном контексте логирования `tool_tag`,
-/// чтобы даже общие сервисы (`ffmpeg`, `ProcessRunner`) отправляли логи в нужный инструмент.
+/// Executes an async tool operation within an isolated `tool_tag` logging context,
+/// so even shared services (`ffmpeg`, `ProcessRunner`) route logs to the right tool.
 pub async fn with_tool_log_context<F, T>(tool_tag: &str, future: F) -> T
 where
     F: Future<Output = T>,
@@ -222,7 +222,7 @@ fn current_thread_tool_source() -> Option<String> {
     ACTIVE_TOOL_SPANS.with(|stack| stack.borrow().last().map(|(_, src)| src.clone()))
 }
 
-/// Устанавливает глобальный подписчик `tracing`, направляющий события в [`FileLogService`].
+/// Installs the global `tracing` subscriber that forwards events to [`FileLogService`].
 pub fn install_tracing_bridge(log_service: &Arc<FileLogService>) {
     let subscriber = FileLogTracingSubscriber {
         log_service: Arc::clone(log_service),
@@ -241,12 +241,12 @@ mod tests {
     #[test]
     fn visitor_formats_message_and_structured_fields() {
         let mut visitor = EventFieldVisitor::new();
-        visitor.message = "Запуск кодирования".to_string();
+        visitor.message = "Starting encoding".to_string();
         visitor.push_pair("format", "MKV");
         visitor.push_pair("jobs", 3);
         let (src, formatted) = visitor.into_formatted();
         assert!(src.is_none());
-        assert_eq!(formatted, "Запуск кодирования (format=MKV, jobs=3)");
+        assert_eq!(formatted, "Starting encoding (format=MKV, jobs=3)");
     }
 
     #[test]
@@ -271,11 +271,11 @@ mod tests {
             span_sources: Mutex::new(HashMap::new()),
         };
         tracing::subscriber::with_default(subscriber, || {
-            tracing::info!("Системный старт");
-            tracing::info!(tool = "Downloader", "Прямая запись загрузчика");
+            tracing::info!("System startup");
+            tracing::info!(tool = "Downloader", "Direct downloader entry");
             let span = tool_span("Transcoder");
             let _entered = span.enter();
-            tracing::info!("Вложенная операция будущего инструмента");
+            tracing::info!("Nested operation of future tool");
         });
 
         let entries = seen.lock().ok();
@@ -285,7 +285,7 @@ mod tests {
         assert_eq!(entries.len(), 3);
         assert_eq!(entries[0].source, "System");
         assert_eq!(entries[1].source, "Downloader");
-        assert_eq!(entries[1].message, "Прямая запись загрузчика");
+        assert_eq!(entries[1].message, "Direct downloader entry");
         assert_eq!(entries[2].source, "Transcoder");
     }
 }

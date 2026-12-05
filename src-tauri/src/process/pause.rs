@@ -1,4 +1,4 @@
-//! Координация мгновенной приостановки и возобновления фоновых операций и их дочерних процессов.
+//! Coordinates instant pause and resume of background operations and their child processes.
 
 use crate::error::{MelcoraError, Result};
 use crate::process::tree::ProcessTreeHandle;
@@ -15,7 +15,7 @@ tokio::task_local! {
     static TASK_PAUSE_CONTROLLER: Arc<PauseController>;
 }
 
-/// Запускает асинхронную задачу с привязанным контроллером паузы.
+/// Runs an async task with a bound pause controller.
 pub async fn with_pause_controller<F, T>(controller: Arc<PauseController>, future: F) -> T
 where
     F: Future<Output = T>,
@@ -23,14 +23,14 @@ where
     TASK_PAUSE_CONTROLLER.scope(controller, future).await
 }
 
-/// Возвращает контроллер паузы текущей асинхронной задачи, если он задан.
+/// Returns the pause controller of the current async task, if set.
 #[must_use]
 pub fn current_pause_controller() -> Option<Arc<PauseController>> {
     TASK_PAUSE_CONTROLLER.try_with(Arc::clone).ok()
 }
 
-/// Потокобезопасный контроллер паузы пакетной операции и живых деревьев дочерних процессов.
-/// Использует канал `tokio::sync::watch`, исключая пропущенные уведомления (lost wakeup) на всех ОС.
+/// Thread-safe pause controller for a batch operation and its live child process trees.
+/// Uses a `tokio::sync::watch` channel to prevent lost wakeups across all OSes.
 #[derive(Debug)]
 pub struct PauseController {
     state_tx: watch::Sender<bool>,
@@ -48,26 +48,26 @@ impl Default for PauseController {
 }
 
 impl PauseController {
-    /// Создаёт новый контроллер паузы в активном (не приостановленном) состоянии.
+    /// Creates a new pause controller in the active (unpaused) state.
     #[must_use]
     pub fn new() -> Arc<Self> {
         Arc::new(Self::default())
     }
 
-    /// Возвращает `true`, если операция сейчас находится на паузе.
+    /// Returns `true` if the operation is currently paused.
     #[must_use]
     pub fn is_paused(&self) -> bool {
         *self.state_tx.borrow()
     }
 
-    /// Возвращает подписчика изменений состояния паузы (без риска lost wakeup).
+    /// Returns a subscriber for pause state changes (without risk of lost wakeups).
     #[must_use]
     pub fn subscribe(&self) -> watch::Receiver<bool> {
         self.state_tx.subscribe()
     }
 
-    /// Ставит операцию на паузу и немедленно приостанавливает все текущие дочерние процессы.
-    /// Возвращает `true`, если состояние изменилось с активного на паузу.
+    /// Pauses the operation and immediately suspends all running child processes.
+    /// Returns `true` if the state transitioned from active to paused.
     pub fn pause(&self) -> bool {
         let transitioned = self.state_tx.send_if_modified(|paused| {
             if *paused {
@@ -87,8 +87,8 @@ impl PauseController {
         true
     }
 
-    /// Снимает операцию с паузы, возобновляет замороженные процессы и разблокирует очередь.
-    /// Возвращает `true`, если операция действительно находилась на паузе.
+    /// Resumes the operation, unfreezes suspended processes, and unblocks the queue.
+    /// Returns `true` if the operation was actually paused.
     pub fn resume(&self) -> bool {
         let transitioned = self.state_tx.send_if_modified(|paused| {
             if *paused {
@@ -108,7 +108,7 @@ impl PauseController {
         true
     }
 
-    /// Регистрирует живое дерево процессов и при активной паузе сразу приостанавливает его.
+    /// Registers a live process tree and immediately suspends it if pause is active.
     #[must_use]
     pub fn register(self: &Arc<Self>, handle: &Arc<ProcessTreeHandle>) -> PauseProcessGuard {
         let id = NEXT_PROCESS_HANDLE_ID.fetch_add(1, Ordering::Relaxed);
@@ -125,7 +125,7 @@ impl PauseController {
         }
     }
 
-    /// Приостанавливает выполнение текущей задачи до снятия паузы или отмены.
+    /// Suspends execution of the current task until resumed or cancelled.
     pub async fn wait_if_paused(&self, token: &CancellationToken) -> Result<()> {
         let mut rx = self.state_tx.subscribe();
         if !*rx.borrow_and_update() {
@@ -165,7 +165,7 @@ impl PauseController {
     }
 }
 
-/// RAII-регистратор живого процесса в [`PauseController`].
+/// RAII registration guard for a live process in [`PauseController`].
 #[derive(Debug)]
 pub struct PauseProcessGuard {
     id: u64,

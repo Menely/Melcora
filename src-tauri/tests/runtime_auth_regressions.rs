@@ -1,4 +1,4 @@
-//! Регрессии жизненного цикла процессов и защиты учётных данных.
+//! Regressions for process lifecycle and credential protection.
 
 use melcora_lib::auth::{AuthStore, crypto};
 use melcora_lib::write_netrc;
@@ -12,7 +12,7 @@ async fn system_runner_preserves_large_structured_stdout() -> Result<(), Box<dyn
     use tokio_util::sync::CancellationToken;
     #[cfg(windows)]
     let request = {
-        let system = std::env::var_os("SystemRoot").ok_or("Не задан SystemRoot")?;
+        let system = std::env::var_os("SystemRoot").ok_or("SystemRoot is not set")?;
         let executable = std::path::PathBuf::from(system)
             .join("System32")
             .join("WindowsPowerShell")
@@ -190,7 +190,7 @@ fn downloader_logs_hide_secrets_in_file_and_subscriber() -> Result<(), Box<dyn s
     log.log_message_with_source(
         LogLevel::Error,
         "Downloader",
-        "Ошибка https://user:password@example.com/video?token=secret#fragment",
+        "Error https://user:password@example.com/video?token=secret#fragment",
         "stderr: https://example.com/v?signature=hidden",
     );
     drop(log);
@@ -209,8 +209,8 @@ fn downloader_logs_hide_secrets_in_file_and_subscriber() -> Result<(), Box<dyn s
 fn netrc_guard_removes_only_its_own_file() -> Result<(), Box<dyn std::error::Error>> {
     use melcora_lib::downloader::netrc::NetrcGuard;
     let dir = TempDir::new()?;
-    let first = NetrcGuard::new(dir.path(), "https://example.com", "login", "пароль")?;
-    let second = NetrcGuard::new(dir.path(), "https://example.com", "other", "секрет")?;
+    let first = NetrcGuard::new(dir.path(), "https://example.com", "login", "password")?;
+    let second = NetrcGuard::new(dir.path(), "https://example.com", "other", "secret")?;
     let first_path = first.path().to_path_buf();
     assert!(first_path.is_file());
     #[cfg(unix)]
@@ -234,7 +234,7 @@ fn undecryptable_password_is_preserved_but_cannot_be_selected()
     let data = dir.path().join("auth_data.json");
     fs::write(
         &data,
-        r#"{"AuthPresets":[{"Name":"Повреждён","Url":"https://example.com","Login":"user","Password":"v2:invalid"}],"SelectedAuthPresetIndex":0}"#,
+        r#"{"AuthPresets":[{"Name":"Corrupted","Url":"https://example.com","Login":"user","Password":"v2:invalid"}],"SelectedAuthPresetIndex":0}"#,
     )?;
     let store = AuthStore::load_from_paths(data.clone(), dir.path().join("auth_data.key"));
     assert!(store.selected_preset().is_none());
@@ -248,10 +248,10 @@ fn decrypt_does_not_replace_a_corrupt_or_missing_master_key()
 -> Result<(), Box<dyn std::error::Error>> {
     let dir = TempDir::new()?;
     let key = dir.path().join("auth_data.key");
-    let encrypted = crypto::encrypt("пароль", &key)?;
-    fs::write(&key, "повреждено")?;
+    let encrypted = crypto::encrypt("password", &key)?;
+    fs::write(&key, "corrupted")?;
     assert!(crypto::decrypt(&encrypted, &key).is_err());
-    assert_eq!(fs::read_to_string(&key)?, "повреждено");
+    assert_eq!(fs::read_to_string(&key)?, "corrupted");
     fs::remove_file(&key)?;
     assert!(crypto::decrypt(&encrypted, &key).is_err());
     assert!(!key.exists());

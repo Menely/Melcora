@@ -1,23 +1,23 @@
-//! Платформенное управление деревом дочерних процессов:
-//! Win32 Job Object + `NtSuspendProcess`/`NtResumeProcess` на Windows
-//! и группы процессов (`setpgid`/`killpg` + `SIGSTOP`/`SIGCONT`/`SIGKILL`) на Unix.
+//! Cross-platform child process tree management:
+//! Win32 Job Objects + `NtSuspendProcess`/`NtResumeProcess` on Windows
+//! and process groups (`setpgid`/`killpg` + `SIGSTOP`/`SIGCONT`/`SIGKILL`) on Unix.
 
 use tokio::process::Command;
 
-/// Предварительно настраивает параметры дочерней команды перед запуском.
+/// Pre-configures child command options before spawning.
 pub fn configure_command(command: &mut Command) {
     command.kill_on_drop(true);
     #[cfg(target_os = "windows")]
     {
-        // Флаг CREATE_NO_WINDOW (0x0800_0000) скрывает всплывающее консольное окно.
+        // CREATE_NO_WINDOW (0x0800_0000) suppresses popup console windows.
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         command.creation_flags(CREATE_NO_WINDOW);
     }
 
     #[cfg(unix)]
     {
-        // Помещаем дочерний процесс в собственную группу процессов (pgid = pid),
-        // чтобы при отмене и паузе управлять всем деревом через killpg.
+        // Place child in its own process group (pgid = pid)
+        // so cancellation and pause can manage the entire tree via killpg.
         command.process_group(0);
     }
 }
@@ -38,7 +38,7 @@ mod imp {
     };
     use windows::Win32::System::Threading::{OpenProcess, PROCESS_SUSPEND_RESUME};
 
-    // SAFETY: стандартные системные вызовы ntdll.dll для приостановки/возобновления процесса по HANDLE.
+    // SAFETY: standard ntdll.dll system calls to suspend/resume a process by HANDLE.
     #[allow(unsafe_code)]
     #[link(name = "ntdll")]
     unsafe extern "system" {
@@ -46,7 +46,7 @@ mod imp {
         fn NtResumeProcess(process_handle: HANDLE) -> i32;
     }
 
-    /// Буфер для перечисления PID дочерних процессов внутри Job Object (выровнен по заголовку).
+    /// Buffer for enumerating child PIDs inside a Job Object (aligned to the header).
     #[repr(C)]
     struct JobProcessListBuffer {
         header: JOBOBJECT_BASIC_PROCESS_ID_LIST,
@@ -62,7 +62,7 @@ mod imp {
         }
     }
 
-    /// Разделяемый дескриптор дерева процессов для потокобезопасной приостановки и завершения.
+    /// Shared process tree handle for thread-safe suspension and termination.
     #[derive(Debug)]
     pub struct ProcessTreeHandle {
         job_handle: Option<HANDLE>,
@@ -70,15 +70,15 @@ mod imp {
         is_suspended: AtomicBool,
     }
 
-    // SAFETY: Win32 HANDLE для Job Object используется только в потокобезопасных системных вызовах
-    // и освобождается строго один раз при уничтожении последнего Arc<ProcessTreeHandle>.
+    // SAFETY: Win32 HANDLE for the Job Object is only used in thread-safe syscalls
+    // and is closed exactly once when the last Arc<ProcessTreeHandle> is dropped.
     #[allow(unsafe_code)]
     unsafe impl Send for ProcessTreeHandle {}
     #[allow(unsafe_code)]
     unsafe impl Sync for ProcessTreeHandle {}
 
     impl ProcessTreeHandle {
-        /// Приостанавливает все процессы дерева (`NtSuspendProcess`).
+        /// Suspends all processes in the tree (`NtSuspendProcess`).
         #[allow(unsafe_code)]
         pub fn suspend_tree(&self) {
             if self
@@ -89,14 +89,14 @@ mod imp {
                 return;
             }
             self.for_each_pid(|pid| {
-                // SAFETY: запрашиваются права только на приостановку/возобновление существующего PID.
+                // SAFETY: only suspend/resume access rights are requested for an existing PID.
                 if let Ok(proc_handle) = unsafe { OpenProcess(PROCESS_SUSPEND_RESUME, false, pid) }
                 {
                     let status = unsafe { NtSuspendProcess(proc_handle) };
                     if status < 0 {
                         debug!(
                             pid,
-                            status, "NtSuspendProcess вернул ошибку при паузе процесса"
+                            status, "NtSuspendProcess returned an error while pausing process"
                         );
                     }
                     let _ = unsafe { CloseHandle(proc_handle) };
@@ -104,7 +104,7 @@ mod imp {
             });
         }
 
-        /// Возобновляет все приостановленные процессы дерева (`NtResumeProcess`).
+        /// Resumes all suspended processes in the tree (`NtResumeProcess`).
         #[allow(unsafe_code)]
         pub fn resume_tree(&self) {
             if self
@@ -115,14 +115,14 @@ mod imp {
                 return;
             }
             self.for_each_pid(|pid| {
-                // SAFETY: запрашиваются права только на возобновление существующего PID.
+                // SAFETY: only resume access rights are requested for an existing PID.
                 if let Ok(proc_handle) = unsafe { OpenProcess(PROCESS_SUSPEND_RESUME, false, pid) }
                 {
                     let status = unsafe { NtResumeProcess(proc_handle) };
                     if status < 0 {
                         debug!(
                             pid,
-                            status, "NtResumeProcess вернул ошибку при возобновлении процесса"
+                            status, "NtResumeProcess returned an error while resuming process"
                         );
                     }
                     let _ = unsafe { CloseHandle(proc_handle) };
@@ -136,7 +136,7 @@ mod imp {
                 let mut buffer = JobProcessListBuffer::default();
                 let mut returned_len = 0_u32;
                 let buf_size = u32::try_from(size_of::<JobProcessListBuffer>()).unwrap_or(0);
-                // SAFETY: передан инициализированный выровненный буфер с точным размером в байтах.
+                // SAFETY: initialized aligned buffer passed with its exact byte size.
                 let query_ok = unsafe {
                     QueryInformationJobObject(
                         Some(job),
@@ -173,20 +173,20 @@ mod imp {
         #[allow(unsafe_code)]
         fn drop(&mut self) {
             if let Some(job) = self.job_handle.take() {
-                // SAFETY: дескриптор закрывается строго один раз при уничтожении ProcessTreeHandle.
+                // SAFETY: handle is closed exactly once when ProcessTreeHandle is dropped.
                 let _ = unsafe { CloseHandle(job) };
             }
         }
     }
 
-    /// Изолированный дескриптор Job Object Windows, привязанный к дочернему процессу.
+    /// Isolated Windows Job Object handle bound to a child process.
     #[derive(Debug)]
     pub struct ProcessTreeGuard {
         handle: Arc<ProcessTreeHandle>,
     }
 
     impl ProcessTreeGuard {
-        /// Создаёт Job Object с автозавершением при закрытии и привязывает к нему процесс.
+        /// Creates a Job Object with kill-on-close and assigns the child process to it.
         #[allow(unsafe_code)]
         pub fn attach(child: &Child) -> Self {
             let root_pid = child.id();
@@ -200,11 +200,11 @@ mod imp {
                 };
             };
 
-            // SAFETY: создаётся анонимный Job Object с корректной структурой лимитов.
+            // SAFETY: creates an anonymous Job Object with a valid limits structure.
             let job = match unsafe { CreateJobObjectW(None, None) } {
                 Ok(handle) => handle,
                 Err(err) => {
-                    warn!(error = %err, "Не удалось создать Job Object Windows");
+                    warn!(error = %err, "Failed to create Windows Job Object");
                     return Self {
                         handle: Arc::new(ProcessTreeHandle {
                             job_handle: None,
@@ -228,7 +228,7 @@ mod imp {
             };
 
             if let Err(err) = set_res {
-                warn!(error = %err, "Не удалось настроить KILL_ON_JOB_CLOSE для Job Object");
+                warn!(error = %err, "Failed to configure KILL_ON_JOB_CLOSE on Job Object");
                 unsafe {
                     let _ = CloseHandle(job);
                 }
@@ -243,11 +243,11 @@ mod imp {
 
             let proc_handle = HANDLE(raw_proc_handle);
             if let Err(err) = unsafe { AssignProcessToJobObject(job, proc_handle) } {
-                // Если Melcora уже запущена внутри ограниченного Job без права вложенности,
-                // логируем предупреждение и откатываемся на прямое управление по root_pid.
+                // If Melcora itself is already running inside a restricted Job without nesting rights,
+                // log a debug message and fall back to direct root_pid termination.
                 debug!(
                     error = %err,
-                    "Не удалось привязать процесс к Job Object; будет использовано прямое завершение"
+                    "Failed to assign process to Job Object; falling back to direct termination"
                 );
                 unsafe {
                     let _ = CloseHandle(job);
@@ -270,19 +270,19 @@ mod imp {
             }
         }
 
-        /// Возвращает разделяемый дескриптор дерева для регистрации в контроллере паузы.
+        /// Returns a shared tree handle for registration with the pause controller.
         #[must_use]
         pub fn share_handle(&self) -> Arc<ProcessTreeHandle> {
             Arc::clone(&self.handle)
         }
 
-        /// Принудительно завершает весь Job Object и сам дочерний процесс.
+        /// Forcefully terminates the entire Job Object and the child process itself.
         #[allow(unsafe_code)]
         pub async fn kill_tree(&mut self, child: &mut Child) {
             if let Some(job) = self.handle.job_handle {
-                // SAFETY: дескриптор job валиден до Drop последнего Arc<ProcessTreeHandle>.
+                // SAFETY: job handle remains valid until the last Arc<ProcessTreeHandle> drops.
                 if let Err(err) = unsafe { TerminateJobObject(job, 1) } {
-                    debug!(error = %err, "TerminateJobObject вернул ошибку при остановке дерева");
+                    debug!(error = %err, "TerminateJobObject failed while stopping process tree");
                 }
             }
             let _ = child.kill().await;
@@ -297,7 +297,7 @@ mod imp {
     use tokio::process::Child;
     use tracing::debug;
 
-    /// Разделяемый дескриптор группы процессов Unix для приостановки и возобновления.
+    /// Shared Unix process group handle for suspension and resumption.
     #[derive(Debug)]
     pub struct ProcessTreeHandle {
         pid: Option<i32>,
@@ -305,7 +305,7 @@ mod imp {
     }
 
     impl ProcessTreeHandle {
-        /// Приостанавливает всю группу процессов сигналом `SIGSTOP` (с откатом на прямой `kill`).
+        /// Suspends the entire process group via `SIGSTOP` (falling back to direct `kill`).
         #[allow(unsafe_code)]
         pub fn suspend_tree(&self) {
             if self
@@ -318,7 +318,7 @@ mod imp {
             send_signal_to_tree(self.pid, libc::SIGSTOP, "SIGSTOP");
         }
 
-        /// Возобновляет группу процессов сигналом `SIGCONT` (с откатом на прямой `kill`).
+        /// Resumes the process group via `SIGCONT` (falling back to direct `kill`).
         #[allow(unsafe_code)]
         pub fn resume_tree(&self) {
             if self
@@ -337,21 +337,21 @@ mod imp {
         let Some(pid) = pid.filter(|&id| id > 0) else {
             return;
         };
-        // SAFETY: pid > 0 соответствует собственной группе процессов (pgid == pid), созданной при spawn.
+        // SAFETY: pid > 0 corresponds to the child's own process group (pgid == pid) created at spawn.
         let pg_rc = unsafe { libc::killpg(pid, signal) };
         if pg_rc != 0 {
             let err = std::io::Error::last_os_error();
-            debug!(pid, signal = signal_name, error = %err, "killpg вернул ошибку; пробуем прямой kill");
-            // SAFETY: откат на прямой сигнал конкретному дочернему процессу, если pgid изолирован средой (Flatpak/sandbox).
+            debug!(pid, signal = signal_name, error = %err, "killpg failed; trying direct kill");
+            // SAFETY: fallback to signaling the specific child process if pgid is isolated (Flatpak/sandbox).
             let pid_rc = unsafe { libc::kill(pid, signal) };
             if pid_rc != 0 {
                 let kill_err = std::io::Error::last_os_error();
-                debug!(pid, signal = signal_name, error = %kill_err, "Прямой kill также не сработал");
+                debug!(pid, signal = signal_name, error = %kill_err, "Direct kill also failed");
             }
         }
     }
 
-    /// Страж группы процессов Unix (`pgid == pid`).
+    /// Unix process group guard (`pgid == pid`).
     #[derive(Debug)]
     pub struct ProcessTreeGuard {
         handle: Arc<ProcessTreeHandle>,
@@ -361,13 +361,13 @@ mod imp {
         #[allow(unsafe_code)]
         fn drop(&mut self) {
             if let Some(pid) = self.handle.pid.filter(|&pid| pid > 0) {
-                // SAFETY: pgid принадлежит изолированной группе дочернего процесса.
-                // Прямой kill не вызывается: корневой PID после wait мог быть переиспользован.
+                // SAFETY: pgid belongs to the isolated child process group.
+                // Direct kill is skipped because the root PID could have been reused after wait.
                 let result = unsafe { libc::killpg(pid, libc::SIGKILL) };
                 if result != 0 {
                     let error = std::io::Error::last_os_error();
                     if error.raw_os_error() != Some(libc::ESRCH) {
-                        debug!(pid, error = %error, "Не удалось завершить группу процессов при освобождении стража");
+                        debug!(pid, error = %error, "Failed to terminate process group on guard drop");
                     }
                 }
             }
@@ -375,7 +375,7 @@ mod imp {
     }
 
     impl ProcessTreeGuard {
-        /// Фиксирует идентификатор группы процессов дочернего процесса.
+        /// Captures the child process group identifier.
         #[must_use]
         pub fn attach(child: &Child) -> Self {
             let pid = child
@@ -390,13 +390,13 @@ mod imp {
             }
         }
 
-        /// Возвращает разделяемый дескриптор группы процессов для контроллера паузы.
+        /// Returns a shared process group handle for the pause controller.
         #[must_use]
         pub fn share_handle(&self) -> Arc<ProcessTreeHandle> {
             Arc::clone(&self.handle)
         }
 
-        /// Посылает `SIGKILL` всей группе процессов, затем ожидает завершения `child`.
+        /// Sends `SIGKILL` to the entire process group, then awaits `child` termination.
         #[allow(unsafe_code)]
         pub async fn kill_tree(&mut self, child: &mut Child) {
             send_signal_to_tree(self.handle.pid, libc::SIGKILL, "SIGKILL");

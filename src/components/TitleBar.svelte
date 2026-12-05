@@ -6,6 +6,7 @@
   import { fade, fly } from "svelte/transition";
   import BrandMark from "./BrandMark.svelte";
   import SvgIcon from "./SvgIcon.svelte";
+  import { t } from "../lib/i18n/index.svelte";
   import { prefersReducedMotion } from "../lib/motion";
   import { portal } from "../lib/portal";
   import { slidingPill } from "../lib/slidingPill";
@@ -243,9 +244,9 @@
       <span class="detached-icon"><SvgIcon name={detachedTag} size={14} /></span>
       <span class="detached-label">{detachedTitle}</span>
       {#if canReattach}
-        <button class="reattach-btn" onclick={onReattach} title="Вернуть вкладку в главное окно">
+        <button class="reattach-btn" onclick={onReattach} title={t("titlebar.reattachTitle")}>
           <SvgIcon name="Reattach" size={13} />
-          <span>Вернуть в окно</span>
+          <span>{t("titlebar.reattach")}</span>
         </button>
       {/if}
     </div>
@@ -292,8 +293,8 @@
             <button
               type="button"
               class="tab-close"
-              title="Закрыть вкладку (Ctrl+W)"
-              aria-label={`Закрыть вкладку «${tab.title}»`}
+              title={t("titlebar.closeTabShortcut")}
+              aria-label={t("titlebar.closeTabAria", { title: tab.title })}
               onclick={() => onCloseTab(tab.id)}
             >
               <SvgIcon name="Close" size={11} />
@@ -307,19 +308,19 @@
   <div class="drag-spacer" role="presentation"></div>
 
   <div class="window-controls">
-    <button type="button" class="win-btn" title="Свернуть" aria-label="Свернуть окно" onclick={onMinimize}>
+    <button type="button" class="win-btn" title={t("titlebar.minimize")} aria-label={t("titlebar.minimizeAria")} onclick={onMinimize}>
       <SvgIcon name="Minimize" size={16} strokeWidth={1.9} />
     </button>
     <button
       type="button"
       class="win-btn"
-      title="Развернуть / Восстановить"
-      aria-label="Развернуть или восстановить окно"
+      title={t("titlebar.maximize")}
+      aria-label={t("titlebar.maximizeAria")}
       onclick={onToggleMaximize}
     >
       <SvgIcon name="Maximize" size={14} strokeWidth={1.9} />
     </button>
-    <button type="button" class="win-btn win-close" title="Закрыть" aria-label="Закрыть окно" onclick={onCloseWindow}>
+    <button type="button" class="win-btn win-close" title={t("common.close")} aria-label={t("titlebar.closeAria")} onclick={onCloseWindow}>
       <SvgIcon name="Close" size={16} strokeWidth={1.9} />
     </button>
   </div>
@@ -342,7 +343,7 @@
       }}
     >
       <SvgIcon name="Detach" size={14} />
-      <span>Отдельное окно</span>
+      <span>{t("titlebar.detachWindow")}</span>
     </button>
     <button
       class="quick-menu-item"
@@ -353,7 +354,7 @@
       }}
     >
       <SvgIcon name="Close" size={14} />
-      <span>Закрыть</span>
+      <span>{t("common.close")}</span>
     </button>
   </div>
 {/if}

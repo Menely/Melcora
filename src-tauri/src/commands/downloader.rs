@@ -1,4 +1,4 @@
-//! Tauri-команды инструмента «Загрузчик» и хранилища пресетов авторизации.
+//! Tauri commands for the Downloader tool and auth preset store.
 
 use crate::state::AppState;
 use crate::{AuthPreset, DownloadProgress, DownloadRequest, TaskbarProgressState, VideoMetadata};
@@ -13,59 +13,59 @@ use std::time::Duration;
 use tauri::{AppHandle, Emitter, State};
 use tracing::{error, info};
 
-/// Результат анализа URL ролика со сгруппированными форматами.
+/// Result of analyzing a media URL with grouped formats.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AnalyzedDownloadPayload {
-    /// Метаданные ролика (`title`, `channel`, `duration`, `thumbnail_url`).
+    /// Video metadata (`title`, `channel`, `duration`, `thumbnail_url`).
     pub metadata: VideoMetadata,
-    /// Сгруппированные и отсортированные форматы видео/аудио/субтитров.
+    /// Grouped and sorted video, audio, and subtitle formats.
     pub grouped: GroupedMediaFormats,
 }
 
-/// Запрос на скачивание медиаконтента из интерфейса.
+/// Media download request from the UI.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DownloadCommandRequest {
-    /// Целевой URL видео или манифеста.
+    /// Target video or manifest URL.
     pub url: String,
-    /// Каталог сохранения.
+    /// Output directory.
     pub output_directory: String,
-    /// Селектор формата для `yt-dlp` (`-f`).
+    /// Format selector for `yt-dlp` (`-f`).
     pub format_selector: String,
-    /// Режим загрузки (`0` — видео+аудио, `1` — только аудио, `2` — видео+субтитры).
+    /// Download mode (`0` - video+audio, `1` - audio only, `2` - video+subtitles).
     pub download_type_index: i32,
-    /// Индекс формата аудио для конвертации (`0` — mp3, `1` — m4a, `2` — flac).
+    /// Audio format index for conversion (`0` - mp3, `1` - m4a, `2` - flac).
     pub audio_format_index: i32,
-    /// Расширение выбранного видеоформата (`mp4`, `webm`, `mkv`).
+    /// Selected video format extension (`mp4`, `webm`, `mkv`).
     pub video_extension: Option<String>,
-    /// Код языка выбранных субтитров.
+    /// Selected subtitle language code.
     pub subtitle_language: Option<String>,
-    /// Автоматически сгенерированные субтитры или авторские.
+    /// Whether the subtitles are auto-generated rather than author-provided.
     pub subtitle_is_auto: bool,
-    /// Упаковать субтитры в контейнер MKV.
+    /// Mux subtitles into an MKV container.
     pub pack_subs_into_mkv: bool,
-    /// Встраивать метаданные и обложку в загруженный файл.
+    /// Embed metadata and thumbnail into the downloaded file.
     pub embed_metadata: bool,
-    /// Использовать ли авторизацию выбранным пресетом.
+    /// Whether to authenticate using the selected preset.
     pub is_auth_enabled: bool,
-    /// Использовать ли cookies из браузера.
+    /// Whether to use cookies from a browser.
     pub use_browser_cookies: bool,
-    /// Индекс выбранного браузера.
+    /// Selected browser index.
     pub selected_browser_index: i32,
 }
 
-/// Состояние хранилища пресетов авторизации для фронтенда.
+/// Frontend snapshot of the auth preset store state.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AuthStateDto {
-    /// Список пресетов.
+    /// List of presets.
     pub presets: Vec<AuthPreset>,
-    /// Индекс активного пресета (`-1` если не выбран).
+    /// Active preset index (`-1` if none selected).
     pub selected_index: i32,
 }
 
-/// Анализирует URL через `yt-dlp` и возвращает метаданные с готовыми группами форматов.
+/// Analyzes a URL via `yt-dlp` and returns metadata with grouped formats.
 #[tauri::command]
 pub async fn analyze_download_url_cmd(
     window: tauri::WebviewWindow,
@@ -94,7 +94,7 @@ pub async fn analyze_download_url_cmd(
         let extra_opt = (!extra.is_empty()).then_some(extra);
 
         info!(
-            "Анализ ссылки: {}",
+            "Analyzing URL: {}",
             crate::process::buffer::redact_url(&url)
         );
         let fetch = state
@@ -112,7 +112,7 @@ pub async fn analyze_download_url_cmd(
         match metadata_res {
             Ok(metadata) => {
                 info!(
-                    "Получены форматы для «{}» (вариантов: {}, субтитров: {})",
+                    "Fetched formats for \"{}\" (formats: {}, subtitles: {})",
                     metadata.title,
                     metadata.formats.len(),
                     metadata.subtitles.len()
@@ -122,7 +122,7 @@ pub async fn analyze_download_url_cmd(
             }
             Err(err) => {
                 error!(
-                    "Ошибка анализа ссылки ({}): {}",
+                    "Failed to analyze URL ({}): {}",
                     crate::process::buffer::redact_url(&url),
                     crate::process::buffer::redact_urls(&err.to_string())
                 );
@@ -133,7 +133,7 @@ pub async fn analyze_download_url_cmd(
     .await
 }
 
-/// Выполняет скачивание ролика через `yt-dlp` с трансляцией прогресса в UI и на панель задач.
+/// Downloads media via `yt-dlp` while streaming progress to the UI and taskbar.
 #[tauri::command]
 pub async fn start_download_cmd(
     app: AppHandle,
@@ -185,7 +185,7 @@ pub async fn start_download_cmd(
         );
 
         info!(
-            "Старт загрузки: {}",
+            "Starting download: {}",
             crate::process::buffer::redact_url(&request.url)
         );
 
@@ -200,7 +200,7 @@ pub async fn start_download_cmd(
             if let Err(error) =
                 app_for_progress.emit_to(&progress_window, "melcora://download-progress", report)
             {
-                tracing::warn!(error = %error, "Не удалось передать прогресс загрузки в окно");
+                tracing::warn!(error = %error, "Failed to emit download progress to window");
             }
         });
 
@@ -223,7 +223,7 @@ pub async fn start_download_cmd(
                     0,
                     &[(dl_category, 1)],
                 ) {
-                    tracing::warn!("Не удалось обновить статистику загрузки: {err}");
+                    tracing::warn!("Failed to update download statistics: {err}");
                 }
                 Ok(())
             }
@@ -237,12 +237,10 @@ pub async fn start_download_cmd(
                         &[],
                     )
                 {
-                    tracing::warn!(
-                        "Не удалось зафиксировать сбой загрузки в статистике: {stat_err}"
-                    );
+                    tracing::warn!("Failed to record download failure in statistics: {stat_err}");
                 }
                 error!(
-                    "Ошибка скачивания ({}): {}",
+                    "Download failed ({}): {}",
                     crate::process::buffer::redact_url(&request.url),
                     crate::process::buffer::redact_urls(&err.to_string())
                 );
@@ -253,7 +251,7 @@ pub async fn start_download_cmd(
     .await
 }
 
-/// Возвращает текущий список пресетов авторизации и индекс выбранного.
+/// Returns the current list of auth presets and the selected preset index.
 #[tauri::command]
 pub fn get_auth_state_cmd(state: State<'_, AppState>) -> AuthStateDto {
     let (presets, selected_index) = state.auth_store.snapshot();
@@ -263,7 +261,7 @@ pub fn get_auth_state_cmd(state: State<'_, AppState>) -> AuthStateDto {
     }
 }
 
-/// Сохраняет обновлённый список пресетов авторизации в зашифрованное хранилище `auth_data.json`.
+/// Saves the updated auth presets to the encrypted `auth_data.json` store.
 #[tauri::command]
 pub async fn save_auth_state_cmd(
     state: State<'_, AppState>,
@@ -274,18 +272,18 @@ pub async fn save_auth_state_cmd(
         store
             .replace_and_save(payload.presets, payload.selected_index)
             .map_err(|err| {
-                error!("Ошибка сохранения пресетов авторизации: {err}");
+                error!("Failed to save auth presets: {err}");
                 err.to_string()
             })
     })
     .await
     .map_err(|error| {
-        error!(error = %error, "Задача сохранения авторизации завершилась с ошибкой");
-        format!("Не удалось завершить сохранение авторизации: {error}")
+        error!(error = %error, "Auth preset save task failed");
+        format!("Failed to complete saving auth presets: {error}")
     })?
 }
 
-/// Форматирует прогресс загрузки и оценивает общий объём в МБ.
+/// Formats download progress and estimates total size in MB.
 #[tauri::command]
 pub fn format_download_summary_cmd(
     percent: f64,

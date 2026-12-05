@@ -1,10 +1,10 @@
-//! Окружение рабочих CLI-процессов без изменения окружения Melcora и профиля пользователя.
+//! Worker CLI process environment without mutating Melcora's environment or the user profile.
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
 };
 
-/// Возвращает каталоги временных данных и кешей дочерней утилиты.
+/// Returns temporary data and cache directories for a child tool.
 pub fn child_environment(temp: &Path, workspace: &Path) -> BTreeMap<String, String> {
     let mut environment = BTreeMap::new();
     for key in ["TMP", "TEMP", "TMPDIR", "MAGICK_TEMPORARY_PATH"] {
@@ -20,7 +20,7 @@ pub fn child_environment(temp: &Path, workspace: &Path) -> BTreeMap<String, Stri
     environment
 }
 
-/// Владеет рабочим каталогом утилиты и удаляет только его после завершения дерева.
+/// Owns a tool's working directory and removes only it after the process tree finishes.
 pub(crate) struct ProcessWorkspace {
     path: PathBuf,
 }
@@ -50,7 +50,7 @@ impl Drop for ProcessWorkspace {
         }
         let path = self.path.clone();
         let fallback = path.clone();
-        // Завершение Win32 Job асинхронно: открытые дескрипторы могут кратковременно мешать удалению.
+        // Win32 Job termination is asynchronous: open handles may briefly block removal.
         if let Err(error) = std::thread::Builder::new().name("melcora-temp-cleanup".to_owned()).spawn(move || {
             for _ in 0..40 {
                 match std::fs::remove_dir_all(&path) {
@@ -59,9 +59,9 @@ impl Drop for ProcessWorkspace {
                     Err(_) => std::thread::sleep(std::time::Duration::from_millis(50)),
                 }
             }
-            tracing::warn!(path=%path.display(),"Рабочий каталог всё ещё занят после завершения процесса; его можно удалить очисткой temp");
+            tracing::warn!(path=%path.display(),"Working directory is still busy after process exit; it can be removed via temp cleanup");
         }) {
-            tracing::warn!(error=%error,path=%fallback.display(),"Не удалось запустить повторную очистку рабочего каталога");
+            tracing::warn!(error=%error,path=%fallback.display(),"Failed to spawn retry cleanup for working directory");
         }
     }
 }
@@ -91,7 +91,7 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         Err(std::io::Error::other(
-            "Рабочий каталог не очищен после освобождения дескриптора",
+            "Working directory was not cleaned up after handle release",
         ))
     }
 

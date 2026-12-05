@@ -11,6 +11,8 @@ assert.equal(packageAction({ ...installed, available_version: '2.0' }), 'update'
 assert.equal(packageAction({ ...installed, installed_version: null }), 'reinstall');
 assert.equal(packageAction({ ...installed, installed: false }), 'install');
 assert.equal(packageAction({ ...installed, available: false }), 'unavailable');
-assert.equal(formatPackageSize(null), 'Размер не указан');
-assert.equal(formatPackageSize(1048576), '1 МиБ');
-process.stdout.write('Инструменты: доступность платформы, неизвестная версия и размер проверены.\n');
+assert.equal(formatPackageSize(null, 'ru'), 'Размер не указан');
+assert.equal(formatPackageSize(1048576, 'ru'), '1 МиБ');
+assert.equal(formatPackageSize(null, 'en'), 'Size unavailable');
+assert.equal(formatPackageSize(1048576, 'en'), '1 MiB');
+process.stdout.write('Tool packages: platform availability, unknown version, and localized size formatting verified.\n');

@@ -1,5 +1,5 @@
-//! Кроссплатформенный поиск исполняемых файлов внешних утилит
-//! в каталоге `tools/` (рядом с программой или вверх по дереву) и в системе.
+//! Cross-platform lookup of external tool executables
+//! in `tools/` (next to the program or up the directory tree) and on the system.
 
 use crate::{MelcoraError, Result, ToolLocator};
 use std::collections::HashMap;
@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use tracing::{debug, error, info, warn};
 
-/// Самовосстанавливающийся локатор внешних бинарных инструментов Melcora.
+/// Self-healing locator for Melcora's external binary tools.
 #[derive(Debug)]
 pub struct PortableToolLocator {
     base_dir: PathBuf,
@@ -17,19 +17,17 @@ pub struct PortableToolLocator {
 }
 
 impl PortableToolLocator {
-    /// Создаёт локатор, начиная поиск от каталога текущего исполняемого файла.
+    /// Creates a locator starting the search from the current executable's directory.
     pub fn from_executable() -> Result<Self> {
         let exe_path = std::env::current_exe()?;
         let base_dir = exe_path.parent().map(Path::to_path_buf).ok_or_else(|| {
-            MelcoraError::InvalidInput(
-                "Не удалось определить каталог исполняемого файла".to_owned(),
-            )
+            MelcoraError::InvalidInput("Failed to determine executable directory".to_owned())
         })?;
 
         Ok(Self::from_base_dir(base_dir))
     }
 
-    /// Создаёт локатор с явно заданным стартовым каталогом поиска.
+    /// Creates a locator with an explicitly specified starting search directory.
     #[must_use]
     pub fn from_base_dir(base_dir: impl Into<PathBuf>) -> Self {
         Self {
@@ -40,21 +38,21 @@ impl PortableToolLocator {
         }
     }
 
-    /// Добавляет записываемый каталог установленных пакетов, имеющий приоритет.
+    /// Adds a writable directory for installed packages, taking search priority.
     #[must_use]
     pub fn with_fallback_tools_directory(mut self, directory: PathBuf) -> Self {
         self.fallback_tools = Some(directory);
         self
     }
 
-    /// Сбрасывает найденные пути после установки или обновления пакета.
+    /// Clears cached paths after a package install or update.
     pub fn invalidate_cache(&self) {
         if let Ok(mut cache) = self.cached_paths.lock() {
             cache.clear();
         }
     }
 
-    /// Возвращает найденный корневой каталог `tools/`, если он существует.
+    /// Returns the discovered `tools/` root directory, if it exists.
     pub fn tools_root(&self) -> Option<&Path> {
         self.tools_root
             .get_or_init(|| discover_tools_root(&self.base_dir))
@@ -84,14 +82,15 @@ impl PortableToolLocator {
 
         let details = match self.tools_root() {
             Some(root) => format!(
-                "не найден в {} среди кандидатов: {}",
+                "not found in {} among candidates: {}",
                 root.join(sub_dir).display(),
                 candidate_base_names.join(", ")
             ),
-            None => "каталог tools/ не найден ни рядом с приложением, ни выше по дереву".to_owned(),
+            None => "tools/ directory not found next to the application or in parent directories"
+                .to_owned(),
         };
 
-        error!(tool = tool_label, details = %details, "Бинарный инструмент не найден");
+        error!(tool = tool_label, details = %details, "Binary tool not found");
         Err(MelcoraError::BinaryNotFound {
             tool: tool_label.to_owned(),
             details,
@@ -122,7 +121,7 @@ impl PortableToolLocator {
             if let Some(in_path) = find_in_system_path(&exe_file_name(base_name)) {
                 info!(
                     path = %in_path.display(),
-                    "Используется системный инструмент из PATH"
+                    "Using system tool from PATH"
                 );
                 return Some(in_path);
             }
@@ -222,7 +221,7 @@ impl ToolLocator for PortableToolLocator {
             if is_usable_executable(&candidate) {
                 info!(
                     path = %candidate.display(),
-                    "Используется системно установленный LibreOffice"
+                    "Using system-installed LibreOffice"
                 );
                 return Ok(candidate);
             }
@@ -231,15 +230,15 @@ impl ToolLocator for PortableToolLocator {
         if let Some(in_path) = find_in_system_path(&exe_name) {
             info!(
                 path = %in_path.display(),
-                "Используется LibreOffice из системного PATH"
+                "Using LibreOffice from system PATH"
             );
             return Ok(in_path);
         }
 
-        error!("LibreOffice (soffice) не найден ни локально в tools/, ни в системных каталогах");
+        error!("LibreOffice (soffice) not found locally in tools/ or in system directories");
         Err(MelcoraError::BinaryNotFound {
             tool: "soffice".to_owned(),
-            details: "не найден в tools/libreoffice/program/ и в стандартных каталогах ОС"
+            details: "not found in tools/libreoffice/program/ or standard OS directories"
                 .to_owned(),
         })
     }
@@ -277,7 +276,7 @@ impl ToolLocator for PortableToolLocator {
     }
 }
 
-/// Формирует имя исполняемого файла с учётом расширения ОС.
+/// Formats an executable filename with the OS-specific extension.
 #[must_use]
 pub fn exe_file_name(base_name: &str) -> String {
     if cfg!(windows) {
@@ -290,26 +289,26 @@ pub fn exe_file_name(base_name: &str) -> String {
 fn discover_tools_root(base_dir: &Path) -> Option<PathBuf> {
     let direct = base_dir.join("tools");
     if direct.is_dir() {
-        debug!(path = %direct.display(), "Каталог tools/ найден рядом с программой");
+        debug!(path = %direct.display(), "Found tools/ directory next to the program");
         return Some(direct);
     }
 
     debug!(
         base_dir = %base_dir.display(),
-        "Каталог tools/ не найден рядом с программой; выполняется обход вверх по дереву"
+        "tools/ directory not found next to program; traversing parent directories"
     );
 
     let mut current = base_dir.parent();
     while let Some(dir) = current {
         let candidate = dir.join("tools");
         if candidate.is_dir() {
-            debug!(path = %candidate.display(), "Каталог tools/ найден при обходе вверх");
+            debug!(path = %candidate.display(), "Found tools/ directory while traversing up");
             return Some(candidate);
         }
         current = dir.parent();
     }
 
-    warn!("Каталог tools/ не обнаружен ни рядом с приложением, ни в родительских каталогах");
+    warn!("tools/ directory was not found next to the application or in parent directories");
     None
 }
 
@@ -341,7 +340,7 @@ fn find_in_system_path(file_name: &str) -> Option<PathBuf> {
             return match std::path::absolute(candidate) {
                 Ok(path) => Some(path),
                 Err(error) => {
-                    warn!(error=%error,"Не удалось разрешить путь инструмента из PATH");
+                    warn!(error=%error,"Failed to resolve tool path from PATH");
                     None
                 }
             };
@@ -398,7 +397,7 @@ fn system_libreoffice_candidates() -> Vec<PathBuf> {
             PathBuf::from("/usr/lib/libreoffice/program/soffice"),
             // Fedora / RHEL
             PathBuf::from("/usr/lib64/libreoffice/program/soffice"),
-            // Flatpak и Snap
+            // Flatpak and Snap
             PathBuf::from("/var/lib/flatpak/exports/bin/org.libreoffice.LibreOffice"),
             PathBuf::from("/snap/bin/libreoffice"),
         ]

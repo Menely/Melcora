@@ -1,8 +1,8 @@
 /**
- * Реестр цветовых тем оформления и акцентных пресетов Melcora.
- * Все темы спроектированы с учётом цветовой теории и APCA:
- * ощутимая иерархия холст -> панель -> заглушка -> карточка -> наведение,
- * согласованная цветовая температура текста и чистые пары под Светлый / Тёмный режимы.
+ * Registry of Melcora color themes and accent presets.
+ * All themes are designed with color theory and APCA contrast in mind:
+ * clear canvas -> panel -> stub -> card -> hover hierarchy,
+ * balanced text color temperature, and tuned Light / Dark pairs.
  */
 
 import { contrastRatio, mixColor, type ThemeModePalette } from "./colorMath";
@@ -31,7 +31,7 @@ export interface AppThemeConfig {
   recommendedAccents: string[];
 }
 
-/** Сопоставление прежних идентификаторов тем с обновлёнными палитрами для совместимости настроек. */
+/** Maps legacy theme IDs to updated palettes for settings compatibility. */
 export const LEGACY_THEME_MAP: Record<string, AppThemeId> = {
   sapphire: "tokyo",
   amethyst: "catppuccin",
@@ -44,7 +44,7 @@ export const LEGACY_THEME_MAP: Record<string, AppThemeId> = {
   slate: "flexoki",
 };
 
-/** 16 мягких пастельных акцентов по цветовому кругу без дублей (первый — коралловый в тон логотипа). */
+/** 16 soft pastel accents around the hue wheel without duplicates (first is coral matching the mark). */
 export const PASTEL_PRESETS: readonly string[] = [
   "#ff9a80", "#f4a8b8", "#dba4ec", "#b3a4f5",
   "#8fa8e8", "#80bfff", "#78d2e3", "#7cd9c4",
@@ -52,7 +52,7 @@ export const PASTEL_PRESETS: readonly string[] = [
   "#d8c5b4", "#9eb0c7", "#7e98c7", "#b0b8c9",
 ];
 
-/** 16 чистых стандартных акцентов (первый — фирменный оранжевый Melcora `#ff5126` по умолчанию). */
+/** 16 crisp standard accents (first is Melcora brand orange `#ff5126` by default). */
 export const STANDARD_PRESETS: readonly string[] = [
   "#ff5126", "#ef4444", "#ec4899", "#d946ef",
   "#8b5cf6", "#5e6ad2", "#3b82f6", "#0ea5e9",
@@ -78,9 +78,9 @@ const PAIRINGS: Record<AppThemeId, string[]> = {
 const RAW_THEMES: Omit<AppThemeConfig, "recommendedAccents">[] = [
   {
     id: "graphite",
-    name: "Графит",
-    desc: "Нейтральный архитектурный графит с выразительными объёмными карточками",
-    badge: "Стандарт",
+    name: "Graphite",
+    desc: "Neutral architectural graphite with distinct layered cards",
+    badge: "Default",
     dark: {
       canvas: "#14161b",
       panel: "#20232b",
@@ -104,8 +104,8 @@ const RAW_THEMES: Omit<AppThemeConfig, "recommendedAccents">[] = [
   },
   {
     id: "oled",
-    name: "Глубокий OLED",
-    desc: "Максимально чёрный фон с чёткими графитовыми карточками без провалов",
+    name: "Deep OLED",
+    desc: "True black canvas with crisp graphite surfaces",
     dark: {
       canvas: "#000000",
       panel: "#111318",
@@ -129,8 +129,8 @@ const RAW_THEMES: Omit<AppThemeConfig, "recommendedAccents">[] = [
   },
   {
     id: "discord",
-    name: "Эш Студия",
-    desc: "Более мягкий матовый серо-дымчатый тон с высоким комфортом чтения",
+    name: "Ash Studio",
+    desc: "Softer matte slate-ash tone tuned for comfortable reading",
     dark: {
       canvas: "#1b1d22",
       panel: "#252830",
@@ -154,8 +154,8 @@ const RAW_THEMES: Omit<AppThemeConfig, "recommendedAccents">[] = [
   },
   {
     id: "flexoki",
-    name: "Flexoki Бумага",
-    desc: "Тёплые глубокие чернила и бумага с естественной типографикой без синевы",
+    name: "Flexoki Paper",
+    desc: "Warm ink and paper surfaces with natural typography",
     dark: {
       canvas: "#121110",
       panel: "#211f1d",
@@ -179,8 +179,8 @@ const RAW_THEMES: Omit<AppThemeConfig, "recommendedAccents">[] = [
   },
   {
     id: "nord",
-    name: "Nord Арктика",
-    desc: "Арктический стальной сине-серый с прохладным контрастом панелей",
+    name: "Nord Arctic",
+    desc: "Arctic steel blue-gray with cool surface contrast",
     dark: {
       canvas: "#181e27",
       panel: "#232b38",
@@ -205,7 +205,7 @@ const RAW_THEMES: Omit<AppThemeConfig, "recommendedAccents">[] = [
   {
     id: "tokyo",
     name: "Tokyo Night",
-    desc: "Глубокий полночный синий индиго с чётко различимыми модулями",
+    desc: "Deep midnight indigo with high surface clarity",
     dark: {
       canvas: "#121524",
       panel: "#1c2238",
@@ -230,7 +230,7 @@ const RAW_THEMES: Omit<AppThemeConfig, "recommendedAccents">[] = [
   {
     id: "catppuccin",
     name: "Catppuccin",
-    desc: "Бархатная палитра Mocha / Latte с мягким фиолетовым подтоном",
+    desc: "Velvet Mocha / Latte palette with soft violet undertones",
     dark: {
       canvas: "#161524",
       panel: "#222136",
@@ -255,7 +255,7 @@ const RAW_THEMES: Omit<AppThemeConfig, "recommendedAccents">[] = [
   {
     id: "rosepine",
     name: "Rosé Pine",
-    desc: "Приглушённый лилово-сливовый бархат и тёплая кремовая заря",
+    desc: "Muted plum velvet paired with warm dawn highlights",
     dark: {
       canvas: "#161321",
       panel: "#241f35",
@@ -279,8 +279,8 @@ const RAW_THEMES: Omit<AppThemeConfig, "recommendedAccents">[] = [
   },
   {
     id: "gruvbox",
-    name: "Gruvbox Тёплый",
-    desc: "Тёплый уголь и мягкий песочно-кремовый текст для глаз",
+    name: "Gruvbox Warm",
+    desc: "Warm charcoal canvas with gentle sand-cream typography",
     dark: {
       canvas: "#1b1917",
       panel: "#282421",
@@ -305,7 +305,7 @@ const RAW_THEMES: Omit<AppThemeConfig, "recommendedAccents">[] = [
   {
     id: "everforest",
     name: "Everforest",
-    desc: "Спокойный хвойно-шалфейный с тёплым кремовым шрифтом",
+    desc: "Calm evergreen sage with warm cream typography",
     dark: {
       canvas: "#171f1d",
       panel: "#212c29",
@@ -329,8 +329,8 @@ const RAW_THEMES: Omit<AppThemeConfig, "recommendedAccents">[] = [
   },
   {
     id: "abyss",
-    name: "Морская глубина",
-    desc: "Выразительный морской петроль и чистый ледяной светлый режим",
+    name: "Abyssal Ocean",
+    desc: "Rich abyssal teal and crisp glacier light mode",
     dark: {
       canvas: "#0d1a21",
       panel: "#172b36",
@@ -354,8 +354,8 @@ const RAW_THEMES: Omit<AppThemeConfig, "recommendedAccents">[] = [
   },
   {
     id: "emerald",
-    name: "Изумруд",
-    desc: "Глубокий тёмный нефрит и нежный мятный фарфор",
+    name: "Emerald",
+    desc: "Deep dark jade and gentle mint porcelain",
     dark: {
       canvas: "#0e1c18",
       panel: "#172d26",

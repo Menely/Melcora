@@ -1,4 +1,4 @@
-//! Модели и контракт детального анализа структуры медиафайла (`ffprobe`).
+//! Models and contract for detailed media file structure analysis (`ffprobe`).
 
 use crate::error::Result;
 use async_trait::async_trait;
@@ -6,100 +6,100 @@ use serde::{Deserialize, Serialize};
 use std::path::Path;
 use tokio_util::sync::CancellationToken;
 
-/// Подробное описание видеопотока из отчёта MediaInfo.
+/// Detailed video stream description from a MediaInfo report.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub struct MediaInfoVideoStream {
-    /// Индекс потока в контейнере.
+    /// Stream index in the container.
     pub index: i32,
-    /// Короткое имя кодека.
+    /// Short codec name.
     pub codec: String,
-    /// Полное название кодека.
+    /// Full codec name.
     pub codec_long_name: String,
-    /// Разрешение кадра (например, `"1920x1080"`).
+    /// Frame resolution (e.g., `"1920x1080"`).
     pub resolution: String,
-    /// Соотношение сторон.
+    /// Display aspect ratio.
     pub aspect_ratio: String,
-    /// Частота кадров (например, `"23.98 FPS"`).
+    /// Frame rate (e.g., `"23.98 FPS"`).
     pub fps: String,
-    /// Форматированный битрейт.
+    /// Formatted bitrate.
     pub bitrate_formatted: String,
-    /// Формат пикселей.
+    /// Pixel format.
     pub pixel_format: String,
-    /// Цветовое пространство.
+    /// Color space.
     pub color_space: String,
-    /// Динамический диапазон (`"SDR"`, `"HDR10"`, `"HLG"`).
+    /// Dynamic range (`"SDR"`, `"HDR10"`, `"HLG"`).
     pub dynamic_range: String,
 }
 
-/// Подробное описание аудиопотока из отчёта MediaInfo.
+/// Detailed audio stream description from a MediaInfo report.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub struct MediaInfoAudioStream {
-    /// Индекс потока в контейнере.
+    /// Stream index in the container.
     pub index: i32,
-    /// Короткое имя кодека.
+    /// Short codec name.
     pub codec: String,
-    /// Полное название кодека.
+    /// Full codec name.
     pub codec_long_name: String,
-    /// Форматированное число каналов (например, `"5.1"` или `"Стерео"`).
+    /// Formatted channel layout (e.g., `"5.1"` or `"Stereo"`).
     pub channels_formatted: String,
-    /// Форматированная частота дискретизации (например, `"48000 Гц"`).
+    /// Formatted sample rate (e.g., `"48000 Hz"`).
     pub sample_rate_formatted: String,
-    /// Форматированный битрейт.
+    /// Formatted bitrate.
     pub bitrate_formatted: String,
-    /// Язык дорожки.
+    /// Track language.
     pub language: String,
-    /// Заголовок дорожки.
+    /// Track title.
     pub title: String,
 }
 
-/// Описание потока субтитров из отчёта MediaInfo.
+/// Subtitle stream description from a MediaInfo report.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub struct MediaInfoSubtitleStream {
-    /// Индекс потока в контейнере.
+    /// Stream index in the container.
     pub index: i32,
-    /// Имя кодека.
+    /// Codec name.
     pub codec: String,
-    /// Язык субтитров.
+    /// Subtitle language.
     pub language: String,
-    /// Название дорожки.
+    /// Track title.
     pub title: String,
 }
 
-/// Полный структурированный отчёт анализа медиафайла.
+/// Complete structured media file analysis report.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub struct MediaInfoDetails {
-    /// Полный путь к проанализированному файлу.
+    /// Full path to the analyzed file.
     pub file_path: String,
-    /// Имя файла с расширением.
+    /// File name including extension.
     pub file_name: String,
-    /// Форматированный размер файла.
+    /// Formatted file size.
     pub file_size_formatted: String,
-    /// Название формата контейнера.
+    /// Container format name.
     pub format_name: String,
-    /// Форматированная длительность.
+    /// Formatted duration.
     pub duration_formatted: String,
-    /// Форматированный общий битрейт контейнера.
+    /// Formatted overall container bitrate.
     pub overall_bitrate_formatted: String,
-    /// Список видеопотоков.
+    /// Video streams list.
     pub video_streams: Vec<MediaInfoVideoStream>,
-    /// Список аудиопотоков.
+    /// Audio streams list.
     pub audio_streams: Vec<MediaInfoAudioStream>,
-    /// Список дорожек субтитров.
+    /// Subtitle tracks list.
     pub subtitle_streams: Vec<MediaInfoSubtitleStream>,
-    /// Исходный JSON-отчёт от ffprobe в отформатированном виде.
+    /// Pretty-printed raw JSON report from ffprobe.
     pub raw_json_report: String,
-    /// Сформированный текстовый отчёт для чтения и копирования.
+    /// Formatted text report for reading and copying.
     pub formatted_text_report: String,
 }
 
-/// Контракт глубокого анализа структуры медиафайла через `ffprobe`.
+/// Contract for deep media container analysis via `ffprobe`.
 #[async_trait]
 pub trait MediaProbe: Send + Sync {
-    /// Анализирует медиафайл и возвращает подробный отчёт.
+    /// Analyzes a media file and returns a detailed report.
     async fn analyze(
         &self,
         file_path: &Path,

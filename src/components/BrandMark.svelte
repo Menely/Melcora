@@ -4,10 +4,10 @@
 
 <script lang="ts">
   /**
-   * Фирменная векторная айдентика Melcora (точные исходники из `assets/`):
-   * - `mark` — самостоятельный логотип-волна (`assets/melcora-mark.svg`, `viewBox="0 0 1036.31 731.08"`);
-   * - `wordmark` — полное написание «Melcora» (`assets/melcora-wordmark.svg`, `viewBox="0 0 3938.52 733.03"`),
-   *   где первая буква-волна фирменного цвета `#FF5126`, а буквы `elcora` адаптируются к теме через `currentColor`.
+   * Melcora brand vector identity (exact artwork from `assets/`):
+   * - `mark` — standalone wave mark (`assets/melcora-mark.svg`, `viewBox="0 0 1036.31 731.08"`);
+   * - `wordmark` — full "Melcora" wordmark (`assets/melcora-wordmark.svg`, `viewBox="0 0 3938.52 733.03"`),
+   *   where the leading wave letter uses brand color `#FF5126` and `elcora` adapts to theme via `currentColor`.
    */
 
   let {
@@ -35,18 +35,18 @@
   const sparkGradId = `${uid}-spark-grad`;
   const sheenGradId = `${uid}-sheen-grad`;
 
-  // Каскад задержек лёгкой прорисовки контура для букв `elcora`: [o, e, l, c, a, r].
+  // Staggered outline-draw delays for `elcora` letters: [o, e, l, c, a, r].
   const WORDMARK_LETTER_DELAYS_MS = [165, 65, 95, 130, 215, 190];
 
-  // Волна-прилив для кораллового импульса (гребни y=20..185, тело до y=1260, скользит влево).
+  // Leading coral wave crest (crests y=20..185, body down to y=1260, slides left).
   const CORAL_WAVE_PATH =
     "M -400,115 C -80,10 240,200 560,95 C 880,-10 1200,205 1520,90 C 1840,-15 2160,195 2480,100 C 2800,5 3120,200 3440,85 C 3760,-15 4080,205 4400,95 C 4720,-5 5040,195 5360,90 C 5680,-10 6000,200 6320,95 C 6520,30 6680,65 6800,115 L 6800,1260 L -400,1260 Z";
 
-  // Контр-волна основной заливки (другой шаг гребней y=20..190, тело до y=1280, скользит вправо).
+  // Counter-wave for the primary fill (offset crests y=20..190, body down to y=1280, slides right).
   const REVEAL_WAVE_PATH =
     "M -400,120 C -40,210 320,-5 680,105 C 1040,215 1400,-10 1760,100 C 2120,210 2480,0 2840,110 C 3200,220 3560,-10 3920,95 C 4280,205 4640,-5 5000,110 C 5360,215 5720,0 6080,105 C 6380,190 6620,60 6800,120 L 6800,1280 L -400,1280 Z";
 
-  // Плавные восходящие капли света внутри букв.
+  // Smooth rising light sparks inside the glyphs.
   const RISE_SPARKS = [
     { cx: 480, r: 68, delayMs: 160, durMs: 880, driftX: "32px" },
     { cx: 1380, r: 56, delayMs: 240, durMs: 840, driftX: "-26px" },
@@ -61,7 +61,7 @@
   const WORDMARK_MARK_PATH =
     "M329.31,487.24l-69.9,131.12c-16.4,30.76-34.84,58.82-60.23,82.01-41.45,37.85-102.25,42.47-145.03,5.73-21.33-18.32-34.2-43.15-41.37-70.62-23.67-90.78,14.9-244.6,54.28-334.98,31.25-71.73,91.42-143.67,165.82-165.92,53.03-15.86,106.98-1.09,147.94,34.82l43.76,44.1,60.83,68.52c21.82,24.58,60.28,32.36,87.41,11.73,9.6-7.3,21.9-18.72,28.81-28.41l75.03-105.23C726.7,89.94,796.89,11.21,884,1.88c67.07-7.18,126.14,32.15,146.1,95.23,12.96,40.96,12.15,81.9,7.77,125.03l-21.32,210.36-19.68,163.42c-3.42,28.37-14.5,56.09-27.76,80.19-17.66,32.1-48.88,51.11-80.79,54.48-37.75,3.99-73.57-8.94-97.79-37.89-16.75-20.03-31.26-43.1-40.85-67.58l-45.98-117.32c-5.46-13.92-21.69-33.39-39.59-29.37-23.49,5.28-44.78,24.39-62.86,40.36l-37.95,33.51c-13.31,11.75-26.48,20.63-43.55,20.17-16.49-.45-28.83-9.76-41.86-21.97l-26.15-24.53-50.51-48.22c-20.02-19.11-57.15-18.2-71.92,9.49Z";
 
-  // Отдельные векторные контуры для каждой буквы (включая 'l'), чтобы они рисовали синхронный контур.
+  // Separate vector paths per letter (including 'l') so they trace a synchronized outline.
   const WORDMARK_TEXT_PATHS = [
     "M2985.7,469.72c-16.62,188.54-191.51,292.64-372.26,254.43-128.12-27.08-216.81-135.6-222.12-266.4-3.67-90.47,31.48-176.39,102.94-234.21,97.92-79.23,238.39-89.31,348.53-28.2,99.3,55.09,152.75,162.81,142.91,274.37ZM2821.36,445.77c0-73.33-59.47-132.78-132.84-132.78s-132.84,59.45-132.84,132.78,59.47,132.78,132.84,132.78,132.84-59.45,132.84-132.78Z",
     "M1601.74,627.62c-96.15,102.36-251.79,132.9-378.55,73.89-105.56-49.14-166.55-154.93-160.3-270.33,3.33-61.51,24.57-117.92,63.59-165.64,109.84-134.32,335.77-142.87,448.83-8.64,15.62,18.54,28.33,38.73,38.25,60.2,16.51,35.72,24.63,74.74,24.81,114.09l.31,67.6-411.42.32c18.26,62.26,80.18,96.57,143.31,93.5,50.23-2.45,95.73-21.24,135.39-56.29l95.79,91.3ZM1483.06,389.53c-7.08-36.41-29.31-58.2-57.11-76.13-52.87-30.93-122.12-22.07-165.91,20.74-15.76,15.41-28.14,30.01-31.7,55.42l254.72-.02Z",
@@ -102,7 +102,7 @@
   >
     {#if showDrawLayers}
       <defs>
-        <!-- Статические обрезки вместо масок для плавного 60/120fps GPU-композитинга -->
+        <!-- Static clip paths instead of masks for smooth 60/120fps GPU compositing -->
         <clipPath id={markClipId}>
           <path d={WORDMARK_MARK_PATH} />
         </clipPath>
@@ -118,7 +118,7 @@
           <path d={WORDMARK_MARK_PATH} />
         </clipPath>
 
-        <!-- Мягкий персиково-коралловый гребень волны, переходящий в плотный #FF5126 -->
+        <!-- Soft peach-coral wave crest transitioning into solid #FF5126 -->
         <linearGradient
           id={coralTideGradId}
           gradientUnits="userSpaceOnUse"
@@ -134,14 +134,14 @@
           <stop offset="100%" stop-color="#FF5126" stop-opacity="1" />
         </linearGradient>
 
-        <!-- Свечение всплывающих капель энергии внутри букв -->
+        <!-- Glow of rising energy droplets inside the glyphs -->
         <radialGradient id={sparkGradId} cx="50%" cy="50%" r="50%">
           <stop offset="0%" stop-color="#FFE6DA" stop-opacity="0.92" />
           <stop offset="48%" stop-color="#FF784E" stop-opacity="0.6" />
           <stop offset="100%" stop-color="#FF5126" stop-opacity="0" />
         </radialGradient>
 
-        <!-- Мягкий световой градиент для восходящего блика -->
+        <!-- Soft light gradient for the rising diagonal sheen -->
         <linearGradient id={sheenGradId} x1="0" y1="1" x2="0.08" y2="0">
           <stop offset="0%" stop-color="#FFF2EB" stop-opacity="0" />
           <stop offset="28%" stop-color="#FFF2EB" stop-opacity="0.14" />
@@ -151,7 +151,7 @@
         </linearGradient>
       </defs>
 
-      <!-- Буква-волна M: коралловый прилив и финальное коралловое заполнение снизу вверх -->
+      <!-- Wave letter M: coral surge and final bottom-up coral fill -->
       <g clip-path="url(#{markClipId})">
         <g class="tide-rise coral-rise">
           <g class="tide-slide coral-slide">
@@ -165,7 +165,7 @@
         </g>
       </g>
 
-      <!-- Буквы elcora: авангардная коралловая волна + основная волна currentColor в противофазе -->
+      <!-- Letters elcora: leading coral wave + counter-phase currentColor primary wave -->
       <g clip-path="url(#{textClipId})">
         <g class="tide-rise coral-rise">
           <g class="tide-slide coral-slide">
@@ -180,7 +180,7 @@
       </g>
 
       <g clip-path="url(#{clipId})">
-        <!-- Плавные восходящие капли света -->
+        <!-- Smooth rising light droplets -->
         <g class="rise-sparks">
           {#each RISE_SPARKS as spark}
             <g
@@ -199,7 +199,7 @@
           {/each}
         </g>
 
-        <!-- Восходящий наклонный блик снизу вверх по завершении заливки -->
+        <!-- Rising diagonal sheen sweep after fill completion -->
         <g class="sheen-beam" onanimationend={() => (drawCompleted = true)}>
           <path
             d="M -300,260 L 4300,-120 L 4300,140 L -300,520 Z"
@@ -207,7 +207,7 @@
           />
         </g>
 
-        <!-- Лёгкая прорисовка контура букв на старте перед наполнением -->
+        <!-- Light initial letter outline stroke prior to wave fill -->
         <g fill="none" stroke="currentColor">
           {#each WORDMARK_TEXT_PATHS as d, idx}
             <path

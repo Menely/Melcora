@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import type { UnlistenFn } from "@tauri-apps/api/event";
+  import { getLocale, t, type TranslationKey } from "../lib/i18n/index.svelte";
   import { api } from "../lib/ipc";
   import type { ToolPackageProgress, ToolPackagesCatalog, ToolPackageStatus } from "../lib/types";
   import { formatPackageSize, packageAction } from "../lib/toolPackages";
@@ -26,10 +27,19 @@
   let missingBatchCount = $derived(
     pendingBatchItems.filter((item) => packageAction(item) === "install").length,
   );
-  const actionLabels = { unavailable: "Нет пакета", install: "Скачать", update: "Обновить", reinstall: "Переустановить" };
-  const phaseLabels = { download: "Скачивание", verify: "Проверка SHA-256", install: "Установка", complete: "Готово" };
   let progressPercent = $derived(progress && progress.total > 0
     ? Math.max(0, Math.min(100, progress.downloaded / progress.total * 100)) : undefined);
+
+  function actionLabel(item: ToolPackageStatus): string {
+    return t(`packages.action.${packageAction(item)}` as TranslationKey);
+  }
+
+  function phaseLabel(phase: string): string {
+    const key = `packages.phase.${phase}` as TranslationKey;
+    return phase === "download" || phase === "verify" || phase === "install" || phase === "complete"
+      ? t(key)
+      : t("packages.phase.install");
+  }
 
   async function refresh(clearError = true) {
     if (loading) return;
@@ -39,7 +49,7 @@
       const snapshot = await api.getToolPackages();
       if (!disposed) catalog = snapshot;
     } catch (error) {
-      if (!disposed) errorMessage = `Не удалось получить каталог инструментов: ${String(error)}`;
+      if (!disposed) errorMessage = t("packages.fetchError", { error: String(error) });
     } finally {
       if (!disposed) loading = false;
     }
@@ -53,7 +63,7 @@
     message = "";
     try {
       await api.installToolPackage(item.id);
-      if (!disposed) message = `${item.name}: установка завершена.`;
+      if (!disposed) message = t("packages.installDone", { name: item.name });
     } catch (error) {
       if (!disposed) errorMessage = `${item.name}: ${String(error)}`;
     } finally {
@@ -87,7 +97,7 @@
         }
       }
       if (!disposed && installedCount > 0 && !errorMessage) {
-        message = `Установлено или обновлено инструментов: ${installedCount}.`;
+        message = t("packages.batchDone", { count: installedCount });
       }
     } finally {
       if (!disposed) {
@@ -104,11 +114,9 @@
     cancelling = true;
     try {
       const accepted = await api.cancelToolPackage();
-      if (!disposed) message = accepted
-        ? "Отмена запрошена. Ожидаем освобождения временных файлов."
-        : "Установка уже завершена или выполняется фиксация файлов.";
+      if (!disposed) message = accepted ? t("packages.cancelRequested") : t("packages.cancelTooLate");
     } catch (error) {
-      if (!disposed) errorMessage = `Не удалось отменить установку: ${String(error)}`;
+      if (!disposed) errorMessage = t("packages.cancelError", { error: String(error) });
     } finally {
       if (!disposed) cancelling = false;
     }
@@ -116,7 +124,9 @@
 
   function reportDate(value: string): string {
     const date = new Date(value);
-    return Number.isNaN(date.getTime()) ? value : date.toLocaleString("ru-RU");
+    return Number.isNaN(date.getTime())
+      ? value
+      : date.toLocaleString(getLocale() === "en" ? "en-US" : "ru-RU");
   }
 
   onMount(() => {
@@ -125,7 +135,7 @@
     void api.onToolPackagesChanged(() => { if (!disposed) void refresh(false); }).then((stop) => {
       if (disposed) stop(); else unlistenChanged = stop;
     }).catch((error: unknown) => {
-      if (!disposed) errorMessage = `Не удалось подключить обновление каталога: ${String(error)}`;
+      if (!disposed) errorMessage = t("packages.listenCatalogError", { error: String(error) });
     });
     void api.onToolPackageProgress((event) => {
       if (disposed) return;
@@ -135,18 +145,18 @@
     }).then((stop) => {
       if (disposed) stop(); else unlisten = stop;
     }).catch((error: unknown) => {
-      if (!disposed) errorMessage = `Не удалось подключить прогресс установки: ${String(error)}`;
+      if (!disposed) errorMessage = t("packages.listenProgressError", { error: String(error) });
     });
     void refresh();
     return () => { disposed = true; unlisten?.(); unlistenChanged?.(); };
   });
 </script>
 
-<section class="tools-panel module-card" aria-label="Внешние инструменты" aria-busy={loading || Boolean(busyId)}>
+<section class="tools-panel module-card" aria-label={t("packages.aria")} aria-busy={loading || Boolean(busyId)}>
   <div class="panel-head">
     <div>
-      <h3>Движки обработки</h3>
-      <p class="description">Пакеты из GitHub Menely/Melcora. Установка без прав администратора.</p>
+      <h3>{t("packages.heading")}</h3>
+      <p class="description">{t("packages.subtitle")}</p>
     </div>
     <div class="head-actions">
       {#if pendingBatchItems.length > 0}
@@ -157,64 +167,72 @@
           onclick={installAllPending}
         >
           {missingBatchCount > 0
-            ? `Скачать недостающие (${pendingBatchItems.length})`
-            : `Обновить все (${pendingBatchItems.length})`}
+            ? t("packages.installMissing", { count: pendingBatchItems.length })
+            : t("packages.updateAll", { count: pendingBatchItems.length })}
         </button>
       {/if}
       <button type="button" class="btn" disabled={loading || Boolean(busyId)} onclick={() => refresh()}>
-        {loading ? "Проверяем…" : "Проверить обновления"}
+        {loading ? t("packages.checking") : t("packages.checkUpdates")}
       </button>
     </div>
   </div>
   {#if catalog}
     <div class="catalog-info">
-      <span>Каталог инструментов · {catalog.platform}</span>
+      <span>{t("packages.toolsDirectory", { platform: catalog.platform })}</span>
       <code>{catalog.tools_directory}</code>
-      {#if catalog.generated_at}<span>Пакеты подготовлены: {reportDate(catalog.generated_at)}</span>{/if}
+      {#if catalog.generated_at}<span>{t("packages.preparedAt", { date: reportDate(catalog.generated_at) })}</span>{/if}
     </div>
     {#if catalog.warning}<p class="notice" role="status">{catalog.warning}</p>{/if}
     <ul class="package-list">
       {#each catalog.packages as item (item.id)}
+        {@const btnLabel = actionLabel(item)}
         <li class="package-row">
           <div class="package-info">
             <div class="package-title">
               <span>{item.name}</span>
-              <span class={item.installed ? "badge installed" : "badge"}>{item.installed ? "Установлен" : "Не установлен"}</span>
+              <span class={item.installed ? "badge installed" : "badge"}>{item.installed ? t("packages.installed") : t("packages.notInstalled")}</span>
             </div>
             <p class="versions">
-              {#if item.installed}Локально: {item.installed_version ?? "версия не определена"}{/if}
-              {#if item.available}<span>Доступно: {item.available_version ?? "версия не указана"} · {formatPackageSize(item.size)}</span>
-              {:else}<span>Для этой платформы пакет пока не опубликован.</span>{/if}
+              {#if item.installed}{t("packages.localVersion", { version: item.installed_version ?? t("packages.unknownVersion") })}{/if}
+              {#if item.available}<span>{t("packages.availableVersion", { version: item.available_version ?? t("packages.versionNotSpecified"), size: formatPackageSize(item.size, getLocale()) })}</span>
+              {:else}<span>{t("packages.notPublished")}</span>{/if}
             </p>
             <code>{item.path}</code>
-            {#if item.id === "qaac"}<p class="description">AAC и ALAC через QAAC + QTfiles64 на Windows. На Linux и macOS используется FFmpeg.</p>{/if}
-            {#if item.id === "libreoffice"}<p class="description">Дополнительный пакет для преобразования офисных документов.</p>{/if}
-            {#if item.license}<span class="license">Лицензия: {item.license}</span>{/if}
+            {#if item.id === "qaac"}<p class="description">{t("packages.qaacDesc")}</p>{/if}
+            {#if item.id === "libreoffice"}<p class="description">{t("packages.libreofficeDesc")}</p>{/if}
+            {#if item.license}<span class="license">{t("packages.license", { license: item.license })}</span>{/if}
           </div>
           <button type="button" class="btn" disabled={loading || Boolean(busyId) || !item.available}
-            aria-label={`${actionLabels[packageAction(item)]}: ${item.name}`}
+            aria-label={`${btnLabel}: ${item.name}`}
             onclick={() => install(item)}>
-            {busyId === item.id ? "Устанавливается…" : actionLabels[packageAction(item)]}
+            {busyId === item.id ? t("packages.installing") : btnLabel}
           </button>
         </li>
       {/each}
     </ul>
   {:else if loading}
-    <p class="description" role="status">Получаем сведения об установленных и доступных инструментах…</p>
+    <p class="description" role="status">{t("packages.loadingCatalog")}</p>
   {/if}
   {#if busyId}
     <div class="install-progress" role="status">
       <div class="progress-head">
-        <span>{progress?.id === busyId ? phaseLabels[progress.phase] : "Установка"} · {busyId}</span>
+        <span>{progress?.id === busyId ? phaseLabel(progress.phase) : t("packages.phase.install")} · {busyId}</span>
         {#if activeId}
           <button type="button" class="btn" disabled={cancelling || progress?.phase === "install"} onclick={cancel}>
-            {cancelling ? "Отменяем…" : "Отменить"}
+            {cancelling ? t("packages.cancelling") : t("common.cancel")}
           </button>
-        {:else}<span class="description">Установка запущена в другом окне.</span>{/if}
+        {:else}<span class="description">{t("packages.otherWindow")}</span>{/if}
       </div>
       {#if progress?.id === busyId && progress.phase === "download"}
-        <progress max="100" value={progressPercent} aria-label="Прогресс скачивания"></progress>
-        <span class="description">{formatPackageSize(progress.downloaded)}{progress.total > 0 ? ` из ${formatPackageSize(progress.total)}` : ""}</span>
+        <progress max="100" value={progressPercent} aria-label={t("packages.downloadProgressAria")}></progress>
+        <span class="description">
+          {progress.total > 0
+            ? t("packages.downloadedOf", {
+                downloaded: formatPackageSize(progress.downloaded, getLocale()),
+                total: formatPackageSize(progress.total, getLocale()),
+              })
+            : formatPackageSize(progress.downloaded, getLocale())}
+        </span>
       {/if}
     </div>
   {/if}

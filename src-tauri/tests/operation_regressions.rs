@@ -1,4 +1,4 @@
-//! Проверки владения регистрациями операций.
+//! Tests for operation registration ownership.
 use melcora_lib::operations::OperationRegistry;
 #[test]
 fn completed_old_operation_does_not_remove_new_control() {

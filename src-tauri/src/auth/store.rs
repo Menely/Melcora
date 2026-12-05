@@ -1,5 +1,5 @@
-//! Хранилище пресетов авторизации (`auth_data.json` + `auth_data.key`)
-//! с сохранением нерасшифрованных шифроблобов формата `v2:` без потери данных.
+//! Authentication preset storage (`auth_data.json` + `auth_data.key`)
+//! preserving undecryptable `v2:` cipher blobs without data loss.
 
 use crate::auth::crypto;
 use crate::portable::write_atomic;
@@ -37,7 +37,7 @@ struct AuthState {
     undecryptable_passwords: HashSet<String>,
 }
 
-/// Потокобезопасный менеджер пресетов авторизации с прозрачным шифрованием паролей.
+/// Thread-safe authentication preset manager with transparent password encryption.
 pub struct AuthStore {
     auth_file_path: PathBuf,
     master_key_path: PathBuf,
@@ -54,7 +54,7 @@ impl std::fmt::Debug for AuthStore {
 }
 
 impl AuthStore {
-    /// Инициализирует хранилище из стандартных файлов `auth_data.json` и `auth_data.key`.
+    /// Initializes the store from the default `auth_data.json` and `auth_data.key` files.
     #[must_use]
     pub fn load(app_paths: &Arc<dyn AppPaths>) -> Self {
         let auth_file_path = app_paths.data_directory().join(AUTH_FILE_NAME);
@@ -62,7 +62,7 @@ impl AuthStore {
         Self::load_from_paths(auth_file_path, master_key_path)
     }
 
-    /// Инициализирует хранилище по явно указанным путям файла данных и мастер-ключа.
+    /// Initializes the store from explicit data and master key file paths.
     #[must_use]
     pub fn load_from_paths(auth_file_path: PathBuf, master_key_path: PathBuf) -> Self {
         let initial = load_auth_state(&auth_file_path, &master_key_path);
@@ -74,7 +74,7 @@ impl AuthStore {
         }
     }
 
-    /// Возвращает копию списка пресетов и индекс выбранного пресета.
+    /// Returns a snapshot of the preset list and selected preset index.
     #[must_use]
     pub fn snapshot(&self) -> (Vec<AuthPreset>, i32) {
         self.state
@@ -83,7 +83,7 @@ impl AuthStore {
             .unwrap_or_else(|_| (Vec::new(), -1))
     }
 
-    /// Возвращает пресет по текущему выбранному индексу, если он валиден и расшифрован.
+    /// Returns the preset at the currently selected index if it is valid and decrypted.
     #[must_use]
     pub fn selected_preset(&self) -> Option<AuthPreset> {
         let guard = self.state.lock().ok()?;
@@ -97,7 +97,7 @@ impl AuthStore {
         Some(preset.clone())
     }
 
-    /// Обновляет пресеты и индекс выбранного пресета в памяти.
+    /// Replaces the presets and selected index in memory.
     pub fn replace_all(&self, presets: Vec<AuthPreset>, selected_index: i32) {
         let _persistence = self.persistence.lock().unwrap_or_else(|p| p.into_inner());
         self.replace_in_memory(presets, selected_index);
@@ -109,16 +109,16 @@ impl AuthStore {
         guard.selected_index = selected_index;
     }
 
-    /// Шифрует пароли и атомарно сохраняет `auth_data.json`, не повреждая
-    /// нерасшифрованные `v2:` записи других машин/ключей.
-    /// Сериализует замену и сохранение пресетов как одну операцию.
+    /// Encrypts passwords and atomically saves `auth_data.json` without corrupting
+    /// undecryptable `v2:` entries from other machines/keys.
+    /// Serializes replacing and saving presets as a single operation.
     pub fn replace_and_save(&self, presets: Vec<AuthPreset>, selected_index: i32) -> Result<()> {
         let _persistence = self.persistence.lock().unwrap_or_else(|p| p.into_inner());
         self.replace_in_memory(presets, selected_index);
         self.save_locked()
     }
 
-    /// Шифрует и сохраняет текущие пресеты, сериализуя запись между окнами.
+    /// Encrypts and saves the current presets, serializing writes across windows.
     pub fn save(&self) -> Result<()> {
         let _persistence = self.persistence.lock().unwrap_or_else(|p| p.into_inner());
         self.save_locked()
@@ -180,7 +180,7 @@ fn load_auth_state(auth_file_path: &Path, master_key_path: &Path) -> AuthState {
     let json = match fs::read_to_string(auth_file_path) {
         Ok(txt) => txt,
         Err(err) => {
-            error!(error = %err, file = %auth_file_path.display(), "Ошибка чтения файла авторизации");
+            error!(error = %err, file = %auth_file_path.display(), "Failed to read authentication file");
             return AuthState::default();
         }
     };
@@ -188,7 +188,7 @@ fn load_auth_state(auth_file_path: &Path, master_key_path: &Path) -> AuthState {
     let mut data = match serde_json::from_str::<AuthFileData>(&json) {
         Ok(parsed) => parsed,
         Err(err) => {
-            error!(error = %err, file = %auth_file_path.display(), "Некорректный JSON файла авторизации");
+            error!(error = %err, file = %auth_file_path.display(), "Invalid JSON in authentication file");
             return AuthState::default();
         }
     };
@@ -205,7 +205,7 @@ fn load_auth_state(auth_file_path: &Path, master_key_path: &Path) -> AuthState {
                 warn!(
                     preset = %preset.name,
                     reason = %err,
-                    "Пароль пресета не расшифрован; исходный шифроблоб сохранён"
+                    "Preset password could not be decrypted; original cipher blob preserved"
                 );
             }
         }

@@ -1,4 +1,4 @@
-//! Форматирование подписей файлов, дорожек и иконок для инструмента «Экстрактор».
+//! Formatting of file captions, track labels, and icons for the Extractor tool.
 
 use crate::MediaStreamInfo;
 use std::fs;
@@ -7,7 +7,7 @@ use std::path::Path;
 const AUDIO_GLYPH: &str = "\u{E8D6}";
 const FILE_GLYPH: &str = "\u{E714}";
 
-/// Формирует подпись файла с размером (`"video.mkv (1.24 ГБ)"`).
+/// Formats a file caption with its size (`"video.mkv (1.24 GB)"`).
 #[must_use]
 pub fn build_file_caption(path: &Path) -> String {
     let file_name = path
@@ -22,7 +22,7 @@ pub fn build_file_caption(path: &Path) -> String {
     }
 }
 
-/// Возвращает глиф иконки файла по его расширению.
+/// Returns the file icon glyph based on its extension.
 #[must_use]
 pub fn resolve_file_glyph(path: &Path) -> &'static str {
     let ext = path
@@ -36,7 +36,7 @@ pub fn resolve_file_glyph(path: &Path) -> &'static str {
     }
 }
 
-/// Возвращает глиф иконки по типу потока.
+/// Returns the icon glyph for the given stream type.
 #[must_use]
 pub fn get_track_icon_glyph(track_type: &str) -> &'static str {
     match track_type {
@@ -48,16 +48,16 @@ pub fn get_track_icon_glyph(track_type: &str) -> &'static str {
     }
 }
 
-/// Форматирует человекочитаемую метку потока (`Видео #0 • H264 • 1920x1080 • "Title"`).
+/// Formats a human-readable stream label (`Video #0 • H264 • 1920x1080 • "Title"`).
 #[must_use]
 pub fn format_track_label(stream: &MediaStreamInfo) -> String {
     let mut parts = Vec::new();
     let type_name = match stream.stream_type.as_str() {
-        "video" => "Видео",
-        "audio" => "Аудио",
-        "subtitle" => "Субтитры",
-        "attachment" => "Шрифт",
-        _ => "Поток",
+        "video" => "Video",
+        "audio" => "Audio",
+        "subtitle" => "Subtitles",
+        "attachment" => "Font",
+        _ => "Stream",
     };
     parts.push(format!("{type_name} #{}", stream.index));
 
@@ -93,7 +93,7 @@ pub fn format_track_label(stream: &MediaStreamInfo) -> String {
     parts.join(" • ")
 }
 
-/// Нормализует код языка потока для правил фильтрации (`und`/пусто -> `"UND"`).
+/// Normalizes a stream language code for filter rules (`und`/empty -> `"UND"`).
 #[must_use]
 pub fn normalize_language(language: &str) -> String {
     let trimmed = language.trim();
@@ -104,10 +104,10 @@ pub fn normalize_language(language: &str) -> String {
     }
 }
 
-/// Форматирует размер файла в байтах в человекочитаемый вид (`Б`, `КБ`, `МБ`, `ГБ`, `ТБ`).
+/// Formats a file size in bytes into a human-readable string (`B`, `KB`, `MB`, `GB`, `TB`).
 #[must_use]
 pub fn format_file_size(bytes: u64) -> String {
-    const UNITS: &[&str] = &["Б", "КБ", "МБ", "ГБ", "ТБ"];
+    const UNITS: &[&str] = &["B", "KB", "MB", "GB", "TB"];
     let mut len = bytes as f64;
     let mut order = 0usize;
 
@@ -134,6 +134,6 @@ mod tests {
             filename: "Roboto-Medium.ttf".to_owned(),
             ..MediaStreamInfo::default()
         };
-        assert_eq!(format_track_label(&stream), "Шрифт #12 • Roboto-Medium.ttf");
+        assert_eq!(format_track_label(&stream), "Font #12 • Roboto-Medium.ttf");
     }
 }

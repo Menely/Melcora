@@ -8,8 +8,8 @@ export interface SlidingPillOptions {
 }
 
 /**
- * Добавляет скользящий акцентный индикатор под активную вкладку внутри контейнера
- * (`segmented` или `tabs-strip`) без лишних обёрток и искажений от CSS transform.
+ * Adds a sliding accent indicator under the active tab inside a container
+ * (`segmented` or `tabs-strip`) without extra wrappers or CSS transform distortion.
  */
 export const slidingPill: Action<HTMLElement, string | number | boolean | SlidingPillOptions> = (
   node,
@@ -54,7 +54,7 @@ export const slidingPill: Action<HTMLElement, string | number | boolean | Slidin
       ro?.observe(activeEl);
     }
 
-    // offsetLeft/offsetWidth игнорируют CSS transform (scale/fly), поэтому позиция слайдера не сбивается.
+    // offsetLeft/offsetWidth ignore CSS transform (scale/fly), keeping slider position accurate.
     let x: number;
     let width: number;
     if (activeEl.offsetParent === node) {

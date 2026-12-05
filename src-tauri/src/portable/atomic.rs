@@ -1,4 +1,4 @@
-//! Атомарная запись конфигурационных файлов.
+//! Atomic writes for configuration files.
 use super::TEMP_COUNTER;
 use crate::{MelcoraError, Result};
 use std::{
@@ -9,7 +9,7 @@ use std::{
     sync::atomic::Ordering,
 };
 use tracing::error;
-/// Атомарно записывает байты в целевой файл через временный файл и переименование.
+/// Atomically writes bytes to the target file via a temporary file and rename.
 pub fn write_atomic(target_path: &Path, content: &[u8]) -> Result<()> {
     if let Some(parent) = target_path.parent()
         && !parent.as_os_str().is_empty()
@@ -39,7 +39,7 @@ pub fn write_atomic(target_path: &Path, content: &[u8]) -> Result<()> {
         error!(
             error = %err,
             path = %target_path.display(),
-            "Не удалось атомарно записать файл"
+            "Failed to atomically write file"
         );
         return Err(MelcoraError::Io(err));
     }

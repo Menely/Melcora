@@ -3,6 +3,7 @@
   import SvgIcon from "./SvgIcon.svelte";
   import { prefersReducedMotion } from "../lib/motion";
   import { portal } from "../lib/portal";
+  import { t } from "../lib/i18n/index.svelte";
   import type { FilterRuleInput, FilterRuleMap } from "../lib/types";
 
   let {
@@ -39,11 +40,11 @@
     onResetFilters?: () => void;
   } = $props();
 
-  const PROPS: [string, string][] = [
-    ["Language", "Язык"],
-    ["Codec", "Кодек"],
-    ["Title", "Имя"],
-  ];
+  let PROPS = $derived<[string, string][]>([
+    ["Language", t("extractor.prop.Language")],
+    ["Codec", t("extractor.prop.Codec")],
+    ["Title", t("extractor.prop.Title")],
+  ]);
 
   interface ActivePopover {
     key: string;
@@ -169,13 +170,13 @@
 <div class="ext-settings-panel panel scroll-area">
   {#if activeTab === "tracks"}
     <div class="card-head">
-      <span>Настройка дорожек</span>
+      <span>{t("extractor.rightTabTracks")}</span>
       {#if selectedRules.length > 0}
         <button
           type="button"
           class="btn btn-icon reset-filters-btn"
-          title={`Сбросить фильтры (${selectedRules.length})`}
-          aria-label={`Сбросить фильтры (${selectedRules.length})`}
+          title={t("extractor.resetFilters", { count: selectedRules.length })}
+          aria-label={t("extractor.resetFilters", { count: selectedRules.length })}
           {disabled}
           onclick={onResetFilters}
         >
@@ -184,13 +185,13 @@
       {/if}
     </div>
 
-    <!-- 1. Видеопотоки -->
+    <!-- 1. Video streams -->
     <div class="stream-block">
       <div class="switch-row">
         <span class="row-ico cat-video"><SvgIcon name="Video" size={15} /></span>
         <div class="row-text">
-          <div class="row-title">Видеопотоки</div>
-          <div class="row-sub">Извлекать видеопотоки из файлов</div>
+          <div class="row-title">{t("extractor.videoStreamsTitle")}</div>
+          <div class="row-sub">{t("extractor.videoStreamsSub")}</div>
         </div>
         <label class="switch">
           <input type="checkbox" bind:checked={extractVideo} {disabled} onchange={onTypeFlagChange} />
@@ -203,13 +204,13 @@
       {/if}
     </div>
 
-    <!-- 2. Аудиодорожки -->
+    <!-- 2. Audio tracks -->
     <div class="stream-block">
       <div class="switch-row">
         <span class="row-ico cat-audio"><SvgIcon name="Audio" size={15} /></span>
         <div class="row-text">
-          <div class="row-title">Аудиодорожки</div>
-          <div class="row-sub">Извлекать звуковые дорожки</div>
+          <div class="row-title">{t("extractor.audioStreamsTitle")}</div>
+          <div class="row-sub">{t("extractor.audioStreamsSub")}</div>
         </div>
         <label class="switch">
           <input type="checkbox" bind:checked={extractAudio} {disabled} onchange={onTypeFlagChange} />
@@ -222,13 +223,13 @@
       {/if}
     </div>
 
-    <!-- 3. Субтитры -->
+    <!-- 3. Subtitles -->
     <div class="stream-block">
       <div class="switch-row">
         <span class="row-ico cat-subtitle"><SvgIcon name="Subtitle" size={15} /></span>
         <div class="row-text">
-          <div class="row-title">Субтитры</div>
-          <div class="row-sub">Извлекать встроенные субтитры</div>
+          <div class="row-title">{t("extractor.subtitlesTitle")}</div>
+          <div class="row-sub">{t("extractor.subtitlesSub")}</div>
         </div>
         <label class="switch">
           <input type="checkbox" bind:checked={extractSubtitles} {disabled} onchange={onTypeFlagChange} />
@@ -241,13 +242,13 @@
       {/if}
     </div>
 
-    <!-- 4. Вложения (шрифты) -->
+    <!-- 4. Attachments (fonts) -->
     <div class="stream-block">
       <div class="switch-row">
         <span class="row-ico cat-attachment"><SvgIcon name="Font" size={15} /></span>
         <div class="row-text">
-          <div class="row-title">Вложения (шрифты)</div>
-          <div class="row-sub">Извлекать прикреплённые шрифты и картинки</div>
+          <div class="row-title">{t("extractor.fontsTitle")}</div>
+          <div class="row-sub">{t("extractor.fontsSub")}</div>
         </div>
         <label class="switch">
           <input type="checkbox" bind:checked={extractFonts} {disabled} onchange={onTypeFlagChange} />
@@ -261,14 +262,14 @@
     </div>
   {:else}
     <div class="card-head">
-      <span>Спецнастройки</span>
+      <span>{t("extractor.rightTabSpecial")}</span>
     </div>
 
     <div class="switch-row">
       <span class="row-ico"><SvgIcon name="Package" size={15} /></span>
       <div class="row-text">
-        <div class="row-title">Упаковать потоки</div>
-        <div class="row-sub">Запаковать видео в MP4, аудио AAC в M4A</div>
+        <div class="row-title">{t("extractor.packTitle")}</div>
+        <div class="row-sub">{t("extractor.packSub")}</div>
       </div>
       <label class="switch">
         <input type="checkbox" bind:checked={packToContainers} {disabled} onchange={onOptionFlagChange} />
@@ -279,8 +280,8 @@
     <div class="switch-row">
       <span class="row-ico"><SvgIcon name="Folder" size={15} /></span>
       <div class="row-text">
-        <div class="row-title">Создать подпапки</div>
-        <div class="row-sub">Отдельная папка результатов для каждого файла</div>
+        <div class="row-title">{t("extractor.subfolderTitle")}</div>
+        <div class="row-sub">{t("extractor.subfolderSub")}</div>
       </div>
       <label class="switch">
         <input type="checkbox" bind:checked={createSubfolder} {disabled} onchange={onOptionFlagChange} />
@@ -291,8 +292,8 @@
     <div class="switch-row">
       <span class="row-ico"><SvgIcon name="FolderOpen" size={15} /></span>
       <div class="row-text">
-        <div class="row-title">Сохранять рядом с оригиналом</div>
-        <div class="row-sub">Извлекать дорожки в папку исходного файла</div>
+        <div class="row-title">{t("extractor.alongsideTitle")}</div>
+        <div class="row-sub">{t("extractor.alongsideSub")}</div>
       </div>
       <label class="switch">
         <input

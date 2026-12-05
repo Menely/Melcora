@@ -1,5 +1,5 @@
-//! Вспомогательные функции безопасного построения путей выходных файлов
-//! и усечения длинных диагностических сообщений.
+//! Helpers for safely constructing output file paths
+//! and truncating long diagnostic messages.
 
 use crate::{MelcoraError, Result};
 use chrono::Local;
@@ -8,18 +8,18 @@ use std::path::{Path, PathBuf};
 use tracing::warn;
 use uuid::Uuid;
 
-/// RAII-страж временного файла: удаляет временный файл при отмене или ошибке до фиксации результата.
+/// RAII temporary file guard: deletes the temporary file on cancellation or error before result commit.
 pub(crate) struct TempFileGuard {
     path: Option<PathBuf>,
 }
 
 impl TempFileGuard {
-    /// Создаёт страж для указанного временного пути.
+    /// Creates a guard for the specified temporary path.
     pub(crate) fn new(path: PathBuf) -> Self {
         Self { path: Some(path) }
     }
 
-    /// Снимает охрану после успешного переноса временного файла в итоговый путь.
+    /// Disarms the guard after the temporary file has been successfully moved to its final path.
     pub(crate) fn disarm(&mut self) -> Option<PathBuf> {
         self.path.take()
     }
@@ -31,13 +31,13 @@ impl Drop for TempFileGuard {
             && path.exists()
             && let Err(err) = fs::remove_file(path)
         {
-            warn!(error = %err, path = %path.display(), "Не удалось удалить временный файл");
+            warn!(error = %err, path = %path.display(), "Failed to remove temporary file");
         }
     }
 }
 
-/// Строит уникальный путь выходного файла в `output_dir`, при `overwrite == false`
-/// добавляя числовой суффикс, чтобы не перезаписать уже существующий файл.
+/// Builds a unique output file path in `output_dir`, appending a numeric suffix
+/// when `overwrite_existing == false` to avoid overwriting an existing file.
 #[must_use]
 pub fn build_output_path(
     output_dir: &Path,
@@ -48,8 +48,8 @@ pub fn build_output_path(
     build_output_path_with_suffix(output_dir, input_file, extension, "", overwrite_existing)
 }
 
-/// Строит путь выходного файла с необязательным пользовательским суффиксом к имени
-/// и защитой от перезаписи при `overwrite_existing == false`.
+/// Builds an output file path with an optional custom filename suffix
+/// and overwrite protection when `overwrite_existing == false`.
 #[must_use]
 pub fn build_output_path_with_suffix(
     output_dir: &Path,
@@ -83,7 +83,7 @@ pub fn build_output_path_with_suffix(
     output_dir.join(format!("{base_name}_{stamp}.{ext}"))
 }
 
-/// Очищает пользовательский суффикс имени файла от символов, недопустимых в путях ОС.
+/// Sanitizes a custom filename suffix by removing characters disallowed in OS paths.
 #[must_use]
 pub fn sanitize_filename_suffix(raw: &str) -> String {
     raw.trim()
@@ -94,8 +94,8 @@ pub fn sanitize_filename_suffix(raw: &str) -> String {
         .collect()
 }
 
-/// Проверяет, указывают ли два пути на один и тот же файл
-/// (учитывая регистронезависимость Windows и APFS macOS, а также симлинки).
+/// Checks whether two paths refer to the same file
+/// (accounting for Windows and macOS APFS case-insensitivity as well as symlinks).
 #[must_use]
 pub fn are_same_path(first: &Path, second: &Path) -> bool {
     if let (Ok(canon_a), Ok(canon_b)) = (fs::canonicalize(first), fs::canonicalize(second)) {
@@ -127,8 +127,8 @@ fn normalize_with_parent_canonical(path: &Path) -> PathBuf {
     abs
 }
 
-/// Гарантирует, что выходной путь не совпадает с исходным файлом;
-/// при совпадении добавляет суффикс `_converted`.
+/// Ensures the output path does not match the input file;
+/// if they match, appends a `_converted` suffix.
 #[must_use]
 pub fn ensure_not_same_as_input(input_file: &Path, output_path: PathBuf) -> PathBuf {
     if !are_same_path(input_file, &output_path) {
@@ -152,8 +152,8 @@ pub fn ensure_not_same_as_input(input_file: &Path, output_path: PathBuf) -> Path
     build_output_path(parent, &converted_input, ext, false)
 }
 
-/// Формирует путь временного файла рядом с итоговым результатом, сохраняя расширение
-/// для корректного выбора муксера внешним инструментом.
+/// Builds a temporary file path next to the final result, preserving the extension
+/// so external tools select the right muxer.
 #[must_use]
 pub fn build_temp_output_path(final_path: &Path) -> PathBuf {
     let parent = final_path
@@ -173,7 +173,7 @@ pub fn build_temp_output_path(final_path: &Path) -> PathBuf {
     parent.join(format!("{stem}.tmp-{id}.{ext}"))
 }
 
-/// Создаёт каталог назначения при отсутствии и возвращает понятную ошибку при неудаче.
+/// Creates the destination directory if missing and returns a clear error on failure.
 pub fn ensure_directory(dir: &Path) -> Result<()> {
     if dir.as_os_str().is_empty() {
         return Ok(());
@@ -181,13 +181,13 @@ pub fn ensure_directory(dir: &Path) -> Result<()> {
 
     fs::create_dir_all(dir).map_err(|err| {
         MelcoraError::InvalidInput(format!(
-            "Не удалось подготовить папку назначения «{}»: {err}",
+            "Failed to prepare destination folder '{}': {err}",
             dir.display()
         ))
     })
 }
 
-/// Приводит путь к абсолютному виду, чтобы имена файлов с ведущим `-` не трактовались как опции CLI.
+/// Converts a path to an absolute form so filenames starting with `-` are not treated as CLI options.
 #[must_use]
 pub fn ensure_rooted(path: &Path) -> String {
     std::path::absolute(path)
@@ -196,7 +196,7 @@ pub fn ensure_rooted(path: &Path) -> String {
         .into_owned()
 }
 
-/// Обрезает строку по числу символов с добавлением пометки об усечении.
+/// Truncates text to a character limit, appending a truncation notice.
 #[must_use]
 pub fn truncate_text(text: &str, max_chars: usize) -> String {
     if text.is_empty() {
@@ -204,12 +204,12 @@ pub fn truncate_text(text: &str, max_chars: usize) -> String {
     }
 
     match text.char_indices().nth(max_chars) {
-        Some((byte_idx, _)) => format!("{}… (вывод обрезан)", &text[..byte_idx]),
+        Some((byte_idx, _)) => format!("{}… (output truncated)", &text[..byte_idx]),
         None => text.to_owned(),
     }
 }
 
-/// Проверяет существование непустого обычного файла результата.
+/// Checks that the result path exists and is a non-empty regular file.
 pub fn is_nonempty_file(path: &Path) -> bool {
     fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() > 0)
 }

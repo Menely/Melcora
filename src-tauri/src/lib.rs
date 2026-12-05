@@ -1,5 +1,5 @@
-//! Настольное приложение `Melcora` на Rust и Tauri v2:
-//! переносимая оболочка, медиаинструменты, планировщики задач и IPC-команды.
+//! `Melcora` desktop application in Rust and Tauri v2:
+//! portable shell, media tools, task schedulers, and IPC commands.
 
 pub mod auth;
 pub mod commands;
@@ -75,13 +75,13 @@ pub use tools::{
 use tauri::{Manager, RunEvent};
 use tracing::{error, info};
 
-/// Возвращает текущую версию приложения `Melcora`.
+/// Returns the current `Melcora` application version.
 #[must_use]
 pub const fn app_version() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }
 
-/// Инициализирует состояние, создаёт главное окно и запускает цикл событий Tauri.
+/// Initializes application state, creates the main window, and runs the Tauri event loop.
 pub fn run() {
     let app_state = AppState::initialize();
     logging::install_tracing_bridge(&app_state.log_service);
@@ -93,7 +93,7 @@ pub fn run() {
             let handle = app.handle().clone();
             let state = app.state::<AppState>();
             state.bind_log_forwarding(handle.clone());
-            info!("Запуск оболочки Melcora (Rust + Tauri v2)");
+            info!("Starting Melcora shell (Rust + Tauri v2)");
 
             window::create_main_window(&handle, &state).map_err(|msg| {
                 error!("{msg}");
@@ -103,7 +103,7 @@ pub fn run() {
             let stats = std::sync::Arc::clone(&state.statistics);
             tauri::async_runtime::spawn_blocking(move || {
                 if let Err(err) = stats.register_session() {
-                    tracing::warn!("Не удалось зафиксировать запуск сессии в статистике: {err}");
+                    tracing::warn!("Failed to record session start in statistics: {err}");
                 }
             });
             Ok(())
@@ -152,7 +152,7 @@ pub fn run() {
     let app = match builder.build(tauri::generate_context!()) {
         Ok(instance) => instance,
         Err(err) => {
-            error!("Не удалось собрать приложение Tauri: {err}");
+            error!("Failed to build Tauri application: {err}");
             return;
         }
     };
@@ -165,7 +165,7 @@ pub fn run() {
             let elapsed = state.started_at.elapsed();
             let _ = state.statistics.add_time_in_app(elapsed);
             let _ = state.settings.save();
-            info!(secs = elapsed.as_secs(), "Завершение работы Melcora");
+            info!(secs = elapsed.as_secs(), "Shutting down Melcora");
         }
     });
 }
@@ -196,7 +196,7 @@ mod tests {
         assert!(ok.is_success);
         assert!(ok.error_message.is_none());
 
-        let err = ConversionResult::failure(job.id, "сбой", Duration::from_secs(1));
+        let err = ConversionResult::failure(job.id, "failure", Duration::from_secs(1));
         assert!(!err.is_success);
         assert!(err.output_file_path.is_none());
     }
@@ -275,7 +275,7 @@ mod tests {
             Some("137")
         );
 
-        let sep = VideoFormatGroup::separator("Аудиодорожки");
+        let sep = VideoFormatGroup::separator("Audio tracks");
         assert!(sep.is_separator);
         assert!(sep.selected_format().is_none());
     }
@@ -284,19 +284,19 @@ mod tests {
     fn subtitle_format_group_prefers_srt_then_vtt() {
         let ass = SubtitleFormat {
             language_code: "ru".to_owned(),
-            name: "Русский".to_owned(),
+            name: "Russian".to_owned(),
             ext: "ass".to_owned(),
             is_auto_generated: false,
         };
         let vtt = SubtitleFormat {
             language_code: "ru".to_owned(),
-            name: "Русский".to_owned(),
+            name: "Russian".to_owned(),
             ext: "vtt".to_owned(),
             is_auto_generated: false,
         };
         let srt = SubtitleFormat {
             language_code: "ru".to_owned(),
-            name: "Русский".to_owned(),
+            name: "Russian".to_owned(),
             ext: "SRT".to_owned(),
             is_auto_generated: false,
         };
@@ -308,7 +308,7 @@ mod tests {
     #[test]
     fn auth_preset_deserializes_from_csharp_pascal_case_fixture() {
         let json = r#"{
-          "Name": "Основной",
+          "Name": "Primary",
           "Url": "https://example.com",
           "Login": "leo",
           "Password": "v2:abc"
@@ -317,7 +317,7 @@ mod tests {
         let parsed: std::result::Result<AuthPreset, _> = serde_json::from_str(json);
         assert!(parsed.is_ok());
         if let Ok(preset) = parsed {
-            assert_eq!(preset.name, "Основной");
+            assert_eq!(preset.name, "Primary");
             assert_eq!(preset.login, "leo");
             assert_eq!(preset.password, "v2:abc");
         }

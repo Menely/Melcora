@@ -1,4 +1,5 @@
 import type { Component } from "svelte";
+import { localizeToolTitle, t } from "./i18n/index.svelte";
 import { categoryAccent } from "./icons";
 import type { AppThemeId } from "./theme/palettes";
 import type { AppSettings, BootstrapState, LogEntry, ToolDefinition } from "./types";
@@ -11,8 +12,8 @@ import LogsView from "../views/LogsView.svelte";
 import SettingsView from "../views/SettingsView.svelte";
 
 /**
- * Единый контекст рабочего пространства, передаваемый любому модулю при рендере вкладки или окна.
- * Позволяет подключать новые инструменты одной записью в реестре без правки логики маршрутизации.
+ * Shared workspace context passed to any tool view rendered inside a tab or detached window.
+ * Allows registering new tools with a single registry entry without editing routing logic.
  */
 export interface ToolWorkspaceContext {
   bootstrap: BootstrapState;
@@ -53,9 +54,8 @@ function bindToolView<TProps extends Record<string, unknown>>(
 }
 
 /**
- * Реестр готовых интерфейсов инструментов.
- * Чтобы подключить новый инструмент (например, `Transcoder`), достаточно создать его `.svelte`-экран
- * с компонентом `<ToolLogsPanel source="Transcoder" {logs} compact />` и зарегистрировать здесь.
+ * Registry of implemented tool views.
+ * To connect a new tool, add its `.svelte` view and register a factory here.
  */
 const TOOL_VIEW_REGISTRY = new Map<string, ToolViewFactory>([
   [
@@ -138,7 +138,7 @@ const TOOL_VIEW_REGISTRY = new Map<string, ToolViewFactory>([
   ],
 ]);
 
-/** Позволяет динамически подключить модуль инструмента в реестр по строковому тегу. */
+/** Dynamically register a tool view in the registry by tag name. */
 export function registerToolView<TProps extends Record<string, unknown>>(
   tag: string,
   component: Component<TProps>,
@@ -149,31 +149,18 @@ export function registerToolView<TProps extends Record<string, unknown>>(
   TOOL_VIEW_REGISTRY.set(key, bindToolView(component, buildProps));
 }
 
-/** Возвращает готовый компонент и пропсы для указанного тега или `null` для заглушки. */
+/** Resolve view component and props for the given tool tag, or `null` for stub modules. */
 export function resolveToolView(tag: string, ctx: ToolWorkspaceContext): ResolvedToolView | null {
   const factory = TOOL_VIEW_REGISTRY.get(tag.trim().toLowerCase());
   return factory ? factory(ctx) : null;
 }
 
-/** Целевые движки для ещё не подключённых модулей-заглушек. */
-export const PLANNED_TOOL_ENGINES: Record<string, string> = {
-  Transcoder: "FFmpeg (libx264, libx265, SVT-AV1, аппаратное ускорение)",
-  Muxing: "FFmpeg / mkvmerge (муксинг потоков без перекодирования)",
-  Downmix: "FFmpeg (pan / loudnorm фильтры многоканального звука)",
-  AudioTrim: "FFmpeg (точная нарезка по таймкодам с копированием или перекодированием)",
-  MetadataEditor: "FFmpeg (редактирование ID3, VorbisComments, MP4/MKV тегов)",
-  MetadataClear: "FFmpeg (удаление метаданных, обложек и вложений)",
-  Deband: "FFmpeg / ImageMagick (фильтрация градиентов и сглаживание)",
-  Resize: "ImageMagick (масштабирование, профили сглаживания, WebP/AVIF)",
-  PdfMaster: "LibreOffice + инструменты работы со страницами PDF",
+const SYSTEM_LOG_SOURCES: Record<string, { color: string }> = {
+  system: { color: "var(--text-muted)" },
+  mediainfo: { color: "var(--cat-general, #88a3cc)" },
 };
 
-const SYSTEM_LOG_SOURCES: Record<string, { label: string; color: string }> = {
-  system: { label: "Система", color: "var(--text-muted)" },
-  mediainfo: { label: "MediaInfo", color: "var(--cat-general, #88a3cc)" },
-};
-
-/** Возвращает локализованное название и цвет источника записи журнала. */
+/** Return localized display label and accent color for a log source tag. */
 export function resolveLogSourceMeta(
   source: string | undefined,
   tools: ToolDefinition[] = [],
@@ -181,16 +168,18 @@ export function resolveLogSourceMeta(
   const clean = (source ?? "").trim() || "System";
   const lower = clean.toLowerCase();
 
-  const sys = SYSTEM_LOG_SOURCES[lower];
-  if (sys) {
-    return { tag: clean, label: sys.label, color: sys.color };
+  if (lower === "system") {
+    return { tag: clean, label: t("logs.systemSource"), color: SYSTEM_LOG_SOURCES.system.color };
+  }
+  if (lower === "mediainfo") {
+    return { tag: clean, label: "MediaInfo", color: SYSTEM_LOG_SOURCES.mediainfo.color };
   }
 
   const def = tools.find((item) => item.tag.toLowerCase() === lower);
   if (def) {
     return {
       tag: def.tag,
-      label: def.title,
+      label: localizeToolTitle(def.tag, def.title),
       color: categoryAccent(def.category),
     };
   }
@@ -198,18 +187,21 @@ export function resolveLogSourceMeta(
   return { tag: clean, label: clean, color: "var(--accent-ink)" };
 }
 
-/** Формирует отсортированный список источников логов для фильтра общего журнала. */
+/** Collect deduplicated log source entries for the global log filter dropdown. */
 export function collectAvailableLogSources(
   logs: LogEntry[],
   tools: ToolDefinition[] = [],
 ): Array<{ tag: string; label: string }> {
   const seen = new Map<string, { tag: string; label: string }>();
-  seen.set("system", { tag: "System", label: "Система" });
+  seen.set("system", { tag: "System", label: t("logs.systemSource") });
 
   for (const def of tools) {
     if (def.tag === "Home" || def.tag === "GlobalLogs") continue;
     if (def.isAvailable) {
-      seen.set(def.tag.toLowerCase(), { tag: def.tag, label: def.title });
+      seen.set(def.tag.toLowerCase(), {
+        tag: def.tag,
+        label: localizeToolTitle(def.tag, def.title),
+      });
     }
   }
 

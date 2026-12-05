@@ -15,6 +15,7 @@
     subscribeSafe,
   } from "../lib/ipc";
   import { mergeSettingsDraft } from "../lib/settingsDraft";
+  import { formatBytesLocalized, t } from "../lib/i18n/index.svelte";
   import { slidingPill } from "../lib/slidingPill";
   import type {
     AppSettings,
@@ -75,26 +76,46 @@
   let activeBatchPaths: string[] = [];
   let completedJobs = $state(0);
   let currentFilePercent = $state("");
-  let currentFileTitle = $state("Ожидание");
+  let currentFileKind = $state<
+    "idle" | "scanning" | "paused" | "extracting" | "queue" | "addFiles" | "doneWithErrors" | "done" | "stopped" | "file"
+  >("idle");
+  let currentFileName = $state("");
+  let currentFileTitle = $derived.by(() => {
+    switch (currentFileKind) {
+      case "idle":
+        return t("common.idle");
+      case "scanning":
+        return t("extractor.analyzingTracks");
+      case "paused":
+        return t("common.paused");
+      case "extracting":
+        return t("extractor.extracting");
+      case "queue":
+        return t("converter.inQueueCount", { count: nodes.length });
+      case "addFiles":
+        return t("extractor.addFilesPrompt");
+      case "doneWithErrors":
+        return t("extractor.extractErrorsTitle", { count: errorCount });
+      case "done":
+        return t("extractor.extractDoneTitle");
+      case "stopped":
+        return t("extractor.stopped");
+      case "file":
+        return currentFileName || t("extractor.extracting");
+    }
+  });
   let progressPercent = $state(0);
   let statusText = $state("");
   let results = $state<ExtractionResult[]>([]);
   let copiedErrors = $state(false);
   let scanCancelled = false;
 
-  const PLAN_META: {
-    key: string;
-    label: string;
-    icon: string;
-    catClass: string;
-    targetRaw: string;
-    targetPacked: string;
-  }[] = [
-    { key: "video", label: "Видео", icon: "Video", catClass: "Video", targetRaw: "RAW", targetPacked: "MP4" },
-    { key: "audio", label: "Аудио", icon: "Audio", catClass: "Audio", targetRaw: "RAW", targetPacked: "M4A" },
-    { key: "subtitle", label: "Субтитры", icon: "Subtitle", catClass: "Image", targetRaw: "MKS", targetPacked: "MKS" },
-    { key: "attachment", label: "Вложения", icon: "Font", catClass: "Document", targetRaw: "FILE", targetPacked: "FILE" },
-  ];
+  let PLAN_META = $derived([
+    { key: "video", label: t("extractor.kind.video"), icon: "Video", catClass: "Video", targetRaw: "RAW", targetPacked: "MP4" },
+    { key: "audio", label: t("extractor.kind.audio"), icon: "Audio", catClass: "Audio", targetRaw: "RAW", targetPacked: "M4A" },
+    { key: "subtitle", label: t("extractor.kind.subtitle"), icon: "Subtitle", catClass: "Image", targetRaw: "MKS", targetPacked: "MKS" },
+    { key: "attachment", label: t("extractor.kind.attachment"), icon: "Font", catClass: "Document", targetRaw: "FILE", targetPacked: "FILE" },
+  ]);
 
   function fileNameFromPath(path: string): string {
     const slash = Math.max(path.lastIndexOf("\\"), path.lastIndexOf("/"));
@@ -104,19 +125,6 @@
   function fileDirFromPath(path: string): string {
     const slash = Math.max(path.lastIndexOf("\\"), path.lastIndexOf("/"));
     return slash > 0 ? path.slice(0, slash) : "";
-  }
-
-  function formatBytes(bytes: number): string {
-    if (!Number.isFinite(bytes) || bytes <= 0) return "0 Б";
-    const units = ["Б", "КБ", "МБ", "ГБ", "ТБ"];
-    let val = bytes;
-    let idx = 0;
-    while (val >= 1024 && idx < units.length - 1) {
-      val /= 1024;
-      idx += 1;
-    }
-    const text = val >= 10 || idx === 0 ? val.toFixed(0) : val.toFixed(2).replace(/\.?0+$/, "");
-    return `${text} ${units[idx]}`;
   }
 
   function moveArrayItem<T>(arr: T[], fromIdx: number, toIdx: number): T[] {
@@ -150,7 +158,10 @@
       const key = normalizePathKey(file.FilePath, osFamily);
       const visible = file.Children.filter((ch) => ch.IsVisible);
       const checked = visible.filter((ch) => ch.CheckState === true).length;
-      map[key] = checked > 0 ? `${checked}/${visible.length} дор.` : `${visible.length} дор.`;
+      map[key] =
+        checked > 0
+          ? t("extractor.tracksCheckedShort", { checked, total: visible.length })
+          : t("extractor.tracksShort", { count: visible.length });
     }
     return map;
   });
@@ -175,7 +186,11 @@
   );
 
   let formattedTotalSize = $derived(
-    nodes.length === 0 ? "0 Б" : totalQueueBytes > 0 ? formatBytes(totalQueueBytes) : (nodes[0]?.FileSizeStr || "—"),
+    nodes.length === 0
+      ? formatBytesLocalized(0)
+      : totalQueueBytes > 0
+        ? formatBytesLocalized(totalQueueBytes)
+        : (nodes[0]?.FileSizeStr || "—"),
   );
 
   let planCategories = $derived.by(() => {
@@ -209,19 +224,19 @@
   });
 
   let failedMessages = $derived(
-    results.filter((r) => !r.IsSuccess).map((r) => r.ErrorMessage || "Ошибка извлечения"),
+    results.filter((r) => !r.IsSuccess).map((r) => r.ErrorMessage || t("extractor.extractError")),
   );
 
   let successCount = $derived(results.filter((r) => r.IsSuccess).length);
   let errorCount = $derived(results.filter((r) => !r.IsSuccess).length);
 
   let summaryStatus = $derived.by(() => {
-    if (isScanning) return { label: "Анализ", kind: "running" as const };
-    if (isExtracting && isPaused) return { label: "Пауза", kind: "paused" as const };
-    if (isExtracting) return { label: "Извлечение", kind: "running" as const };
-    if (results.length > 0 && failedMessages.length > 0) return { label: "Ошибка", kind: "error" as const };
-    if (results.length > 0) return { label: "Готово", kind: "success" as const };
-    return { label: "Ожидание", kind: "idle" as const };
+    if (isScanning) return { label: t("extractor.analyzingBadge"), kind: "running" as const };
+    if (isExtracting && isPaused) return { label: t("common.pause"), kind: "paused" as const };
+    if (isExtracting) return { label: t("extractor.extractingBadge"), kind: "running" as const };
+    if (results.length > 0 && failedMessages.length > 0) return { label: t("common.error"), kind: "error" as const };
+    if (results.length > 0) return { label: t("common.ready"), kind: "success" as const };
+    return { label: t("common.idle"), kind: "idle" as const };
   });
 
   function buildExtractorSettings(): AppSettings {
@@ -273,7 +288,7 @@
         .saveSettings(next)
         .then(([saved]) => onSettingsChanged(saved))
         .catch((err) => {
-          statusText = `Не удалось сохранить настройки: ${String(err)}`;
+          statusText = t("converter.saveSettingsError", { error: String(err) });
           lastSavedSig = "";
         });
     }, 250);
@@ -299,10 +314,24 @@
       progressPercent = pct;
       completedJobs = Math.min(total, report.CompletedJobs);
       currentFilePercent = `${jobPct}%`;
-      currentFileTitle = isPaused ? "На паузе" : report.FileName || "Извлечение...";
+      if (isPaused) {
+        currentFileKind = "paused";
+        currentFileName = "";
+      } else if (report.FileName) {
+        currentFileKind = "file";
+        currentFileName = report.FileName;
+      } else {
+        currentFileKind = "extracting";
+        currentFileName = "";
+      }
       statusText = isPaused
-        ? `На паузе · ${completedJobs} / ${total}`
-        : `${completedJobs} / ${total} · Задание: ${jobPct}% (${report.FileName})`;
+        ? t("extractor.pausedProgress", { done: completedJobs, total })
+        : t("extractor.jobProgress", {
+            done: completedJobs,
+            total,
+            pct: jobPct,
+            file: report.FileName,
+          });
 
       let matchPath = activeJobPathsById.get(report.JobId);
       if (!matchPath && report.FileName) {
@@ -365,7 +394,7 @@
       const [saved] = await api.saveSettings(updated);
       onSettingsChanged(saved);
     } catch {
-      // сохранение флагов не блокирует интерфейс
+      // Do not block UI if flag persistence fails
     }
   }
 
@@ -373,8 +402,9 @@
     if (rawPaths.length === 0) return;
     isScanning = true;
     scanCancelled = false;
-    currentFileTitle = "Анализ потоков...";
-    statusText = "Сканирование потоков ffprobe...";
+    currentFileKind = "scanning";
+    currentFileName = "";
+    statusText = t("extractor.scanningProbe");
     try {
       const scanned = await api.scanPathsForFiles(rawPaths);
       const existing = new Set(nodes.map((n) => normalizePathKey(n.FilePath, osFamily)));
@@ -407,13 +437,14 @@
       }
       await applyFilters(null);
       statusText = scanCancelled
-        ? `Сканирование остановлено (файлов: ${nodes.length})`
-        : `Готово (файлов: ${nodes.length})`;
-      currentFileTitle = nodes.length > 0 ? `В очереди: ${nodes.length}` : "Добавьте файлы";
+        ? t("extractor.scanStopped", { count: nodes.length })
+        : t("extractor.scanDone", { count: nodes.length });
+      currentFileKind = nodes.length > 0 ? "queue" : "addFiles";
+      currentFileName = "";
     } catch (err) {
       statusText = scanCancelled
-        ? `Сканирование остановлено (файлов: ${nodes.length})`
-        : `Ошибка анализа: ${String(err)}`;
+        ? t("extractor.scanStopped", { count: nodes.length })
+        : t("extractor.analyzeError", { error: String(err) });
     } finally {
       isScanning = false;
     }
@@ -569,7 +600,8 @@
     completedJobs = 0;
     progressPercent = 0;
     currentFilePercent = "";
-    currentFileTitle = "Добавьте файлы";
+    currentFileKind = "addFiles";
+    currentFileName = "";
     statusText = "";
   }
 
@@ -616,7 +648,8 @@
     completedJobs = 0;
     progressPercent = 0;
     currentFilePercent = "0%";
-    currentFileTitle = fileNameFromPath(activeNodes[0].FilePath);
+    currentFileKind = "file";
+    currentFileName = fileNameFromPath(activeNodes[0].FilePath);
     results = [];
     statusText = `0 / ${activeJobCount}`;
 
@@ -642,8 +675,12 @@
       progressPercent = 100;
       currentFilePercent = "";
       const errCount = list.filter((r) => !r.IsSuccess).length;
-      currentFileTitle = errCount > 0 ? `Ошибок: ${errCount}` : "Извлечение завершено";
-      statusText = errCount > 0 ? `Завершено с ошибками (${errCount})` : `Готово (${list.length})`;
+      currentFileKind = errCount > 0 ? "doneWithErrors" : "done";
+      currentFileName = "";
+      statusText =
+        errCount > 0
+          ? t("extractor.extractDoneWithErrors", { count: errCount })
+          : t("extractor.extractDoneOk", { count: list.length });
 
       const updatedStatuses = { ...fileStatuses };
       list.forEach((res, idx) => {
@@ -658,8 +695,9 @@
       });
       fileStatuses = updatedStatuses;
     } catch (err) {
-      statusText = `Остановлено: ${String(err)}`;
-      currentFileTitle = "Остановлено";
+      statusText = t("extractor.stoppedError", { error: String(err) });
+      currentFileKind = "stopped";
+      currentFileName = "";
       currentFilePercent = "";
     } finally {
       isExtracting = false;
@@ -674,7 +712,7 @@
       copiedErrors = true;
       setTimeout(() => (copiedErrors = false), 1500);
     } catch {
-      // Буфер обмена может быть недоступен.
+      // Clipboard may be unavailable.
     }
   }
 
@@ -704,29 +742,29 @@
 <svelte:window onpaste={handlePaste} onkeydown={handleKeyDown} />
 
 <div class="tool-grid">
-  <!-- ===== ЛЕВАЯ КОЛОНКА (65%) ===== -->
+  <!-- ===== LEFT COLUMN (65%) ===== -->
   <section class="left-col">
     <header class="col-header">
       <div class="title-wrap">
-        <h2>Экстрактор</h2>
+        <h2>{t("extractor.title")}</h2>
       </div>
 
       <div class="header-actions">
         {#if nodes.length > 0}
           <button class="btn" disabled={isScanning || isExtracting} onclick={pickFiles}>
             <SvgIcon name="Plus" size={14} strokeWidth={2.2} />
-            <span>Файлы</span>
+            <span>{t("common.files")}</span>
           </button>
           <button class="btn" disabled={isScanning || isExtracting} onclick={pickFolder}>
             <SvgIcon name="Folder" size={14} strokeWidth={2.1} />
-            <span>Папка</span>
+            <span>{t("common.folder")}</span>
           </button>
           <button
             type="button"
             class="btn btn-icon"
             disabled={isExtracting || isScanning}
-            title="Очистить список"
-            aria-label="Очистить список файлов"
+            title={t("extractor.clearList")}
+            aria-label={t("extractor.clearListAria")}
             onclick={clearQueueState}
           >
             <SvgIcon name="Trash" size={15} strokeWidth={2.1} />
@@ -738,8 +776,8 @@
             type="button"
             class="seg-btn icon-seg-btn"
             class:active={leftPane === "tree"}
-            title="Дерево потоков"
-            aria-label="Дерево потоков"
+            title={t("extractor.tabTree")}
+            aria-label={t("extractor.tabTree")}
             onclick={() => (leftPane = "tree")}
           >
             <SvgIcon name="Tree" size={16} strokeWidth={2.2} />
@@ -748,8 +786,8 @@
             type="button"
             class="seg-btn icon-seg-btn"
             class:active={leftPane === "files"}
-            title="Список файлов"
-            aria-label="Список файлов"
+            title={t("extractor.tabFiles")}
+            aria-label={t("extractor.tabFiles")}
             onclick={() => (leftPane = "files")}
           >
             <SvgIcon name="List" size={16} strokeWidth={2.25} />
@@ -758,8 +796,8 @@
             type="button"
             class="seg-btn icon-seg-btn"
             class:active={leftPane === "logs"}
-            title="Журнал логов"
-            aria-label="Журнал логов"
+            title={t("extractor.tabLogs")}
+            aria-label={t("extractor.tabLogs")}
             onclick={() => (leftPane = "logs")}
           >
             <SvgIcon name="Logs" size={16} strokeWidth={2.25} />
@@ -776,7 +814,7 @@
               {logs}
               source="Extractor"
               compact={true}
-              emptyText="Логи извлечения потоков появятся здесь."
+              emptyText={t("extractor.logsEmpty")}
             />
           {:else if leftPane === "files"}
             <FileQueue
@@ -786,10 +824,10 @@
               bind:selectedPaths={selectedFilePaths}
               {osFamily}
               disabled={isScanning || isExtracting}
-              emptyTitle="Перетащите видеофайлы или контейнеры сюда"
-              emptyHint="Анализ потоков выполняется через ffprobe. Поддерживаются MKV, MP4, MOV, AVI, WebM и аудиоконтейнеры."
-              singleActionLabel="Извлечь из файла"
-              selectedActionLabel="Извлечь из выбранных"
+              emptyTitle={t("extractor.emptyTitle")}
+              emptyHint={t("extractor.emptyHint")}
+              singleActionLabel={t("extractor.extractSingle")}
+              selectedActionLabel={t("extractor.extractSelected")}
               onPickFiles={pickFiles}
               onPickFolder={pickFolder}
               onClearQueue={clearQueueState}
@@ -839,10 +877,10 @@
       <div class="dir-line">
         <PathProgressField
           id="extractor-target-dir"
-          ariaLabel="Папка для сохранения потоков"
+          ariaLabel={t("extractor.outDirAria")}
           bind:value={outputDirectory}
-          displayValueOverride={saveAlongsideOriginal ? "Сохранение в папку каждого оригинала" : undefined}
-          placeholder="Выберите папку для сохранения потоков..."
+          displayValueOverride={saveAlongsideOriginal ? t("extractor.alongsideOverride") : undefined}
+          placeholder={t("extractor.outDirPlaceholder")}
           disabled={isExtracting || saveAlongsideOriginal}
           active={isExtracting || isScanning}
           indeterminate={isScanning}
@@ -852,10 +890,10 @@
         <button
           class="btn"
           disabled={isExtracting || saveAlongsideOriginal}
-          title={saveAlongsideOriginal ? "Отключите «Сохранять рядом с оригиналом» во вкладке спецнастроек" : undefined}
+          title={saveAlongsideOriginal ? t("extractor.alongsideDisableHint") : undefined}
           onclick={pickOutDir}
         >
-          Обзор...
+          {t("common.browse")}
         </button>
       </div>
 
@@ -866,7 +904,7 @@
           onclick={() => openableBottomFolder && api.openPathInShell(openableBottomFolder, false)}
         >
           <SvgIcon name="Folder" size={14} />
-          <span>Открыть папку</span>
+          <span>{t("common.openFolder")}</span>
         </button>
 
         {#if isExtracting}
@@ -877,7 +915,7 @@
             onclick={togglePause}
           >
             <SvgIcon name={isPaused ? "Play" : "Pause"} size={15} strokeWidth={2.2} />
-            <span>{isPaused ? "Продолжить" : "Пауза"}</span>
+            <span>{isPaused ? t("common.resume") : t("common.pause")}</span>
           </button>
           <button
             type="button"
@@ -888,7 +926,7 @@
             }}
           >
             <SvgIcon name="Close" size={15} strokeWidth={2.2} />
-            <span>Завершить</span>
+            <span>{t("common.finish")}</span>
           </button>
         {:else if isScanning}
           <button
@@ -900,7 +938,7 @@
             }}
           >
             <SvgIcon name="Close" size={15} strokeWidth={2.2} />
-            <span>Отменить</span>
+            <span>{t("common.cancel")}</span>
           </button>
         {:else}
           <button
@@ -911,14 +949,14 @@
               isScanning}
             onclick={() => runExtraction(nodes)}
           >
-            Начать извлечение
+            {t("extractor.start")}
           </button>
         {/if}
       </div>
     </div>
   </section>
 
-  <!-- ===== ПРАВАЯ КОЛОНКА (35%) ===== -->
+  <!-- ===== RIGHT COLUMN (35%) ===== -->
   <aside class="right-col">
     <div class="cat-switcher-wrap">
       <div class="segmented cat-segmented" use:slidingPill={rightTab}>
@@ -929,7 +967,7 @@
           onclick={() => (rightTab = "tracks")}
         >
           <SvgIcon name="Tree" size={15} strokeWidth={2.15} />
-          <span>Настройка дорожек</span>
+          <span>{t("extractor.rightTabTracks")}</span>
         </button>
         <button
           type="button"
@@ -938,7 +976,7 @@
           onclick={() => (rightTab = "special")}
         >
           <SvgIcon name="Settings" size={15} strokeWidth={2.15} />
-          <span>Спецнастройки</span>
+          <span>{t("extractor.rightTabSpecial")}</span>
         </button>
       </div>
     </div>
@@ -968,9 +1006,9 @@
       {#if planCategories.length > 0}
         <div class="plan-card panel">
           <div class="plan-head">
-            <span>План извлечения</span>
+            <span>{t("extractor.planTitle")}</span>
             {#if selectedTrackCount > 0}
-              <span class="plan-sub tabular">Выбрано: {selectedTrackCount}</span>
+              <span class="plan-sub tabular">{t("extractor.planSelected", { count: selectedTrackCount })}</span>
             {/if}
           </div>
 
@@ -988,8 +1026,8 @@
                   <button
                     type="button"
                     class="plan-clear"
-                    title={`Снять выбор: ${item.label}`}
-                    aria-label={`Снять выбор категории ${item.label}`}
+                    title={t("extractor.planClearCatTitle", { label: item.label })}
+                    aria-label={t("extractor.planClearCatAria", { label: item.label })}
                     disabled={isScanning || isExtracting}
                     onclick={() => clearCategorySelection(item.key)}
                   >
@@ -1011,9 +1049,11 @@
             {#if isExtracting || isScanning}
               {currentFileTitle}
             {:else if nodes.length > 0}
-              {selectedTrackCount > 0 ? `К извлечению: ${selectedTrackCount} дор.` : "Выберите дорожки"}
+              {selectedTrackCount > 0
+                ? t("extractor.toExtract", { count: selectedTrackCount })
+                : t("extractor.selectTracks")}
             {:else}
-              Добавьте файлы
+              {t("extractor.addFilesPrompt")}
             {/if}
           </span>
         </div>
@@ -1037,7 +1077,7 @@
 
       <div class="sum-metrics">
         <div class="sum-metric">
-          <span class="sum-k">Файлы</span>
+          <span class="sum-k">{t("common.files")}</span>
           <strong class="sum-v tabular">
             {isExtracting || results.length > 0
               ? `${completedJobs} / ${activeJobCount}`
@@ -1045,15 +1085,15 @@
           </strong>
         </div>
         <div class="sum-metric">
-          <span class="sum-k">Дорожки</span>
+          <span class="sum-k">{t("extractor.tracksLabel")}</span>
           <strong class="sum-v tabular">{selectedTrackCount} / {totalTrackCount}</strong>
         </div>
         <div class="sum-metric">
-          <span class="sum-k">Размер</span>
+          <span class="sum-k">{t("common.size")}</span>
           <strong class="sum-v tabular">{formattedTotalSize}</strong>
         </div>
         <div class="sum-metric">
-          <span class="sum-k">Итог</span>
+          <span class="sum-k">{t("common.result")}</span>
           <strong class="sum-v sum-result tabular">
             <span class="ok">{successCount}</span>
             <span class="sep">/</span>
@@ -1065,15 +1105,15 @@
       {#if failedMessages.length > 0}
         <div class="sum-errors">
           <div class="sum-err-head">
-            <span>Ошибки ({failedMessages.length})</span>
+            <span>{t("converter.errorsCount", { count: failedMessages.length })}</span>
             <div class="sum-err-actions">
               <button type="button" class="sum-err-btn" onclick={copyErrors}>
                 <SvgIcon name="Copy" size={11} />
-                <span>{copiedErrors ? "Скопировано" : "Копировать"}</span>
+                <span>{copiedErrors ? t("common.copied") : t("common.copy")}</span>
               </button>
               <button type="button" class="sum-err-btn" onclick={() => (leftPane = "logs")}>
                 <SvgIcon name="Logs" size={11} />
-                <span>Логи</span>
+                <span>{t("common.logs")}</span>
               </button>
             </div>
           </div>

@@ -1,4 +1,4 @@
-//! Массовое извлечение потоков из медиаконтейнеров через `ffmpeg` и `ffprobe`.
+//! Batch stream extraction from media containers via `ffmpeg` and `ffprobe`.
 
 use crate::ffmpeg::parser::{
     StreamDescriptor, from_media_stream_infos, parse_progress, parse_streams_csv,
@@ -26,7 +26,7 @@ const EXTRACTION_TIMEOUT: Duration = Duration::from_secs(2 * 3600);
 const MAX_ERROR_TEXT_CHARS: usize = 2000;
 const MAX_PARALLEL_JOBS: usize = 2;
 
-/// Реализация [`StreamExtractor`] поверх `ffmpeg` и `ffprobe`.
+/// [`StreamExtractor`] implementation backed by `ffmpeg` and `ffprobe`.
 pub struct FfmpegStreamExtractor {
     tool_locator: Arc<dyn ToolLocator>,
     process_runner: Arc<dyn ProcessRunner>,
@@ -40,7 +40,7 @@ impl std::fmt::Debug for FfmpegStreamExtractor {
 }
 
 impl FfmpegStreamExtractor {
-    /// Создаёт новый сервис извлечения потоков.
+    /// Creates a new stream extraction service.
     #[must_use]
     pub fn new(tool_locator: Arc<dyn ToolLocator>, process_runner: Arc<dyn ProcessRunner>) -> Self {
         Self {
@@ -64,7 +64,7 @@ impl FfmpegStreamExtractor {
         if !job.input_file_path.is_file() {
             return Ok(ExtractionResult::failure(
                 job.id,
-                format!("Файл не найден: {}", job.input_file_path.display()),
+                format!("File not found: {}", job.input_file_path.display()),
             ));
         }
 
@@ -87,7 +87,7 @@ impl FfmpegStreamExtractor {
         if targets.is_empty() {
             return Ok(ExtractionResult::failure(
                 job.id,
-                "Не найдено ни одного потока, соответствующего выбранным параметрам извлечения.",
+                "No streams matched the selected extraction options.",
             ));
         }
 
@@ -126,7 +126,7 @@ impl FfmpegStreamExtractor {
             reserved_outputs.push(reservation);
         }
         info!(
-            "Извлечение дорожек из «{base_name}» (выбрано: {})",
+            "Extracting tracks from \"{base_name}\" (selected: {})",
             targets.len()
         );
 
@@ -176,14 +176,14 @@ impl FfmpegStreamExtractor {
             Ok(out) => out,
             Err(MelcoraError::Cancelled) => return Err(MelcoraError::Cancelled),
             Err(MelcoraError::Timeout { timeout_secs, .. }) => {
-                error!(file = %base_name, timeout_secs, "Превышено время извлечения потоков");
+                error!(file = %base_name, timeout_secs, "Stream extraction timed out");
                 return Ok(ExtractionResult::failure(
                     job.id,
-                    format!("Превышено время ожидания извлечения ({timeout_secs} с)."),
+                    format!("Extraction timed out after {timeout_secs} s."),
                 ));
             }
             Err(err) => {
-                error!(error = %err, file = %base_name, "Ошибка при извлечении потоков");
+                error!(error = %err, file = %base_name, "Error extracting streams");
                 return Ok(ExtractionResult::failure(job.id, err.to_string()));
             }
         };
@@ -200,11 +200,11 @@ impl FfmpegStreamExtractor {
                     error!(
                         error = %err,
                         path = %reservation.path().display(),
-                        "Не удалось сохранить извлечённый поток"
+                        "Failed to save extracted stream"
                     );
                     return Ok(ExtractionResult::failure(
                         job.id,
-                        format!("Не удалось сохранить результат: {err}"),
+                        format!("Failed to save output: {err}"),
                     ));
                 }
                 guard.disarm();
@@ -249,7 +249,7 @@ impl FfmpegStreamExtractor {
                 warn!(
                     file = %job.input_file_path.display(),
                     stderr = %res.standard_error,
-                    "ffprobe не смог прочитать потоки"
+                    "ffprobe failed to read streams"
                 );
                 Ok(Vec::new())
             }
@@ -257,12 +257,12 @@ impl FfmpegStreamExtractor {
             Err(MelcoraError::Timeout { .. }) => {
                 warn!(
                     file = %job.input_file_path.display(),
-                    "Истекло время ожидания ffprobe при чтении потоков"
+                    "ffprobe timed out while reading streams"
                 );
                 Ok(Vec::new())
             }
             Err(err) => {
-                warn!(error = %err, file = %job.input_file_path.display(), "Сбой ffprobe");
+                warn!(error = %err, file = %job.input_file_path.display(), "ffprobe failed");
                 Ok(Vec::new())
             }
         }
@@ -277,7 +277,7 @@ impl StreamExtractor for FfmpegStreamExtractor {
         on_progress: Option<ProgressCallback<ExtractionProgress>>,
         cancellation_token: CancellationToken,
     ) -> Result<Vec<ExtractionResult>> {
-        info!(count = jobs.len(), "Начало массового извлечения потоков");
+        info!(count = jobs.len(), "Starting batch stream extraction");
         if jobs.is_empty() {
             return Ok(Vec::new());
         }
@@ -285,13 +285,13 @@ impl StreamExtractor for FfmpegStreamExtractor {
         let ffmpeg_path = match self.tool_locator.ffmpeg_path() {
             Ok(path) => path,
             Err(err) => {
-                error!(error = %err, "FFmpeg не найден; прерывание извлечения");
+                error!(error = %err, "FFmpeg not found; aborting extraction");
                 return Ok(jobs
                     .into_iter()
                     .map(|job| {
                         ExtractionResult::failure(
                             job.id,
-                            "FFmpeg не найден. Проверьте наличие папки tools/ffmpeg рядом с программой.",
+                            "FFmpeg not found. Check that the tools/ffmpeg directory exists next to the application.",
                         )
                     })
                     .collect());
@@ -435,7 +435,7 @@ impl StreamExtractor for FfmpegStreamExtractor {
             }
             Err(MelcoraError::Cancelled) => Err(MelcoraError::Cancelled),
             Err(err) => {
-                warn!(error = %err, file = %file_path.display(), "Ошибка получения списка потоков");
+                warn!(error = %err, file = %file_path.display(), "Failed to retrieve stream list");
                 Ok(Vec::new())
             }
             Ok(_) => Ok(Vec::new()),
@@ -626,7 +626,7 @@ fn validate_extraction_result(
 ) -> ExtractionResult {
     if !process_result.is_success() {
         let err_text = truncate_text(&process_result.standard_error, MAX_ERROR_TEXT_CHARS);
-        error!(file = %base_name, error = %err_text, "Ошибка извлечения потоков");
+        error!(file = %base_name, error = %err_text, "Stream extraction failed");
         return ExtractionResult::failure(job_id, err_text);
     }
 
@@ -640,14 +640,14 @@ fn validate_extraction_result(
         return ExtractionResult::failure(
             job_id,
             format!(
-                "FFmpeg завершился без ошибки, но следующие файлы не созданы: {}",
+                "FFmpeg exited without error, but the following files were not created: {}",
                 missing.join(", ")
             ),
         );
     }
 
     info!(
-        "Готово: из «{base_name}» извлечено файлов: {}",
+        "Done: extracted {} file(s) from \"{base_name}\"",
         expected_outputs.len()
     );
     ExtractionResult::success(job_id)

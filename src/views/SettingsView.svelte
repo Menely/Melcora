@@ -5,6 +5,14 @@
   import SvgIcon from "../components/SvgIcon.svelte";
   import StoragePathsPanel from "../components/StoragePathsPanel.svelte";
   import ToolPackagesPanel from "../components/ToolPackagesPanel.svelte";
+  import {
+    localizeThemeDesc,
+    localizeThemeName,
+    normalizeLocale,
+    setLocale,
+    t,
+    type AppLocale,
+  } from "../lib/i18n/index.svelte";
   import { api, pickFilesDialog } from "../lib/ipc";
   import { animateList } from "../lib/motion";
   import { slidingPill } from "../lib/slidingPill";
@@ -50,19 +58,25 @@
     onSettingsSaved?: (s: AppSettings, active: boolean) => void;
   } = $props();
 
-  const MACOS_BACKDROP_OPTIONS: SelectOption[] = [
-    { value: 0, label: "Подложка (UnderWindow)" },
-    { value: 1, label: "Sidebar" },
-    { value: 2, label: "Матовое стекло (HUD)" },
-    { value: 4, label: "Popover" },
-    { value: 5, label: "Насыщенное (FullScreenUI)" },
-    { value: 6, label: "Liquid Glass (macOS 26+)" },
-    { value: 3, label: "Без эффекта" },
-  ];
+  let macosBackdropOptions = $derived<SelectOption[]>([
+    { value: 0, label: t("settings.backdropMacUnderWindow") },
+    { value: 1, label: t("settings.backdropMacSidebar") },
+    { value: 2, label: t("settings.backdropMacHud") },
+    { value: 4, label: t("settings.backdropMacPopover") },
+    { value: 5, label: t("settings.backdropMacFullScreen") },
+    { value: 6, label: t("settings.backdropMacLiquidGlass") },
+    { value: 3, label: t("settings.backdropNone") },
+  ]);
 
-  const ATMOSPHERE_OPTIONS = ["Нет", "Аврора", "Зерно", "Аврора + зерно"] as const;
+  let atmosphereOptions = $derived([
+    t("settings.atmNone"),
+    t("settings.atmAurora"),
+    t("settings.atmGrain"),
+    t("settings.atmBoth"),
+  ]);
 
   let draftAppName = $state("");
+  let language = $state<AppLocale>("ru");
   let themeIndex = $state(2);
   let backdropIndex = $state(2);
   let backdropIntensity = $state(50);
@@ -99,7 +113,7 @@
   function addCustomColor() {
     const norm = normalizeHex(pickerHex);
     if (!norm) {
-      statusMsg = "Укажите корректный HEX-цвет (например #7fc7ff)";
+      statusMsg = t("settings.invalidHex");
       return;
     }
     if (!customColors.includes(norm) && customColors.length < MAX_CUSTOM_COLORS) {
@@ -131,6 +145,7 @@
 
   $effect(() => {
     draftAppName = settings.AppName;
+    language = normalizeLocale(settings.Language);
     themeIndex = settings.SelectedThemeIndex;
     backdropIndex = settings.SelectedBackdropIndex;
     backdropIntensity = settings.BackdropIntensity ?? 50;
@@ -151,10 +166,11 @@
     }
   });
 
-  async function saveAppearanceAndName() {
+  async function saveAppearanceAndName(nextLang: AppLocale = language) {
     const next: AppSettings = {
       ...settings,
       AppName: draftAppName.trim() || "Melcora",
+      Language: nextLang,
       SelectedThemeIndex: themeIndex,
       SelectedBackdropIndex: backdropIndex,
       BackdropIntensity: backdropIntensity,
@@ -167,10 +183,16 @@
     try {
       const [saved, active] = await api.saveSettings(next);
       onSettingsSaved(saved, active);
-      statusMsg = "Настройки сохранены";
+      statusMsg = t("settings.saved");
     } catch (err) {
-      statusMsg = `Ошибка сохранения: ${String(err)}`;
+      statusMsg = t("settings.saveFailed", { error: String(err) });
     }
+  }
+
+  async function selectLanguage(nextLang: AppLocale) {
+    language = nextLang;
+    setLocale(nextLang);
+    await saveAppearanceAndName(nextLang);
   }
 
   async function toggleRememberWindowSize(checked: boolean) {
@@ -209,7 +231,7 @@
     const picked = await pickFilesDialog(
       [
         {
-          name: "Изображения (PNG, JPG, WebP, AVIF, GIF, BMP)",
+          name: t("settings.wallpaperPickerName"),
           extensions: ["png", "jpg", "jpeg", "webp", "avif", "gif", "bmp"],
         },
       ],
@@ -221,9 +243,9 @@
       const [saved] = await api.setBackdropImage(picked[0]);
       backdropImagePath = saved.BackdropImagePath ?? "";
       onSettingsSaved(saved, backdropActive);
-      statusMsg = "Фоновое изображение установлено";
+      statusMsg = t("settings.wallpaperApplied");
     } catch (err) {
-      statusMsg = `Ошибка загрузки обоев: ${String(err)}`;
+      statusMsg = t("settings.wallpaperError", { error: String(err) });
     } finally {
       isApplyingBackdropImage = false;
     }
@@ -236,9 +258,9 @@
       const saved = await api.clearBackdropImage();
       backdropImagePath = "";
       onSettingsSaved(saved, backdropActive);
-      statusMsg = "Фоновое изображение убрано";
+      statusMsg = t("settings.wallpaperCleared");
     } catch (err) {
-      statusMsg = `Ошибка удаления обоев: ${String(err)}`;
+      statusMsg = t("settings.wallpaperClearError", { error: String(err) });
     } finally {
       isApplyingBackdropImage = false;
     }
@@ -261,9 +283,9 @@
   async function handleClearTemp() {
     try {
       const count = await api.clearTempDirectory();
-      statusMsg = `Удалено временных объектов: ${count}`;
+      statusMsg = t("settings.tempCleared", { count });
     } catch (err) {
-      statusMsg = `Не удалось очистить temp: ${String(err)}`;
+      statusMsg = t("settings.tempClearError", { error: String(err) });
     }
   }
 
@@ -319,9 +341,9 @@
         presets: authPresets,
         selectedIndex: selectedPresetIdx,
       });
-      statusMsg = "Пресеты авторизации сохранены";
+      statusMsg = t("settings.authSaved");
     } catch (err) {
-      statusMsg = `Ошибка шифрования: ${String(err)}`;
+      statusMsg = t("settings.authError", { error: String(err) });
     }
   }
 </script>
@@ -329,21 +351,46 @@
 <div class="settings-scroll scroll-area">
   <div class="settings-page">
     <header class="page-head">
-      <h2>Настройки</h2>
+      <h2>{t("settings.title")}</h2>
       {#if statusMsg}
         <span class="status-badge">{statusMsg}</span>
       {/if}
     </header>
 
-    <div class="section-label">Внешний вид</div>
+    <div class="section-label">{t("settings.sectionAppearance")}</div>
     <section class="settings-card module-card">
       <div class="row-control">
         <div>
-          <div class="row-title">Режим оформления</div>
-          <div class="row-sub">Переключает светлую, тёмную или системную палитру</div>
+          <div class="row-title">{t("settings.languageTitle")}</div>
+          <div class="row-sub">{t("settings.languageSub")}</div>
+        </div>
+        <div class="segmented" use:slidingPill={language === "en" ? 1 : 0}>
+          <button
+            type="button"
+            class="seg-btn accent-active"
+            class:active={language === "ru"}
+            onclick={() => selectLanguage("ru")}
+          >
+            {t("settings.languageRu")}
+          </button>
+          <button
+            type="button"
+            class="seg-btn accent-active"
+            class:active={language === "en"}
+            onclick={() => selectLanguage("en")}
+          >
+            {t("settings.languageEn")}
+          </button>
+        </div>
+      </div>
+
+      <div class="row-control">
+        <div>
+          <div class="row-title">{t("settings.themeModeTitle")}</div>
+          <div class="row-sub">{t("settings.themeModeSub")}</div>
         </div>
         <div class="segmented" use:slidingPill={themeIndex}>
-          {#each ["Светлая", "Тёмная", "Системная"] as label, idx (idx)}
+          {#each [t("settings.themeLight"), t("settings.themeDark"), t("settings.themeSystem")] as label, idx (idx)}
             <button
               type="button"
               class="seg-btn accent-active"
@@ -358,14 +405,14 @@
 
       <div class="row-control">
         <div>
-          <div class="row-title">Эффект материала окна</div>
+          <div class="row-title">{t("settings.backdropTitle")}</div>
           <div class="row-sub">
             {#if osFamily === "windows"}
-              Acrylic, Glass Blur (прозрачное стекло DWM) или сплошной фон
+              {t("settings.backdropSubWin")}
             {:else if osFamily === "macos"}
-              Материалы NSVisualEffectView, Liquid Glass (macOS 26+) или сплошной фон
+              {t("settings.backdropSubMac")}
             {:else}
-              Сплошной фон или прозрачный буфер для размытия композитором (KDE/Hyprland/Picom)
+              {t("settings.backdropSubLinux")}
             {/if}
           </div>
         </div>
@@ -394,13 +441,13 @@
               class:active={winBackdropSlot === 3}
               onclick={() => previewAppearance(themeIndex, 3)}
             >
-              Без эффекта
+              {t("settings.backdropNone")}
             </button>
           </div>
         {:else if osFamily === "macos"}
           <CustomSelect
-            ariaLabel="Материал окна macOS"
-            options={MACOS_BACKDROP_OPTIONS}
+            ariaLabel={t("settings.backdropMacAria")}
+            options={macosBackdropOptions}
             value={backdropIndex}
             width="224px"
             onchange={(nextVal) => previewAppearance(themeIndex, nextVal)}
@@ -413,7 +460,7 @@
               class:active={backdropIndex === 2}
               onclick={() => previewAppearance(themeIndex, 2)}
             >
-              Прозрачный буфер
+              {t("settings.backdropLinuxTransparent")}
             </button>
             <button
               type="button"
@@ -421,7 +468,7 @@
               class:active={backdropIndex !== 2}
               onclick={() => previewAppearance(themeIndex, 3)}
             >
-              Сплошной фон
+              {t("settings.backdropLinuxSolid")}
             </button>
           </div>
         {/if}
@@ -430,8 +477,8 @@
       {#if hasActiveWindowMaterial}
         <div class="row-control">
           <div>
-            <label class="row-title" for="backdrop-intensity-range">Интенсивность эффекта</label>
-            <div class="row-sub">Плотность тонирования поверх прозрачности, Blur или Acrylic</div>
+            <label class="row-title" for="backdrop-intensity-range">{t("settings.backdropIntensityTitle")}</label>
+            <div class="row-sub">{t("settings.backdropIntensitySub")}</div>
           </div>
           <div class="intensity-control">
             <input
@@ -455,13 +502,13 @@
 
       <div class="row-control">
         <div>
-          <div class="row-title">Атмосфера фона</div>
+          <div class="row-title">{t("settings.atmosphereTitle")}</div>
           <div class="row-sub">
-            Свечение «Аврора» и тактильная микротекстура зерна (работают на Windows, Linux и macOS)
+            {t("settings.atmosphereSub")}
           </div>
         </div>
         <div class="segmented" use:slidingPill={backdropAtmosphere}>
-          {#each ATMOSPHERE_OPTIONS as label, idx (idx)}
+          {#each atmosphereOptions as label, idx (idx)}
             <button
               type="button"
               class="seg-btn accent-active"
@@ -476,12 +523,12 @@
 
       <div class="row-control">
         <div class="min-w-0">
-          <div class="row-title">Пользовательские обои</div>
+          <div class="row-title">{t("settings.wallpaperTitle")}</div>
           <div class="row-sub">
             {#if backdropImagePath.trim()}
-              Активно портативное изображение ({backdropImagePath}) — работает на всех ОС
+              {t("settings.wallpaperActive", { path: backdropImagePath })}
             {:else}
-              Размытое фоновое изображение внутри окна (PNG, JPG, WebP, AVIF, GIF, BMP до 25 МБ)
+              {t("settings.wallpaperSub")}
             {/if}
           </div>
         </div>
@@ -492,7 +539,7 @@
             disabled={isApplyingBackdropImage}
             onclick={handleChooseBackdropImage}
           >
-            {backdropImagePath.trim() ? "Заменить обои..." : "Выбрать изображение..."}
+            {backdropImagePath.trim() ? t("settings.wallpaperReplace") : t("settings.wallpaperPick")}
           </button>
           {#if backdropImagePath.trim()}
             <button
@@ -501,7 +548,7 @@
               disabled={isApplyingBackdropImage}
               onclick={handleClearBackdropImage}
             >
-              Убрать
+              {t("common.remove")}
             </button>
           {/if}
         </div>
@@ -510,8 +557,8 @@
       {#if backdropImagePath.trim()}
         <div class="row-control">
           <div>
-            <label class="row-title" for="backdrop-img-blur-range">Размытие обоев</label>
-            <div class="row-sub">Радиус мягкого размытия фоновой картинки (0 — чёткое изображение)</div>
+            <label class="row-title" for="backdrop-img-blur-range">{t("settings.wallpaperBlurTitle")}</label>
+            <div class="row-sub">{t("settings.wallpaperBlurSub")}</div>
           </div>
           <div class="intensity-control">
             <input
@@ -539,8 +586,8 @@
 
         <div class="row-control">
           <div>
-            <label class="row-title" for="backdrop-img-opacity-range">Прозрачность обоев</label>
-            <div class="row-sub">Видимость пользовательского изображения под панелями интерфейса</div>
+            <label class="row-title" for="backdrop-img-opacity-range">{t("settings.wallpaperOpacityTitle")}</label>
+            <div class="row-sub">{t("settings.wallpaperOpacitySub")}</div>
           </div>
           <div class="intensity-control">
             <input
@@ -569,21 +616,14 @@
 
       {#if osFamily !== "windows" && osFamily !== "macos" && backdropIndex === 2}
         <div class="backdrop-note">
-          {#if backdropActive}
-            Прозрачный буфер WebKitGTK активен. Само размытие (аналог Acrylic) выполняется композитором:
-            в KDE Plasma через правило окна «Размытие позади» для <code>melcora</code>, в Hyprland через
-            <code>blur</code> или в GNOME с расширением Blur My Shell.
-          {:else}
-            Для активации прозрачного буфера WebKitGTK требуется перезапуск приложения. После перезапуска
-            размытие фона (аналог Acrylic) обеспечит композитор (KDE KWin, Hyprland, SwayFX или GNOME Blur My Shell).
-          {/if}
+          {backdropActive ? t("settings.linuxBlurActiveNote") : t("settings.linuxBlurRestartNote")}
         </div>
       {/if}
 
       <div class="row-control">
         <div>
-          <label class="row-title" for="settings-remember-window">Сохранять размер и положение окна</label>
-          <div class="row-sub">Если выключено, программа всегда открывается в размере по умолчанию (1200×805)</div>
+          <label class="row-title" for="settings-remember-window">{t("settings.rememberWindowTitle")}</label>
+          <div class="row-sub">{t("settings.rememberWindowSub")}</div>
         </div>
         <label class="switch">
           <input
@@ -598,8 +638,8 @@
 
       <div class="row-control">
         <div>
-          <label class="row-title" for="settings-app-name">Название программы</label>
-          <div class="row-sub">Выводится в заголовке окна и на главной странице</div>
+          <label class="row-title" for="settings-app-name">{t("settings.appNameTitle")}</label>
+          <div class="row-sub">{t("settings.appNameSub")}</div>
         </div>
         <div class="inline-form">
           <input
@@ -608,7 +648,7 @@
             bind:value={draftAppName}
             placeholder="Melcora"
           />
-          <button type="button" class="btn btn-primary" onclick={saveAppearanceAndName}>Применить</button>
+          <button type="button" class="btn btn-primary" onclick={() => saveAppearanceAndName()}>{t("common.apply")}</button>
         </div>
       </div>
     </section>
@@ -618,8 +658,8 @@
         <div class="theme-title-group">
           <span class="theme-head-icon"><SvgIcon name="Palette" size={20} /></span>
           <div>
-            <div class="row-title">Цветовая тема приложения</div>
-            <div class="row-sub">{activeThemeConfig.desc}</div>
+            <div class="row-title">{t("settings.colorThemeTitle")}</div>
+            <div class="row-sub">{localizeThemeDesc(activeThemeConfig.id, activeThemeConfig.desc)}</div>
           </div>
         </div>
         <div class="theme-head-actions">
@@ -627,28 +667,30 @@
             <button
               type="button"
               class="btn btn-icon"
-              title="Сбросить тему по умолчанию"
-              aria-label="Сбросить цветовую тему к стандартной"
+              title={t("settings.resetThemeTitle")}
+              aria-label={t("settings.resetThemeAria")}
               onclick={() => chooseAppTheme(DEFAULT_APP_THEME)}
             >
               <SvgIcon name="Reset" size={16} strokeWidth={2.25} />
             </button>
           {/if}
-          <span class="active-theme-tag">{activeThemeConfig.name}</span>
+          <span class="active-theme-tag">{localizeThemeName(activeThemeConfig.id, activeThemeConfig.name)}</span>
         </div>
       </div>
 
-      <div class="app-themes-grid" role="group" aria-label="Цветовые темы приложения">
+      <div class="app-themes-grid" role="group" aria-label={t("settings.themesGridAria")}>
         {#each APP_THEME_LIST as theme (theme.id)}
           {@const preview = isLightMode ? theme.light : theme.dark}
           {@const previewAccent = theme.recommendedAccents[0] ?? DEFAULT_ACCENT_COLOR}
           {@const previewRoles = buildThemeSurfaceRoles(preview, previewAccent, isLightMode, theme.id === "oled")}
+          {@const themeName = localizeThemeName(theme.id, theme.name)}
+          {@const themeDesc = localizeThemeDesc(theme.id, theme.desc)}
           <button
             type="button"
             class="theme-tile"
             class:active={appThemeId === theme.id}
-            title={`${theme.name} — ${theme.desc}`}
-            aria-label={theme.name}
+            title={`${themeName} — ${themeDesc}`}
+            aria-label={themeName}
             aria-pressed={appThemeId === theme.id}
             onclick={() => chooseAppTheme(theme.id)}
           >
@@ -661,11 +703,11 @@
                 class="theme-preview-card"
                 style="background: {previewRoles.cardBg}; color: {previewRoles.primary};"
               >
-                <span class="theme-preview-aa">Аа</span>
+                <span class="theme-preview-aa">{t("settings.themePreviewSample")}</span>
                 <span class="theme-preview-bar" style="background: {previewAccent};"></span>
               </span>
             </span>
-            <span class="theme-tile-name">{theme.name}</span>
+            <span class="theme-tile-name">{themeName}</span>
           </button>
         {/each}
       </div>
@@ -674,16 +716,16 @@
     <section class="settings-card module-card">
       <div class="theme-block-head">
         <div>
-          <div class="row-title">Акцентный цвет</div>
-          <div class="row-sub">Меткой обозначены оттенки, подходящие к выбранной теме</div>
+          <div class="row-title">{t("settings.accentTitle")}</div>
+          <div class="row-sub">{t("settings.accentSub")}</div>
         </div>
         <div class="theme-head-actions">
           {#if accentColor.toLowerCase() !== DEFAULT_ACCENT_COLOR}
             <button
               type="button"
               class="btn btn-icon"
-              title="Сбросить акцентный цвет"
-              aria-label="Сбросить акцентный цвет по умолчанию"
+              title={t("settings.resetAccentTitle")}
+              aria-label={t("settings.resetAccentAria")}
               onclick={() => onSelectAccentColor(DEFAULT_ACCENT_COLOR)}
             >
               <SvgIcon name="Reset" size={16} strokeWidth={2.25} />
@@ -695,8 +737,8 @@
 
       <div class="accent-columns-grid">
         {#each [
-          { title: "Пастельные", presets: PASTEL_PRESETS },
-          { title: "Стандартные", presets: STANDARD_PRESETS },
+          { title: t("settings.pastelAccents"), presets: PASTEL_PRESETS },
+          { title: t("settings.standardAccents"), presets: STANDARD_PRESETS },
         ] as col (col.title)}
           <div class="accent-col-card">
             <div class="accent-col-head">
@@ -711,8 +753,8 @@
                   class="swatch-btn"
                   class:active={isActive}
                   style="background: {hex};"
-                  title={isRec ? `${hex} (рекомендован для темы)` : hex}
-                  aria-label={`Выбрать цвет ${hex}`}
+                  title={isRec ? t("settings.accentRecommended", { hex }) : hex}
+                  aria-label={t("settings.pickColorAria", { hex })}
                   aria-pressed={isActive}
                   onclick={() => onSelectAccentColor(hex)}
                 >
@@ -727,7 +769,7 @@
 
         <div class="accent-col-card">
           <div class="accent-col-head">
-            <span class="accent-col-title">Мои цвета</span>
+            <span class="accent-col-title">{t("settings.customColors")}</span>
             <span class="accent-col-count tabular">{customColors.length}/{MAX_CUSTOM_COLORS}</span>
           </div>
           <div class="swatch-grid">
@@ -740,15 +782,15 @@
                   class:active={isActive}
                   style="background: {hex};"
                   title={hex}
-                  aria-label={`Выбрать свой цвет ${hex}`}
+                  aria-label={t("settings.pickCustomColorAria", { hex })}
                   aria-pressed={isActive}
                   onclick={() => onSelectAccentColor(hex)}
                 ></button>
                 <button
                   type="button"
                   class="swatch-remove"
-                  title={`Удалить цвет ${hex}`}
-                  aria-label={`Удалить цвет ${hex}`}
+                  title={t("settings.deleteColorTitle", { hex })}
+                  aria-label={t("settings.deleteCustomColorAria", { hex })}
                   onclick={() => removeCustomColor(idx)}
                 >
                   <SvgIcon name="Close" size={9} />
@@ -760,8 +802,8 @@
               <button
                 type="button"
                 class="swatch-btn swatch-add"
-                title="Добавить свой цвет"
-                aria-label="Добавить свой акцентный цвет"
+                title={t("settings.addCustomColorTitle")}
+                aria-label={t("settings.addCustomColorAria")}
                 aria-expanded={showCustomPicker}
                 onclick={() => {
                   pickerHex = accentColor;
@@ -792,12 +834,12 @@
           <input
             type="color"
             class="color-native"
-            aria-label="Палитра выбора цвета"
+            aria-label={t("settings.colorPickerAria")}
             bind:value={pickerHex}
           />
           <input
             class="field mono hex-input"
-            aria-label="HEX-код цвета"
+            aria-label={t("settings.colorHexAria")}
             bind:value={pickerHex}
             placeholder="#ff5126"
             onkeydown={(e) => {
@@ -805,19 +847,19 @@
               if (e.key === "Escape") showCustomPicker = false;
             }}
           />
-          <button type="button" class="btn btn-primary" onclick={addCustomColor}>Добавить</button>
-          <button type="button" class="btn" onclick={() => (showCustomPicker = false)}>Отмена</button>
+          <button type="button" class="btn btn-primary" onclick={addCustomColor}>{t("common.add")}</button>
+          <button type="button" class="btn" onclick={() => (showCustomPicker = false)}>{t("common.cancel")}</button>
         </div>
       {/if}
     </section>
 
-    <div class="section-label">Портативность и хранение</div>
+    <div class="section-label">{t("settings.sectionStorage")}</div>
     <StoragePathsPanel {storage} onClearTemp={handleClearTemp} />
 
-    <div class="section-label">Внешние инструменты</div>
+    <div class="section-label">{t("settings.sectionTools")}</div>
     <ToolPackagesPanel />
 
-    <div class="section-label">Учётные пресеты (AES-256-GCM)</div>
+    <div class="section-label">{t("settings.sectionAuth")}</div>
     <section class="settings-card module-card">
       {#if authPresets.length > 0}
         <div class="presets-list" use:animateList={{ duration: 230 }}>
@@ -836,7 +878,7 @@
                 <span class="preset-name">{preset.Name}</span>
                 <span class="preset-meta">{preset.Url} • {preset.Login}</span>
               </label>
-              <button class="btn btn-danger" onclick={() => removePreset(idx)}>Удалить</button>
+              <button class="btn btn-danger" onclick={() => removePreset(idx)}>{t("common.delete")}</button>
             </div>
           {/each}
         </div>
@@ -844,16 +886,16 @@
 
       {#if deletedBackup}
         <div class="undo-bar" role="status">
-          <span>Пресет «{deletedBackup.preset.Name}» удалён.</span>
+          <span>{t("settings.authDeletedNotice", { name: deletedBackup.preset.Name })}</span>
           <div class="undo-actions">
-            <button type="button" class="btn" onclick={undoRemovePreset}>Отменить</button>
+            <button type="button" class="btn" onclick={undoRemovePreset}>{t("settings.authUndo")}</button>
             <button
               type="button"
               class="btn"
-              aria-label="Скрыть уведомление об удалении"
+              aria-label={t("settings.authHideNoticeAria")}
               onclick={() => (deletedBackup = null)}
             >
-              Скрыть
+              {t("settings.authHide")}
             </button>
           </div>
         </div>
@@ -863,27 +905,27 @@
         <input
           class="field"
           bind:value={newName}
-          placeholder="Название"
-          aria-label="Название учётного пресета"
+          placeholder={t("settings.authNamePlaceholder")}
+          aria-label={t("settings.authNameAria")}
         />
         <input
           class="field"
           bind:value={newUrl}
-          placeholder="URL / домен"
-          aria-label="URL или домен учётного пресета"
+          placeholder={t("settings.authUrlPlaceholder")}
+          aria-label={t("settings.authUrlAria")}
         />
         <input
           class="field"
           bind:value={newLogin}
-          placeholder="Логин"
-          aria-label="Логин учётного пресета"
+          placeholder={t("settings.authLoginPlaceholder")}
+          aria-label={t("settings.authLoginAria")}
         />
         <input
           class="field"
           type="password"
           bind:value={newPassword}
-          placeholder="Пароль"
-          aria-label="Пароль учётного пресета"
+          placeholder={t("settings.authPasswordPlaceholder")}
+          aria-label={t("settings.authPasswordAria")}
         />
         <button
           type="button"
@@ -891,12 +933,12 @@
           disabled={!newName.trim() || !newUrl.trim()}
           onclick={addPreset}
         >
-          Добавить
+          {t("common.add")}
         </button>
       </div>
     </section>
 
-    <div class="section-label">О программе</div>
+    <div class="section-label">{t("settings.sectionAbout")}</div>
     <section class="settings-card module-card">
       <div class="row-control">
         <div class="about-brand-col">
@@ -904,7 +946,7 @@
             <BrandMark variant="wordmark" height={20} label="Melcora" />
             <span class="about-version tabular">v{appVersion}</span>
           </div>
-          <div class="row-sub">Rust + Tauri v2 + Svelte 5 • Портативная редакция</div>
+          <div class="row-sub">{t("settings.aboutSub")}</div>
         </div>
         <span class="license-pill">GNU GPLv3 (GPL-3.0-only)</span>
       </div>
@@ -1004,12 +1046,6 @@
     background: var(--surface-input);
     border: 1px solid var(--border-subtle);
     color: var(--text-secondary);
-  }
-
-  .backdrop-note code {
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-    font-size: 11px;
-    color: var(--text-primary);
   }
 
   .intensity-control {

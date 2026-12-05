@@ -1,13 +1,13 @@
-//! Кроссплатформенное открытие каталогов и выделение файлов в системном файловом менеджере.
+//! Cross-platform directory opening and file selection in the system file manager.
 
 use std::path::Path;
 use std::process::Command;
 use tracing::{error, warn};
 
-/// Открывает каталог или файл в системном файловом менеджере по умолчанию.
+/// Opens a directory or file in the default system file manager.
 pub fn open_directory(path: &Path) -> bool {
     if path.as_os_str().is_empty() {
-        warn!("Попытка открыть пустой путь в файловом менеджере");
+        warn!("Attempted to open an empty path in file manager");
         return false;
     }
 
@@ -26,17 +26,17 @@ pub fn open_directory(path: &Path) -> bool {
             error!(
                 error = %err,
                 path = %path.display(),
-                "Не удалось открыть каталог в системном файловом менеджере"
+                "Failed to open directory in system file manager"
             );
             false
         }
     }
 }
 
-/// Открывает системный файловый менеджер и выделяет указанный файл.
+/// Opens the system file manager and selects the specified file.
 pub fn open_file_location(file_path: &Path) -> bool {
     if file_path.as_os_str().is_empty() {
-        warn!("Попытка выделить пустой путь к файлу");
+        warn!("Attempted to reveal an empty file path");
         return false;
     }
 
@@ -81,7 +81,7 @@ pub fn open_file_location(file_path: &Path) -> bool {
                 warn!(
                     error = %err,
                     path = %dir.display(),
-                    "Не удалось открыть каталог через xdg-open"
+                    "Failed to open directory via xdg-open"
                 );
             }
         });
@@ -94,7 +94,7 @@ pub fn open_file_location(file_path: &Path) -> bool {
             warn!(
                 error = %err,
                 path = %file_path.display(),
-                "Не удалось открыть расположение файла в проводнике"
+                "Failed to open file location in file manager"
             );
             false
         }

@@ -1,4 +1,4 @@
-//! Проверки окружения внешних процессов и владения временными каталогами.
+//! Tests for external process environments and temporary directory ownership.
 use melcora_lib::{ProcessRequest, ProcessRunner, SystemProcessRunner};
 use tokio_util::sync::CancellationToken;
 
@@ -10,7 +10,7 @@ async fn process_uses_portable_temp_and_cleans_workspace() -> Result<(), Box<dyn
     let runner = SystemProcessRunner::with_temp_directory(root.path().to_path_buf());
     #[cfg(windows)]
     let request = {
-        let system = std::env::var_os("SystemRoot").ok_or("Не задан SystemRoot")?;
+        let system = std::env::var_os("SystemRoot").ok_or("SystemRoot is not set")?;
         ProcessRequest::new(std::path::PathBuf::from(system).join("System32").join("WindowsPowerShell").join("v1.0").join("powershell.exe"),vec!["-NoProfile".to_owned(),"-NonInteractive".to_owned(),"-Command".to_owned(),"[Console]::WriteLine($env:TEMP); [Console]::WriteLine([Environment]::CurrentDirectory)".to_owned()])
     };
     #[cfg(unix)]
@@ -28,8 +28,8 @@ async fn process_uses_portable_temp_and_cleans_workspace() -> Result<(), Box<dyn
     let workspace = std::path::PathBuf::from(lines[0]);
     let current_dir = std::path::PathBuf::from(lines[1]);
     assert!(workspace.starts_with(root.path().join("process")));
-    // На Windows Win32 `GetTempPath` может содержать 8.3-имя (`USER~1`), а `CurrentDirectory` — полное;
-    // проверяем совпадение уникального рабочего подкаталога `<temp_root>/process/<uuid>`.
+    // On Windows, Win32 `GetTempPath` may contain an 8.3 short name (`USER~1`), whereas `CurrentDirectory` has the full name;
+    // verify that the unique working subdirectory `<temp_root>/process/<uuid>` matches.
     assert_eq!(current_dir.file_name(), workspace.file_name());
     assert_eq!(
         current_dir.parent().and_then(|p| p.file_name()),

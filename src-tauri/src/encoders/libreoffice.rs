@@ -1,5 +1,5 @@
-//! Конвертация документов (`PDF`, `DOCX`, `DOC`) через `LibreOffice` (`soffice`)
-//! с изолированным временным профилем и проверкой свежести выходного файла.
+//! Document conversion (`PDF`, `DOCX`, `DOC`) via `LibreOffice` (`soffice`)
+//! with an isolated temporary profile and output file freshness verification.
 
 use crate::portable::output_path::{
     build_output_path_with_suffix, ensure_directory, ensure_not_same_as_input, ensure_rooted,
@@ -35,13 +35,13 @@ impl Drop for ProfileDirGuard {
             warn!(
                 error = %err,
                 profile = %self.path.display(),
-                "Не удалось удалить временный профиль LibreOffice"
+                "Failed to remove temporary LibreOffice profile"
             );
         }
     }
 }
 
-/// Конвертер документов на базе `LibreOffice` в headless-режиме.
+/// Document converter powered by headless `LibreOffice`.
 pub struct LibreOfficeEncoder {
     tool_locator: Arc<dyn ToolLocator>,
     process_runner: Arc<dyn ProcessRunner>,
@@ -55,7 +55,7 @@ impl std::fmt::Debug for LibreOfficeEncoder {
 }
 
 impl LibreOfficeEncoder {
-    /// Создаёт новый конвертер документов.
+    /// Creates a new document converter.
     #[must_use]
     pub fn new(
         tool_locator: Arc<dyn ToolLocator>,
@@ -69,7 +69,7 @@ impl LibreOfficeEncoder {
         }
     }
 
-    /// Формирует аргументы запуска `soffice` с изолированным профилем и временным каталогом вывода в `temp/`.
+    /// Builds `soffice` launch arguments with an isolated profile and a temporary output directory in `temp/`.
     #[must_use]
     pub fn build_arguments(&self, job: &ConversionJob, target_ext: &str) -> (Vec<String>, PathBuf) {
         self.build_arguments_to_dir(job, target_ext, &job.output_directory)
@@ -130,7 +130,7 @@ impl MediaEncoder for LibreOfficeEncoder {
         if !job.input_file_path.is_file() {
             return Ok(ConversionResult::failure(
                 job.id,
-                format!("Исходный файл не найден: {}", job.input_file_path.display()),
+                format!("Source file not found: {}", job.input_file_path.display()),
                 Duration::ZERO,
             ));
         }
@@ -146,7 +146,7 @@ impl MediaEncoder for LibreOfficeEncoder {
         let Ok(soffice_path) = self.tool_locator.libre_office_path() else {
             return Ok(ConversionResult::failure(
                 job.id,
-                "LibreOffice не найден. Установите его или поместите в папку tools/libreoffice.",
+                "LibreOffice not found. Install it or place it in the tools/libreoffice directory.",
                 Duration::ZERO,
             ));
         };
@@ -216,10 +216,10 @@ impl MediaEncoder for LibreOfficeEncoder {
             Ok(out) => out,
             Err(MelcoraError::Cancelled) => return Err(MelcoraError::Cancelled),
             Err(MelcoraError::Timeout { timeout_secs, .. }) => {
-                error!(file = %job.input_file_path.display(), timeout_secs, "Превышено время конвертации документа");
+                error!(file = %job.input_file_path.display(), timeout_secs, "Document conversion timed out");
                 return Ok(ConversionResult::failure(
                     job.id,
-                    format!("Превышено время ожидания конвертации документа ({timeout_secs} с)."),
+                    format!("Document conversion timed out after {timeout_secs} s."),
                     elapsed,
                 ));
             }
@@ -230,7 +230,7 @@ impl MediaEncoder for LibreOfficeEncoder {
             return Ok(ConversionResult::failure(
                 job.id,
                 format!(
-                    "LibreOffice завершился с кодом {}: {}",
+                    "LibreOffice exited with code {}: {}",
                     output.exit_code,
                     truncate_text(&output.standard_error, 2000)
                 ),
@@ -243,8 +243,8 @@ impl MediaEncoder for LibreOfficeEncoder {
         else {
             return Ok(ConversionResult::failure(
                 job.id,
-                "LibreOffice завершился без ошибки, но файл результата не создан. \
-                 Проверьте, не запущен ли LibreOffice в фоне (зависший профиль блокирует конвертацию).",
+                "LibreOffice exited without error, but the output file was not created. \
+                 Check whether LibreOffice is running in the background (a hung profile blocks conversion).",
                 elapsed,
             ));
         };
@@ -254,11 +254,11 @@ impl MediaEncoder for LibreOfficeEncoder {
                 error = %err,
                 from = %staged_file.display(),
                 to = %final_path.display(),
-                "Не удалось перенести сконвертированный документ"
+                "Failed to move converted document"
             );
             return Ok(ConversionResult::failure(
                 job.id,
-                format!("Не удалось сохранить документ: {err}"),
+                format!("Failed to save document: {err}"),
                 elapsed,
             ));
         }

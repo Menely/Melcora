@@ -1,4 +1,4 @@
-//! Каталог доверенных пакетов инструментов и транзакционная установка.
+//! Trusted tool package catalog and transactional installation.
 mod archive;
 mod model;
 use crate::process::{ProcessRequest, ProcessRunner};
@@ -22,7 +22,7 @@ const MANIFEST_URL: &str =
 const REGISTRY_FILE_NAME: &str = "packages.json";
 const MAX_PACKAGE_BYTES: u64 = 2 * 1024 * 1024 * 1024 - 1;
 const TOOLS: [(&str, &str); 10] = [
-    ("ffmpeg", "FFmpeg и ffprobe"),
+    ("ffmpeg", "FFmpeg and ffprobe"),
     ("mkvmerge", "MKVToolNix"),
     ("imagemagick", "ImageMagick"),
     ("yt-dlp", "yt-dlp"),
@@ -34,7 +34,7 @@ const TOOLS: [(&str, &str); 10] = [
     ("libreoffice", "LibreOffice"),
 ];
 
-/// Общий реестр установленных инструментов `tools/packages.json`.
+/// Shared registry of installed tools in `tools/packages.json`.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 struct InstalledPackagesRegistry {
     #[serde(default = "default_registry_schema_version")]
@@ -56,7 +56,7 @@ const fn default_registry_schema_version() -> u32 {
     1
 }
 
-/// Запись об одном установленном пакете в общем файле `tools/packages.json`.
+/// Record for a single installed package in `tools/packages.json`.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 struct InstalledPackageRecord {
     id: String,
@@ -72,7 +72,7 @@ struct InstalledPackageRecord {
     updated_at: String,
 }
 
-/// Сервис загрузки пакетов. Состояние принадлежит AppState.
+/// Package download service. State is owned by AppState.
 pub struct ToolPackageManager {
     root: PathBuf,
     client: Option<reqwest::Client>,
@@ -124,7 +124,7 @@ fn validate_package(package: &ToolPackage) -> Result<(), String> {
         || package.version.is_empty()
         || package.version.len() > 128
     {
-        return Err("Пакет содержит недопустимые поля манифеста".to_owned());
+        return Err("Package contains invalid manifest fields".to_owned());
     }
     for file in &package.files {
         archive::validate_path(file)?;
@@ -132,7 +132,7 @@ fn validate_package(package: &ToolPackage) -> Result<(), String> {
     Ok(())
 }
 impl ToolPackageManager {
-    /// Создаёт сервис с каталогом переносимых данных и ограниченным HTTP-клиентом.
+    /// Creates the service with a portable data directory and a restricted HTTP client.
     pub fn new(root: PathBuf) -> Self {
         let client = reqwest::Client::builder()
             .user_agent("Melcora-tool-manager")
@@ -149,7 +149,7 @@ impl ToolPackageManager {
                     )
                 );
                 if attempt.previous().len() >= 5 || url.scheme() != "https" || !permitted {
-                    attempt.error("Запрещённое перенаправление загрузки инструмента")
+                    attempt.error("Forbidden tool download redirect")
                 } else {
                     attempt.follow()
                 }
@@ -158,7 +158,7 @@ impl ToolPackageManager {
         let client = match client {
             Ok(client) => Some(client),
             Err(error) => {
-                warn!(%error, "Не удалось создать клиент пакетов; загрузка будет недоступна");
+                warn!(%error, "Failed to create package HTTP client; downloads will be unavailable");
                 None
             }
         };
@@ -169,45 +169,45 @@ impl ToolPackageManager {
         }
     }
     async fn manifest(&self, token: &CancellationToken) -> Result<Manifest, String> {
-        let mut response = tokio::select! { _ = token.cancelled() => return Err("Загрузка отменена".to_owned()), result = self.client.as_ref().ok_or("HTTP-клиент пакетов недоступен")?.get(MANIFEST_URL).send() => result.map_err(|e| format!("Не удалось получить каталог инструментов: {e}"))? };
+        let mut response = tokio::select! { _ = token.cancelled() => return Err("Download cancelled".to_owned()), result = self.client.as_ref().ok_or("Package HTTP client unavailable")?.get(MANIFEST_URL).send() => result.map_err(|e| format!("Failed to fetch tool catalog: {e}"))? };
         if !response.status().is_success() {
             return Err(format!(
-                "Каталог инструментов ещё не опубликован или недоступен (HTTP {})",
+                "Tool catalog is not published yet or unavailable (HTTP {})",
                 response.status()
             ));
         }
         let mut data = Vec::new();
         loop {
-            let chunk = tokio::select! { _ = token.cancelled() => return Err("Загрузка отменена".to_owned()), result = response.chunk() => result.map_err(|e| format!("Ошибка чтения каталога: {e}"))? };
+            let chunk = tokio::select! { _ = token.cancelled() => return Err("Download cancelled".to_owned()), result = response.chunk() => result.map_err(|e| format!("Failed to read catalog: {e}"))? };
             let Some(chunk) = chunk else {
                 break;
             };
             if data.len() + chunk.len() > 4 * 1024 * 1024 {
-                return Err("Каталог инструментов слишком большой".to_owned());
+                return Err("Tool catalog is too large".to_owned());
             }
             data.extend_from_slice(&chunk);
         }
-        let manifest: Manifest = serde_json::from_slice(&data)
-            .map_err(|e| format!("Некорректный каталог инструментов: {e}"))?;
+        let manifest: Manifest =
+            serde_json::from_slice(&data).map_err(|e| format!("Invalid tool catalog: {e}"))?;
         if manifest.schema_version != 1 || manifest.repository != "Menely/Melcora" {
-            return Err("Неподдерживаемый каталог инструментов".to_owned());
+            return Err("Unsupported tool catalog".to_owned());
         }
         let mut identities = std::collections::HashSet::new();
         for package in &manifest.packages {
             validate_package(package)?;
             if !identities.insert((&package.id, &package.platform)) {
-                return Err("Повторяющийся пакет в каталоге".to_owned());
+                return Err("Duplicate package in catalog".to_owned());
             }
         }
         Ok(manifest)
     }
-    /// Получает каталог; отсутствие первого Release не скрывает локальные инструменты.
+    /// Fetches the catalog; absence of an initial Release does not hide local tools.
     pub async fn catalog(&self) -> ToolPackagesCatalog {
         let result = self.manifest(&CancellationToken::new()).await;
         let (manifest, warning) = match result {
             Ok(value) => (Some(value), None),
             Err(error) => {
-                warn!(%error, "Удалённый каталог инструментов недоступен");
+                warn!(%error, "Remote tool catalog is unavailable");
                 (None, Some(error))
             }
         };
@@ -256,7 +256,7 @@ impl ToolPackageManager {
             busy_id: self.busy.lock().unwrap_or_else(|p| p.into_inner()).clone(),
         }
     }
-    /// Загружает и устанавливает пакет с проверкой SHA-256 и откатом каталога.
+    /// Downloads and installs a package with SHA-256 verification and directory rollback.
     pub async fn install(
         &self,
         id: &str,
@@ -266,7 +266,7 @@ impl ToolPackageManager {
         runner: &dyn ProcessRunner,
     ) -> Result<(), String> {
         if !TOOLS.iter().any(|(known, _)| *known == id) {
-            return Err("Неизвестный инструмент".to_owned());
+            return Err("Unknown tool".to_owned());
         }
         let _busy = BusyGuard::acquire(self.busy.clone(), id)?;
         let manifest = self.manifest(&token).await?;
@@ -274,14 +274,14 @@ impl ToolPackageManager {
             .packages
             .into_iter()
             .find(|p| p.id == id && p.platform == platform())
-            .ok_or("Пакет для этой платформы ещё не опубликован")?;
+            .ok_or("Package for this platform is not published yet")?;
         tokio::fs::create_dir_all(&self.root)
             .await
-            .map_err(|e| format!("Каталог инструментов недоступен: {e}"))?;
+            .map_err(|e| format!("Tools directory is unavailable: {e}"))?;
         let working = self.root.join(format!(".install-{}", uuid::Uuid::new_v4()));
         tokio::fs::create_dir(&working)
             .await
-            .map_err(|e| format!("Не удалось создать рабочий каталог: {e}"))?;
+            .map_err(|e| format!("Failed to create working directory: {e}"))?;
         let _cleanup = StagingGuard(working.clone());
         let archive = working.join("package.zip");
         self.download(&package, &archive, &token, &progress).await?;
@@ -297,9 +297,9 @@ impl ToolPackageManager {
         let required = package.files.clone();
         tokio::task::spawn_blocking(move || archive::unpack(&archive, &extracted, &required))
             .await
-            .map_err(|e| format!("Сбой распаковки: {e}"))??;
+            .map_err(|e| format!("Unpack task failed: {e}"))??;
         if token.is_cancelled() {
-            return Err("Установка отменена".to_owned());
+            return Err("Installation cancelled".to_owned());
         }
         if id == "qaac" {
             let current = self.root.join(id);
@@ -322,7 +322,7 @@ impl ToolPackageManager {
             .join(format!(".previous-{}-{}", id, uuid::Uuid::new_v4()));
         tokio::task::spawn_blocking(move || commit(&staging, &target, &backup))
             .await
-            .map_err(|e| format!("Сбой фиксации пакета: {e}"))??;
+            .map_err(|e| format!("Package commit failed: {e}"))??;
         record_installed_package(&self.root, &package).await?;
         locator.invalidate_cache();
         progress(ToolPackageProgress {
@@ -341,10 +341,10 @@ impl ToolPackageManager {
         token: &CancellationToken,
         progress: &Arc<dyn Fn(ToolPackageProgress) + Send + Sync>,
     ) -> Result<(), String> {
-        let mut response = tokio::select! { _ = token.cancelled() => return Err("Загрузка отменена".to_owned()), result = self.client.as_ref().ok_or("HTTP-клиент пакетов недоступен")?.get(&package.url).send() => result.map_err(|e| format!("Не удалось загрузить пакет: {e}"))? };
+        let mut response = tokio::select! { _ = token.cancelled() => return Err("Download cancelled".to_owned()), result = self.client.as_ref().ok_or("Package HTTP client unavailable")?.get(&package.url).send() => result.map_err(|e| format!("Failed to download package: {e}"))? };
         if !response.status().is_success() {
             return Err(format!(
-                "Ошибка загрузки пакета: HTTP {}",
+                "Package download failed: HTTP {}",
                 response.status()
             ));
         }
@@ -352,7 +352,7 @@ impl ToolPackageManager {
             .content_length()
             .is_some_and(|length| length != package.size)
         {
-            return Err("Размер ответа не совпадает с манифестом".to_owned());
+            return Err("Response size does not match manifest".to_owned());
         }
         let mut output = tokio::fs::File::create(archive)
             .await
@@ -361,13 +361,13 @@ impl ToolPackageManager {
         let mut downloaded = 0;
         let mut reported_at = std::time::Instant::now() - Duration::from_secs(1);
         loop {
-            let chunk = tokio::select! { _ = token.cancelled() => return Err("Загрузка отменена".to_owned()), result = response.chunk() => result.map_err(|e| format!("Загрузка прервана: {e}"))? };
+            let chunk = tokio::select! { _ = token.cancelled() => return Err("Download cancelled".to_owned()), result = response.chunk() => result.map_err(|e| format!("Download interrupted: {e}"))? };
             let Some(chunk) = chunk else {
                 break;
             };
             downloaded += chunk.len() as u64;
             if downloaded > package.size {
-                return Err("Пакет превышает заявленный размер".to_owned());
+                return Err("Package exceeds declared size".to_owned());
             }
             hasher.update(&chunk);
             output.write_all(&chunk).await.map_err(|e| e.to_string())?;
@@ -386,7 +386,7 @@ impl ToolPackageManager {
         if downloaded != package.size
             || !format!("{:x}", hasher.finalize()).eq_ignore_ascii_case(&package.sha256)
         {
-            return Err("Пакет повреждён: размер или SHA-256 не совпадает".to_owned());
+            return Err("Package corrupted: size or SHA-256 mismatch".to_owned());
         }
         Ok(())
     }
@@ -427,21 +427,20 @@ fn primary_candidates(id: &str) -> Vec<String> {
 fn commit(staging: &Path, target: &Path, backup: &Path) -> Result<(), String> {
     let previous = target.exists();
     if previous {
-        std::fs::rename(target, backup).map_err(|e| {
-            format!("Не удалось сохранить предыдущий пакет; возможно, он используется: {e}")
-        })?;
+        std::fs::rename(target, backup)
+            .map_err(|e| format!("Failed to preserve previous package; it may be in use: {e}"))?;
     }
     if let Err(error) = std::fs::rename(staging, target) {
         if previous && let Err(rollback) = std::fs::rename(backup, target) {
             return Err(format!(
-                "Не удалось установить пакет: {error}; откат не выполнен: {rollback}. Предыдущая версия сохранена: {}",
+                "Failed to install package: {error}; rollback failed: {rollback}. Previous version kept at: {}",
                 backup.display()
             ));
         }
-        return Err(format!("Не удалось установить пакет: {error}"));
+        return Err(format!("Failed to install package: {error}"));
     }
     if previous && let Err(error) = std::fs::remove_dir_all(backup) {
-        warn!(%error, path = %backup.display(), "Не удалось удалить предыдущую версию инструмента");
+        warn!(%error, path = %backup.display(), "Failed to remove previous tool version");
     }
     Ok(())
 }
@@ -452,7 +451,7 @@ async fn read_installed_registry(root: &Path) -> InstalledPackagesRegistry {
         Ok(bytes) => match serde_json::from_slice::<InstalledPackagesRegistry>(&bytes) {
             Ok(registry) => registry,
             Err(error) => {
-                warn!(%error, path = %path.display(), "Не удалось разобрать общий реестр установленных инструментов");
+                warn!(%error, path = %path.display(), "Failed to parse shared installed tools registry");
                 InstalledPackagesRegistry::default()
             }
         },
@@ -460,7 +459,7 @@ async fn read_installed_registry(root: &Path) -> InstalledPackagesRegistry {
             InstalledPackagesRegistry::default()
         }
         Err(error) => {
-            warn!(%error, path = %path.display(), "Не удалось прочитать общий реестр установленных инструментов");
+            warn!(%error, path = %path.display(), "Failed to read shared installed tools registry");
             InstalledPackagesRegistry::default()
         }
     }
@@ -500,11 +499,11 @@ async fn record_installed_package(root: &Path, package: &ToolPackage) -> Result<
     let staging = root.join(format!(".packages-{}.json.tmp", uuid::Uuid::new_v4()));
     tokio::fs::write(&staging, payload)
         .await
-        .map_err(|e| format!("Не удалось записать временный реестр инструментов: {e}"))?;
+        .map_err(|e| format!("Failed to write temporary tools registry: {e}"))?;
     let final_path = root.join(REGISTRY_FILE_NAME);
     if let Err(error) = tokio::fs::rename(&staging, &final_path).await {
         let _ = tokio::fs::remove_file(&staging).await;
-        return Err(format!("Не удалось обновить реестр инструментов: {error}"));
+        return Err(format!("Failed to update tools registry: {error}"));
     }
     Ok(())
 }
@@ -519,10 +518,10 @@ async fn smoke_test(
             .into_iter()
             .map(|name| staging.join(name))
             .find(|path| path.is_file())
-            .ok_or("Библиотека MediaInfo отсутствует в пакете")?;
+            .ok_or("MediaInfo library is missing from package")?;
         let input = staging
             .parent()
-            .ok_or("Не определён рабочий каталог проверки")?
+            .ok_or("Failed to determine smoke-test working directory")?
             .join("mediainfo-check.wav");
         let mut wave = Vec::new();
         wave.extend_from_slice(b"RIFF");
@@ -541,8 +540,8 @@ async fn smoke_test(
         tokio::fs::write(&input, wave)
             .await
             .map_err(|error| error.to_string())?;
-        // Загрузка DLL, проверка её архитектуры и экспортов выполняются в дочернем
-        // процессе: ошибка нативной библиотеки не завершает пользовательский интерфейс.
+        // Loading the DLL and checking its architecture and exports run in a child
+        // process so a native library failure does not crash the UI process.
         let mut request = ProcessRequest::new(
             std::env::current_exe().map_err(|error| error.to_string())?,
             vec![
@@ -555,10 +554,10 @@ async fn smoke_test(
         let output = runner
             .run_structured(request, token)
             .await
-            .map_err(|error| format!("Не удалось проверить библиотеку MediaInfo: {error}"))?;
+            .map_err(|error| format!("Failed to verify MediaInfo library: {error}"))?;
         if !output.is_success() || !output.standard_output.contains("PCM") {
             return Err(format!(
-                "Библиотека MediaInfo не прошла проверку PCM: {}",
+                "MediaInfo library failed PCM verification: {}",
                 output.standard_error
             ));
         }
@@ -568,7 +567,7 @@ async fn smoke_test(
         .into_iter()
         .map(|name| staging.join(name))
         .find(|path| path.is_file())
-        .ok_or("В пакете не найден исполняемый файл")?;
+        .ok_or("Executable not found in package")?;
     let argument = match id {
         "ffmpeg" | "imagemagick" => "-version",
         "exiftool" => "-ver",
@@ -587,10 +586,10 @@ async fn smoke_test(
     let output = runner
         .run(request, token, None)
         .await
-        .map_err(|error| format!("Не удалось проверить запуск инструмента: {error}"))?;
+        .map_err(|error| format!("Failed to run tool smoke test: {error}"))?;
     if !output.is_success() {
         return Err(format!(
-            "Проверка инструмента завершилась ошибкой: {}",
+            "Tool verification failed: {}",
             output.standard_error
         ));
     }
@@ -600,7 +599,7 @@ fn preserve_qaac_runtime(current: &Path, staging: &Path) -> Result<(), String> {
     fn copy_tree(source: &Path, target: &Path) -> Result<(), String> {
         let metadata = std::fs::symlink_metadata(source).map_err(|e| e.to_string())?;
         if metadata.file_type().is_symlink() {
-            return Err("Ссылка в локальном runtime QAAC не поддерживается".to_owned());
+            return Err("Symlinks in local QAAC runtime are not supported".to_owned());
         }
         if metadata.is_dir() {
             std::fs::create_dir_all(target).map_err(|e| e.to_string())?;
@@ -645,7 +644,7 @@ impl BusyGuard {
         {
             let mut value = busy.lock().unwrap_or_else(|p| p.into_inner());
             if value.is_some() {
-                return Err("Установка уже выполняется".to_owned());
+                return Err("An installation is already in progress".to_owned());
             }
             *value = Some(id.to_owned());
         }
@@ -663,7 +662,7 @@ impl Drop for StagingGuard {
         let directory = self.0.clone();
         tokio::task::spawn_blocking(move || {
             if let Err(error) = std::fs::remove_dir_all(&directory) {
-                warn!(%error, path = %directory.display(), "Не удалось удалить временный каталог установки");
+                warn!(%error, path = %directory.display(), "Failed to remove temporary installation directory");
             }
         });
     }

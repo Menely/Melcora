@@ -1,5 +1,5 @@
-//! Общий каркас выполнения заданий кодирования через `ffmpeg` с определением
-//! длительности, отслеживанием прогресса, атомарной записью и очисткой временного файла.
+//! Shared runner skeleton for `ffmpeg` encoding jobs with duration probing,
+//! progress reporting, atomic output commit, and temporary file cleanup.
 
 use crate::ffmpeg::parser::{extract_meaningful_error, parse_progress};
 use crate::portable::output_path::{
@@ -20,8 +20,7 @@ const ENCODING_TIMEOUT: Duration = Duration::from_secs(6 * 3600);
 const PROBE_TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_ERROR_TEXT_CHARS: usize = 2000;
 
-/// Выполняет полный цикл кодирования через `ffmpeg`, принимая функции построения
-/// итогового пути и списка аргументов.
+/// Runs a complete `ffmpeg` encoding job using callers' output path and argument builders.
 pub async fn run_ffmpeg_job<FPath, FArgs>(
     tool_locator: &dyn ToolLocator,
     process_runner: &dyn ProcessRunner,
@@ -38,7 +37,7 @@ where
     if !job.input_file_path.is_file() {
         return Ok(ConversionResult::failure(
             job.id,
-            format!("Исходный файл не найден: {}", job.input_file_path.display()),
+            format!("Source file not found: {}", job.input_file_path.display()),
             Duration::ZERO,
         ));
     }
@@ -54,10 +53,10 @@ where
     let ffmpeg_path = match tool_locator.ffmpeg_path() {
         Ok(path) => path,
         Err(err) => {
-            warn!(error = %err, job_id = %job.id, "FFmpeg не найден для задания");
+            warn!(error = %err, job_id = %job.id, "FFmpeg not found for job");
             return Ok(ConversionResult::failure(
                 job.id,
-                "FFmpeg не найден. Проверьте наличие папки tools/ffmpeg рядом с программой.",
+                "FFmpeg not found. Check that the tools/ffmpeg directory exists next to the application.",
                 Duration::ZERO,
             ));
         }
@@ -139,16 +138,16 @@ where
                 file = %job.input_file_path.display(),
                 operation,
                 timeout_secs,
-                "Превышено время кодирования файла"
+                "File encoding timed out"
             );
             return Ok(ConversionResult::failure(
                 job.id,
-                format!("Превышено время ожидания кодирования ({timeout_secs} с)."),
+                format!("Encoding timed out after {timeout_secs} s."),
                 elapsed,
             ));
         }
         Err(err) => {
-            error!(error = %err, file = %job.input_file_path.display(), "Ошибка запуска кодирования");
+            error!(error = %err, file = %job.input_file_path.display(), "Failed to start encoding");
             return Ok(ConversionResult::failure(job.id, err.to_string(), elapsed));
         }
     };
@@ -160,10 +159,7 @@ where
         );
         return Ok(ConversionResult::failure(
             job.id,
-            format!(
-                "FFmpeg завершился с кодом {}: {error_text}",
-                output.exit_code
-            ),
+            format!("FFmpeg exited with code {}: {error_text}", output.exit_code),
             elapsed,
         ));
     }
@@ -172,7 +168,7 @@ where
         return Ok(ConversionResult::failure(
             job.id,
             format!(
-                "FFmpeg завершился без ошибки, но файл результата не создан: {}",
+                "FFmpeg exited without error, but the output file was not created: {}",
                 output_path.display()
             ),
             elapsed,
@@ -180,10 +176,10 @@ where
     }
 
     if let Err(err) = reservation.commit(&temp_path) {
-        error!(error = %err, path = %output_path.display(), "Не удалось перенести результат");
+        error!(error = %err, path = %output_path.display(), "Failed to commit output file");
         return Ok(ConversionResult::failure(
             job.id,
-            format!("Не удалось сохранить результат: {err}"),
+            format!("Failed to save output: {err}"),
             elapsed,
         ));
     }
@@ -232,14 +228,14 @@ pub(crate) async fn probe_duration(
         }
         Err(MelcoraError::Cancelled) => Err(MelcoraError::Cancelled),
         Err(err) => {
-            debug!(error = %err, file = %input_file.display(), "Не удалось определить длительность через ffprobe");
+            debug!(error = %err, file = %input_file.display(), "Failed to probe duration via ffprobe");
             Ok(Duration::ZERO)
         }
         Ok(_) => Ok(Duration::ZERO),
     }
 }
 
-/// Определяет кодек первой видеодорожки через `ffprobe` (например, `"h264"` или `"hevc"`).
+/// Probes the codec of the primary video stream via `ffprobe` (e.g., `"h264"` or `"hevc"`).
 pub(crate) async fn probe_primary_video_codec(
     tool_locator: &dyn ToolLocator,
     process_runner: &dyn ProcessRunner,
@@ -281,7 +277,7 @@ pub(crate) async fn probe_primary_video_codec(
         }
         Err(MelcoraError::Cancelled) => Err(MelcoraError::Cancelled),
         Err(err) => {
-            debug!(error = %err, file = %input_file.display(), "Не удалось определить видеокодек через ffprobe");
+            debug!(error = %err, file = %input_file.display(), "Failed to probe video codec via ffprobe");
             Ok(None)
         }
         Ok(_) => Ok(None),

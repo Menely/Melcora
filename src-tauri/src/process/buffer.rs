@@ -1,15 +1,15 @@
-//! Ограниченный буфер «хвоста» вывода процесса и маскирование секретов в логах.
+//! Bounded tail buffer for process output and secret redaction in logs.
 
 use std::fmt::Write;
 use url::Url;
 
-/// Максимальный объём накапливаемого вывода в байтах на каждый поток (256 КБ).
+/// Maximum captured output size in bytes per stream (256 KB).
 pub const MAX_CAPTURED_BYTES: usize = 256 * 1024;
 
-/// Максимальная длина фрагмента вывода, попадающего в журнал ошибок.
+/// Maximum length of an output snippet written to the error log.
 const MAX_LOGGED_ERROR_LENGTH: usize = 8000;
 
-/// Опции командной строки, значения которых скрываются при записи в журнал.
+/// Command-line options whose values are redacted when logged.
 const SENSITIVE_FLAGS: &[&str] = &[
     "--password",
     "-p",
@@ -24,7 +24,7 @@ const SENSITIVE_FLAGS: &[&str] = &[
     "--cookies-from-browser",
 ];
 
-/// Накопитель вывода процесса со скользящим окном «хвоста» для экономии ОЗУ.
+/// Process output accumulator with a sliding tail window to bound memory usage.
 #[derive(Debug)]
 pub struct OutputBuffer {
     enabled: bool,
@@ -34,7 +34,7 @@ pub struct OutputBuffer {
 }
 
 impl OutputBuffer {
-    /// Создаёт новый буфер; при `enabled == false` накопление в памяти отключено.
+    /// Creates a new buffer; when `enabled == false`, in-memory buffering is disabled.
     #[must_use]
     pub fn new(enabled: bool) -> Self {
         Self {
@@ -45,13 +45,13 @@ impl OutputBuffer {
         }
     }
 
-    /// Возвращает `true`, если часть начала вывода была отброшена из-за превышения лимита.
+    /// Returns `true` if the leading portion of the output was dropped due to the size limit.
     #[must_use]
     pub const fn is_truncated(&self) -> bool {
         self.truncated
     }
 
-    /// Добавляет очередную строку в буфер, сдвигая окно при переполнении.
+    /// Appends the next line to the buffer, sliding the window on overflow.
     pub fn push_line(&mut self, line: &str) {
         if !self.enabled {
             return;
@@ -87,7 +87,7 @@ impl OutputBuffer {
         self.buffer.push('\n');
     }
 
-    /// Формирует итоговый текст буфера с пометкой об усечении при необходимости.
+    /// Consumes the buffer and formats the final output, adding a truncation notice if needed.
     #[must_use]
     pub fn finish(self) -> String {
         if !self.truncated {
@@ -95,17 +95,17 @@ impl OutputBuffer {
         }
 
         format!(
-            "... [{} байт вывода, показаны последние] ...\n{}",
+            "... [{} bytes of output, showing tail] ...\n{}",
             self.total_bytes, self.buffer
         )
     }
 }
 
-/// Маскирует значения секретных опций и query-строки URL перед записью аргументов в лог.
+/// Redacts sensitive option values and URL query strings before logging arguments.
 #[must_use]
 pub fn redact_arguments(arguments: &[String]) -> String {
     if arguments.is_empty() {
-        return "(без аргументов)".to_owned();
+        return "(no arguments)".to_owned();
     }
 
     let mut result = String::new();
@@ -125,7 +125,7 @@ pub fn redact_arguments(arguments: &[String]) -> String {
     result
 }
 
-/// Усекает слишком длинный текст ошибки для записи в журнал, сохраняя начало и конец.
+/// Truncates overly long error text for logging, preserving the head and tail.
 #[must_use]
 pub fn truncate_for_log(text: &str) -> String {
     if text.len() <= MAX_LOGGED_ERROR_LENGTH {
@@ -141,7 +141,7 @@ pub fn truncate_for_log(text: &str) -> String {
     let omitted = text
         .len()
         .saturating_sub(head_end + (text.len() - tail_start));
-    let _ = write!(out, "\n... [{omitted} байт пропущено] ...\n");
+    let _ = write!(out, "\n... [{omitted} bytes omitted] ...\n");
     out.push_str(&text[tail_start..]);
     out
 }
@@ -152,7 +152,7 @@ fn is_sensitive_flag(flag: &str) -> bool {
         .any(|sensitive| sensitive.eq_ignore_ascii_case(flag))
 }
 
-/// Удаляет userinfo, query и fragment URL перед журналированием.
+/// Strips userinfo, query, and fragment from a URL before logging.
 #[must_use]
 pub fn redact_url(arg: &str) -> String {
     let lower_prefix = arg.as_bytes().get(..8).unwrap_or_default();
@@ -174,7 +174,7 @@ pub fn redact_url(arg: &str) -> String {
     format!("{}://{}{}", parsed.scheme(), host, parsed.path())
 }
 
-/// Маскирует URL внутри произвольной диагностики внешнего инструмента.
+/// Redacts URLs inside arbitrary external tool diagnostics.
 #[must_use]
 pub fn redact_urls(text: &str) -> String {
     use std::sync::OnceLock;
@@ -182,7 +182,7 @@ pub fn redact_urls(text: &str) -> String {
     let Some(pattern) =
         URL_PATTERN.get_or_init(|| regex::Regex::new(r#"(?i)https?://[^\s<>\"']+"#).ok())
     else {
-        return "[Диагностика скрыта: маскирование URL недоступно]".to_owned();
+        return "[Diagnostics hidden: URL redaction unavailable]".to_owned();
     };
     pattern
         .replace_all(text, |captures: &regex::Captures<'_>| {

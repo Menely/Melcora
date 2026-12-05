@@ -5,23 +5,24 @@
   import { prefersReducedMotion } from "../lib/motion";
   import CustomSelect, { type SelectOption } from "./CustomSelect.svelte";
   import SvgIcon from "./SvgIcon.svelte";
+  import { t } from "../lib/i18n/index.svelte";
 
-  // Опции видео: MKV и MP4 вынесены в начало как основные контейнеры
+  // Video options: MKV and MP4 are placed first as primary containers
   const VIDEO_FORMATS = ["MKV", "MP4", "MOV", "WebM", "AVI", "M4V", "TS"];
-  const VIDEO_AUDIO_OPTIONS: SelectOption[] = [
-    { value: 0, label: "Копировать поток" },
-    { value: 1, label: "Перекодировать" },
-    { value: 2, label: "Удалить звук" },
-  ];
+  let VIDEO_AUDIO_OPTIONS = $derived<SelectOption[]>([
+    { value: 0, label: t("convSet.copyStream") },
+    { value: 1, label: t("convSet.reencode") },
+    { value: 2, label: t("convSet.removeAudio") },
+  ]);
   const VIDEO_AUDIO_FORMATS = ["AAC", "OPUS", "MP3", "AC3", "EAC3", "FLAC"];
-  const VIDEO_SUBTITLE_OPTIONS: SelectOption[] = [
-    { value: 0, label: "Копировать" },
-    { value: 1, label: "Конвертировать" },
-    { value: 2, label: "Удалить субтитры" },
-  ];
+  let VIDEO_SUBTITLE_OPTIONS = $derived<SelectOption[]>([
+    { value: 0, label: t("convSet.copy") },
+    { value: 1, label: t("convSet.convert") },
+    { value: 2, label: t("convSet.removeSubtitles") },
+  ]);
   const VIDEO_SUBTITLE_FORMATS = ["SRT", "ASS", "WebVTT", "MOV_TEXT"];
 
-  // Опции аудио: для AAC кодировщик (FFmpeg или QAAC) выбирается отдельным параметром
+  // Audio options: for AAC, encoder (FFmpeg or QAAC) is selected via a dedicated control
   const AUDIO_FORMATS = ["AAC", "WAV", "FLAC", "OPUS", "MP3", "ALAC", "AC3", "EAC3"];
   const AAC_ENCODER_OPTIONS: SelectOption[] = [
     { value: 0, label: "FFmpeg" },
@@ -43,24 +44,24 @@
     { value: 4, label: "448 kbps" },
   ];
 
-  // Опции документов и фото (PNG по умолчанию на позиции 0)
+  // Document and image options (PNG is default at index 0)
   const DOC_FORMATS = ["PDF", "DOCX", "DOC"];
   const PHOTO_FORMATS = ["PNG", "JPG", "WEBP", "AVIF", "HEIC", "BMP", "JPEG"];
   const PHOTO_QUALITIES = ["100", "90", "80", "70", "50"];
-  const PNG_COMPRESSION_OPTIONS: SelectOption[] = [
-    { value: 0, label: "Быстрое (3)" },
-    { value: 1, label: "Оптимальное (6)" },
-    { value: 2, label: "Максимальное (9)" },
-  ];
-  const CONCURRENCY_OPTIONS: SelectOption[] = [
-    { value: 0, label: "Авто" },
-    { value: 1, label: "1 файл" },
-    { value: 2, label: "2 файла" },
-    { value: 3, label: "3 файла" },
-    { value: 4, label: "4 файла" },
-    { value: 6, label: "6 файлов" },
-    { value: 8, label: "8 файлов" },
-  ];
+  let PNG_COMPRESSION_OPTIONS = $derived<SelectOption[]>([
+    { value: 0, label: t("convSet.pngFast") },
+    { value: 1, label: t("convSet.pngOptimal") },
+    { value: 2, label: t("convSet.pngMax") },
+  ]);
+  let CONCURRENCY_OPTIONS = $derived<SelectOption[]>([
+    { value: 0, label: t("common.auto") },
+    { value: 1, label: t("convSet.conc1") },
+    { value: 2, label: t("convSet.conc2") },
+    { value: 3, label: t("convSet.conc3") },
+    { value: 4, label: t("convSet.conc4") },
+    { value: 6, label: t("convSet.conc6") },
+    { value: 8, label: t("convSet.conc8") },
+  ]);
 
   function toOptions(items: string[], suffix = ""): SelectOption[] {
     return items.map((label, value) => ({ value, label: `${label}${suffix}` }));
@@ -162,15 +163,15 @@
   let categoryTitle = $derived.by(() => {
     switch (activeCategory) {
       case 0:
-        return "Параметры видеопотока";
+        return t("convSet.videoTitle");
       case 1:
-        return "Параметры аудиопотока";
+        return t("convSet.audioTitle");
       case 2:
-        return "Параметры документов";
+        return t("convSet.docTitle");
       case 3:
-        return "Параметры фото";
+        return t("convSet.photoTitle");
       default:
-        return "Общие настройки";
+        return t("convSet.generalTitle");
     }
   });
 
@@ -209,7 +210,7 @@
       !(photoFormatIndex === 2 && isWebpLossless),
   );
 
-  // Плавное изменение высоты карточки настроек при переключении вкладок и раскрытии опций
+  // Smoothly animate settings card height when switching tabs or toggling options
   let stageEl = $state<HTMLDivElement | null>(null);
   let bodyEl = $state<HTMLDivElement | null>(null);
   let animateStageHeight = $state(false);
@@ -273,8 +274,8 @@
     <button
       type="button"
       class="reset-btn"
-      title="Сбросить настройки"
-      aria-label="Сбросить настройки"
+      title={t("convSet.resetTitle")}
+      aria-label={t("convSet.resetTitle")}
       {disabled}
       onclick={onReset}
     >
@@ -291,9 +292,9 @@
     <div bind:this={bodyEl} class="cfg-body">
         {#if activeCategory === 0}
         <div class="cfg-row">
-          <span>Формат</span>
+          <span>{t("convSet.format")}</span>
           <CustomSelect
-            ariaLabel="Целевой формат видео"
+            ariaLabel={t("convSet.videoFormatAria")}
             options={VIDEO_FORMAT_OPTIONS}
             bind:value={videoFormatIndex}
             {disabled}
@@ -302,9 +303,9 @@
         </div>
 
         <div class="cfg-row">
-          <span>Аудио</span>
+          <span>{t("convSet.audioMode")}</span>
           <CustomSelect
-            ariaLabel="Режим аудиодорожки видео"
+            ariaLabel={t("convSet.audioModeAria")}
             options={VIDEO_AUDIO_OPTIONS}
             bind:value={videoAudioCopyIndex}
             {disabled}
@@ -314,9 +315,9 @@
 
         {#if videoAudioCopyIndex === 1}
           <div class="cfg-row cfg-subrow">
-            <span>Формат аудио</span>
+            <span>{t("convSet.audioFormat")}</span>
             <CustomSelect
-              ariaLabel="Кодек перекодирования аудиодорожки"
+              ariaLabel={t("convSet.audioCodecAria")}
               options={VIDEO_AUDIO_FORMAT_OPTIONS}
               bind:value={videoAudioFormatIndex}
               {disabled}
@@ -326,9 +327,9 @@
         {/if}
 
         <div class="cfg-row">
-          <span>Субтитры</span>
+          <span>{t("convSet.subtitles")}</span>
           <CustomSelect
-            ariaLabel="Режим субтитров видео"
+            ariaLabel={t("convSet.subModeAria")}
             options={VIDEO_SUBTITLE_OPTIONS}
             bind:value={videoSubtitleModeIndex}
             {disabled}
@@ -339,9 +340,9 @@
         {#if videoSubtitleModeIndex === 1}
           {#if isMkvVideo}
             <div class="cfg-row cfg-subrow">
-              <span>Формат субтитров</span>
+              <span>{t("convSet.subFormat")}</span>
               <CustomSelect
-                ariaLabel="Целевой формат субтитров"
+                ariaLabel={t("convSet.subFormatAria")}
                 options={mkvSubtitleFormatOptions}
                 bind:value={videoSubtitleFormatIndex}
                 {disabled}
@@ -350,29 +351,29 @@
             </div>
           {:else if isMp4LikeVideo}
             <div class="info-note">
-              Контейнеры MP4 / MOV / M4V конвертируют текстовые субтитры в формат MOV_TEXT.
+              {t("convSet.noteMp4Subs")}
             </div>
           {:else if isWebmVideo}
             <div class="info-note">
-              Контейнер WebM конвертирует текстовые субтитры в формат WebVTT.
+              {t("convSet.noteWebmSubs")}
             </div>
           {/if}
         {/if}
 
         {#if isWebmVideo}
           <div class="info-note">
-            Контейнер WebM перекодирует видео в VP9 и аудио в Opus (если звук не удалён).
+            {t("convSet.noteWebmReencode")}
           </div>
         {:else if isAviVideo}
           <div class="info-note">
-            Контейнер AVI не поддерживает субтитры; при выборе Opus звук перекодируется в MP3.
+            {t("convSet.noteAvi")}
           </div>
         {/if}
       {:else if activeCategory === 1}
         <div class="cfg-row">
-          <span>Формат</span>
+          <span>{t("convSet.format")}</span>
           <CustomSelect
-            ariaLabel="Целевой формат аудио"
+            ariaLabel={t("convSet.audioTargetAria")}
             options={AUDIO_FORMAT_OPTIONS}
             bind:value={audioFormatIndex}
             {disabled}
@@ -383,9 +384,9 @@
         {#if audioFormatIndex === 0}
           {#if osFamily === "windows"}
             <div class="cfg-row">
-              <span>Кодировщик</span>
+              <span>{t("convSet.encoder")}</span>
               <CustomSelect
-                ariaLabel="Кодировщик AAC"
+                ariaLabel={t("convSet.aacEncoderAria")}
                 options={AAC_ENCODER_OPTIONS}
                 bind:value={audioAacEncoderIndex}
                 {disabled}
@@ -396,9 +397,9 @@
 
           {#if useQaacEngine}
             <div class="cfg-row">
-              <span>Качество TVBR</span>
+              <span>{t("convSet.tvbrQuality")}</span>
               <CustomSelect
-                ariaLabel="Качество QAAC"
+                ariaLabel={t("convSet.qaacQualityAria")}
                 options={QAAC_QUALITY_OPTIONS}
                 bind:value={qaacQualityIndex}
                 {disabled}
@@ -408,17 +409,17 @@
           {:else}
             {#if osFamily === "windows" && audioAacEncoderIndex === 1 && !hasQaac}
               <div class="info-note">
-                qaac64 не найден в tools/ — кодирование AAC (.m4a) выполнится через FFmpeg.
+                {t("convSet.noQaacWin")}
               </div>
             {:else if osFamily !== "windows"}
               <div class="info-note">
-                На {osFamily === "macos" ? "macOS" : "Linux"} кодирование AAC (.m4a) выполняется встроенным FFmpeg.
+                {t("convSet.unixAacNote", { os: osFamily === "macos" ? "macOS" : "Linux" })}
               </div>
             {/if}
             <div class="cfg-row">
-              <span>Битрейт</span>
+              <span>{t("convSet.bitrate")}</span>
               <CustomSelect
-                ariaLabel="Битрейт AAC"
+                ariaLabel={t("convSet.aacBitrateAria")}
                 options={STANDARD_BITRATE_OPTIONS}
                 bind:value={bitrateIndex}
                 {disabled}
@@ -428,9 +429,9 @@
           {/if}
         {:else if audioFormatIndex === 1}
           <div class="cfg-row">
-            <span>Разрядность</span>
+            <span>{t("convSet.bitDepth")}</span>
             <CustomSelect
-              ariaLabel="Разрядность WAV"
+              ariaLabel={t("convSet.wavDepthAria")}
               options={WAV_DEPTH_OPTIONS}
               bind:value={wavBitDepthIndex}
               {disabled}
@@ -439,9 +440,9 @@
           </div>
         {:else if audioFormatIndex === 2}
           <div class="cfg-row">
-            <span>Уровень сжатия</span>
+            <span>{t("convSet.compressionLevel")}</span>
             <CustomSelect
-              ariaLabel="Уровень сжатия FLAC"
+              ariaLabel={t("convSet.flacCompAria")}
               options={FLAC_LEVEL_OPTIONS}
               bind:value={flacCompressionIndex}
               {disabled}
@@ -450,9 +451,9 @@
           </div>
         {:else if audioFormatIndex === 3 || audioFormatIndex === 4}
           <div class="cfg-row">
-            <span>Битрейт</span>
+            <span>{t("convSet.bitrate")}</span>
             <CustomSelect
-              ariaLabel="Битрейт аудио"
+              ariaLabel={t("convSet.audioBitrateAria")}
               options={STANDARD_BITRATE_OPTIONS}
               bind:value={bitrateIndex}
               {disabled}
@@ -462,18 +463,18 @@
         {:else if audioFormatIndex === 5}
           <div class="info-note">
             {#if osFamily !== "windows"}
-              Сжатие без потерь Apple Lossless — кодирование выполняется встроенным FFmpeg ALAC.
+              {t("convSet.alacFfmpegOnly")}
             {:else if !hasQaac}
-              Сжатие без потерь Apple Lossless — при отсутствии refalac64 используется FFmpeg ALAC.
+              {t("convSet.alacFfmpegFallback")}
             {:else}
-              Сжатие без потерь Apple Lossless (refalac64 / ALAC) с сохранением исходного качества.
+              {t("convSet.alacQaac")}
             {/if}
           </div>
         {:else if audioFormatIndex === 6 || audioFormatIndex === 7}
           <div class="cfg-row">
-            <span>Битрейт</span>
+            <span>{t("convSet.bitrate")}</span>
             <CustomSelect
-              ariaLabel="Битрейт многоканального аудио"
+              ariaLabel={t("convSet.multichannelBitrateAria")}
               options={SURROUND_BITRATE_OPTIONS}
               bind:value={bitrateIndex}
               {disabled}
@@ -483,9 +484,9 @@
         {/if}
       {:else if activeCategory === 2}
         <div class="cfg-row">
-          <span>Формат</span>
+          <span>{t("convSet.format")}</span>
           <CustomSelect
-            ariaLabel="Целевой формат документов"
+            ariaLabel={t("convSet.docFormatAria")}
             options={DOC_FORMAT_OPTIONS}
             bind:value={documentFormatIndex}
             {disabled}
@@ -494,9 +495,9 @@
         </div>
       {:else if activeCategory === 3}
         <div class="cfg-row">
-          <span>Формат</span>
+          <span>{t("convSet.format")}</span>
           <CustomSelect
-            ariaLabel="Целевой формат изображений"
+            ariaLabel={t("convSet.imageFormatAria")}
             options={PHOTO_FORMAT_OPTIONS}
             bind:value={photoFormatIndex}
             {disabled}
@@ -506,9 +507,9 @@
 
         {#if photoFormatIndex === 0}
           <div class="cfg-row">
-            <span>Уровень сжатия</span>
+            <span>{t("convSet.compressionLevel")}</span>
             <CustomSelect
-              ariaLabel="Уровень сжатия PNG"
+              ariaLabel={t("convSet.pngCompAria")}
               options={PNG_COMPRESSION_OPTIONS}
               bind:value={pngCompressionIndex}
               {disabled}
@@ -517,32 +518,32 @@
           </div>
         {:else if photoFormatIndex === 2}
           <div class="cfg-row">
-            <span>Сжатие без потерь (Lossless)</span>
+            <span>{t("convSet.webpLossless")}</span>
             <label class="switch">
               <input type="checkbox" bind:checked={isWebpLossless} {disabled} />
               <span class="switch-track"></span>
             </label>
           </div>
           {#if isWebpLossless}
-            <div class="info-note">Выбрано сжатие WebP без потерь качества.</div>
+            <div class="info-note">{t("convSet.webpLosslessNote")}</div>
           {/if}
         {:else if photoFormatIndex === 4}
           <div class="info-note">
             {#if osFamily === "windows"}
-              Встроенный ImageMagick на Windows поддерживает HEIC только для чтения; для записи используйте AVIF или WEBP.
+              {t("convSet.heicWinNote")}
             {:else}
-              Запись в HEIC доступна, если системный ImageMagick собран с поддержкой энкодера libheif.
+              {t("convSet.heicUnixNote")}
             {/if}
           </div>
         {:else if photoFormatIndex === 5}
-          <div class="info-note">Формат BMP сохраняет изображение без сжатия (RGB Bitmap).</div>
+          <div class="info-note">{t("convSet.bmpNote")}</div>
         {/if}
 
         {#if photoQualityVisible}
           <div class="cfg-row">
-            <span>Качество сжатия</span>
+            <span>{t("convSet.photoQuality")}</span>
             <CustomSelect
-              ariaLabel="Качество сжатия фото"
+              ariaLabel={t("convSet.photoQualityAria")}
               options={PHOTO_QUALITY_OPTIONS}
               bind:value={photoQualityIndex}
               {disabled}
@@ -555,12 +556,12 @@
           <div class="cfg-row">
             <span
               class="cat-cell"
-              title="Сохранять каждый итоговый файл в папку, где находится его оригинал"
+              title={t("convSet.alongsideTooltip")}
             >
               <SvgIcon name="Folder" size={14} strokeWidth={2} />
-              <span>Сохранять рядом с оригиналом</span>
+              <span>{t("convSet.alongsideTitle")}</span>
             </span>
-            <label class="switch" title="Сохранять каждый файл в папку его оригинала">
+            <label class="switch" title={t("convSet.alongsideTooltip")}>
               <input type="checkbox" bind:checked={saveAlongsideOriginal} {disabled} />
               <span class="switch-track"></span>
             </label>
@@ -571,12 +572,12 @@
 
         <div class="gen-section">
           <div class="gen-head">
-            <span class="gen-title">Одновременно файлов</span>
+            <span class="gen-title">{t("convSet.concurrencyTitle")}</span>
             <label
               class="gen-shared-toggle"
-              title="Применять единое число потоков ко всем видам файлов"
+              title={t("convSet.concurrencySharedTooltip")}
             >
-              <span>Общая</span>
+              <span>{t("convSet.shared")}</span>
               <span class="switch">
                 <input type="checkbox" bind:checked={sharedConcurrencyEnabled} {disabled} />
                 <span class="switch-track"></span>
@@ -588,10 +589,10 @@
             <div class="cfg-row">
               <span class="cat-cell">
                 <SvgIcon name="Settings" size={14} strokeWidth={2} />
-                <span>Все файлы</span>
+                <span>{t("convSet.allFiles")}</span>
               </span>
               <CustomSelect
-                ariaLabel="Общее количество одновременно обрабатываемых файлов"
+                ariaLabel={t("convSet.concurrencySharedAria")}
                 options={CONCURRENCY_OPTIONS}
                 bind:value={sharedConcurrency}
                 {disabled}
@@ -603,10 +604,10 @@
               <div class="cfg-row">
                 <span class="cat-cell">
                   <SvgIcon name="Video" size={14} strokeWidth={2} />
-                  <span>Видео</span>
+                  <span>{t("converter.cat.Video")}</span>
                 </span>
                 <CustomSelect
-                  ariaLabel="Одновременная обработка видео"
+                  ariaLabel={t("convSet.concurrencyVideoAria")}
                   options={CONCURRENCY_OPTIONS}
                   bind:value={concurrencyVideo}
                   {disabled}
@@ -616,10 +617,10 @@
               <div class="cfg-row">
                 <span class="cat-cell">
                   <SvgIcon name="Audio" size={14} strokeWidth={2} />
-                  <span>Аудио</span>
+                  <span>{t("converter.cat.Audio")}</span>
                 </span>
                 <CustomSelect
-                  ariaLabel="Одновременная обработка аудио"
+                  ariaLabel={t("convSet.concurrencyAudioAria")}
                   options={CONCURRENCY_OPTIONS}
                   bind:value={concurrencyAudio}
                   {disabled}
@@ -629,10 +630,10 @@
               <div class="cfg-row">
                 <span class="cat-cell">
                   <SvgIcon name="Documents" size={14} strokeWidth={2} />
-                  <span>Документы</span>
+                  <span>{t("converter.cat.Document")}</span>
                 </span>
                 <CustomSelect
-                  ariaLabel="Одновременная обработка документов"
+                  ariaLabel={t("convSet.concurrencyDocAria")}
                   options={CONCURRENCY_OPTIONS}
                   bind:value={concurrencyDocument}
                   {disabled}
@@ -642,10 +643,10 @@
               <div class="cfg-row">
                 <span class="cat-cell">
                   <SvgIcon name="Images" size={14} strokeWidth={2} />
-                  <span>Фото</span>
+                  <span>{t("converter.cat.Image")}</span>
                 </span>
                 <CustomSelect
-                  ariaLabel="Одновременная обработка изображений"
+                  ariaLabel={t("convSet.concurrencyImageAria")}
                   options={CONCURRENCY_OPTIONS}
                   bind:value={concurrencyImage}
                   {disabled}
@@ -660,12 +661,12 @@
 
         <div class="gen-section">
           <div class="gen-head">
-            <span class="gen-title">Приписка к имени</span>
+            <span class="gen-title">{t("convSet.suffixSectionTitle")}</span>
             <label
               class="gen-shared-toggle"
-              title="Применять единую приписку ко всем видам файлов"
+              title={t("convSet.suffixSharedTooltip")}
             >
-              <span>Общая</span>
+              <span>{t("convSet.shared")}</span>
               <span class="switch">
                 <input type="checkbox" bind:checked={sharedSuffixEnabled} {disabled} />
                 <span class="switch-track"></span>
@@ -674,29 +675,29 @@
           </div>
 
           <div class="output-cols">
-            <span>Тип файлов</span>
-            <span>Приписка</span>
-            <span class="col-right">Вкл.</span>
+            <span>{t("convSet.colFileType")}</span>
+            <span>{t("convSet.colSuffix")}</span>
+            <span class="col-right">{t("convSet.colEnabled")}</span>
           </div>
 
           {#if sharedSuffixEnabled}
             <div class="output-row">
               <div class="cat-cell">
                 <SvgIcon name="Settings" size={14} strokeWidth={2} />
-                <span>Все файлы</span>
+                <span>{t("convSet.allFiles")}</span>
               </div>
               <div class="suffix-slot">
                 <input
                   type="text"
                   class="field suffix-input"
-                  aria-label="Общая приписка к имени файлов"
+                  aria-label={t("convSet.suffixSharedAria")}
                   placeholder="_conv"
                   maxlength={32}
                   bind:value={suffixShared}
                   disabled={disabled || !useSuffixShared}
                 />
               </div>
-              <label class="switch" title="Добавлять общую приписку к имени и защищать от перезаписи">
+              <label class="switch" title={t("convSet.suffixSharedToggle")}>
                 <input type="checkbox" bind:checked={useSuffixShared} {disabled} />
                 <span class="switch-track"></span>
               </label>
@@ -706,20 +707,20 @@
               <div class="output-row">
                 <div class="cat-cell">
                   <SvgIcon name="Video" size={14} strokeWidth={2} />
-                  <span>Видео</span>
+                  <span>{t("converter.cat.Video")}</span>
                 </div>
                 <div class="suffix-slot">
                   <input
                     type="text"
                     class="field suffix-input"
-                    aria-label="Приписка для видеофайлов"
+                    aria-label={t("convSet.suffixVideoAria")}
                     placeholder="_conv"
                     maxlength={32}
                     bind:value={suffixVideo}
                     disabled={disabled || !useSuffixVideo}
                   />
                 </div>
-                <label class="switch" title="Добавлять приписку к имени видеофайлов и защищать от перезаписи">
+                <label class="switch" title={t("convSet.suffixVideoToggle")}>
                   <input type="checkbox" bind:checked={useSuffixVideo} {disabled} />
                   <span class="switch-track"></span>
                 </label>
@@ -728,20 +729,20 @@
               <div class="output-row">
                 <div class="cat-cell">
                   <SvgIcon name="Audio" size={14} strokeWidth={2} />
-                  <span>Аудио</span>
+                  <span>{t("converter.cat.Audio")}</span>
                 </div>
                 <div class="suffix-slot">
                   <input
                     type="text"
                     class="field suffix-input"
-                    aria-label="Приписка для аудиофайлов"
+                    aria-label={t("convSet.suffixAudioAria")}
                     placeholder="_conv"
                     maxlength={32}
                     bind:value={suffixAudio}
                     disabled={disabled || !useSuffixAudio}
                   />
                 </div>
-                <label class="switch" title="Добавлять приписку к имени аудиофайлов и защищать от перезаписи">
+                <label class="switch" title={t("convSet.suffixAudioToggle")}>
                   <input type="checkbox" bind:checked={useSuffixAudio} {disabled} />
                   <span class="switch-track"></span>
                 </label>
@@ -750,20 +751,20 @@
               <div class="output-row">
                 <div class="cat-cell">
                   <SvgIcon name="Documents" size={14} strokeWidth={2} />
-                  <span>Документы</span>
+                  <span>{t("converter.cat.Document")}</span>
                 </div>
                 <div class="suffix-slot">
                   <input
                     type="text"
                     class="field suffix-input"
-                    aria-label="Приписка для документов"
+                    aria-label={t("convSet.suffixDocAria")}
                     placeholder="_conv"
                     maxlength={32}
                     bind:value={suffixDocument}
                     disabled={disabled || !useSuffixDocument}
                   />
                 </div>
-                <label class="switch" title="Добавлять приписку к имени документов и защищать от перезаписи">
+                <label class="switch" title={t("convSet.suffixDocToggle")}>
                   <input type="checkbox" bind:checked={useSuffixDocument} {disabled} />
                   <span class="switch-track"></span>
                 </label>
@@ -772,20 +773,20 @@
               <div class="output-row">
                 <div class="cat-cell">
                   <SvgIcon name="Images" size={14} strokeWidth={2} />
-                  <span>Фото</span>
+                  <span>{t("converter.cat.Image")}</span>
                 </div>
                 <div class="suffix-slot">
                   <input
                     type="text"
                     class="field suffix-input"
-                    aria-label="Приписка для изображений"
+                    aria-label={t("convSet.suffixImageAria")}
                     placeholder="_conv"
                     maxlength={32}
                     bind:value={suffixImage}
                     disabled={disabled || !useSuffixImage}
                   />
                 </div>
-                <label class="switch" title="Добавлять приписку к имени изображений и защищать от перезаписи">
+                <label class="switch" title={t("convSet.suffixImageToggle")}>
                   <input type="checkbox" bind:checked={useSuffixImage} {disabled} />
                   <span class="switch-track"></span>
                 </label>

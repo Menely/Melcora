@@ -1,5 +1,5 @@
-//! Состояние приложения `Melcora` в Tauri: композиция сервисов,
-//! реестр активных операций с токенами отмены и кольцевой буфер журнала.
+//! `Melcora` Tauri application state: service composition,
+//! active operations registry with cancellation tokens, and log ring buffer.
 
 use crate::auth::AuthStore;
 use crate::downloader::{MediaDownloader, YtdlpDownloader};
@@ -24,46 +24,46 @@ use tracing::warn;
 
 const MAX_LOG_HISTORY: usize = 1000;
 
-/// Общее потокобезопасное состояние настольного приложения `Melcora`.
+/// Shared thread-safe state of the `Melcora` desktop application.
 pub struct AppState {
-    /// Переносимые каталоги данных, временных файлов и логов.
+    /// Portable data, temp, and log directories.
     pub paths: Arc<PortablePaths>,
-    /// Полиморфная ссылка на [`AppPaths`].
+    /// Trait object reference to [`AppPaths`].
     pub app_paths: Arc<dyn AppPaths>,
-    /// Хранилище пользовательских настроек.
+    /// User settings store.
     pub settings: Arc<SettingsStore>,
-    /// Счётчики статистики и длительности работы.
+    /// Usage statistics and runtime duration counters.
     pub statistics: Arc<StatisticsStore>,
-    /// Хранилище пресетов авторизации.
+    /// Authentication preset store.
     pub auth_store: Arc<AuthStore>,
-    /// Сервис записи логов в файл с ротацией.
+    /// Rotating file logging service.
     pub log_service: Arc<FileLogService>,
-    /// Локатор портативных бинарников в `tools/`.
+    /// Portable binary locator under `tools/`.
     pub tool_locator: Arc<PortableToolLocator>,
-    /// Исполнитель внешних CLI-процессов с контролем дерева.
+    /// External CLI process runner with process-tree tracking.
     pub process_runner: Arc<SystemProcessRunner>,
-    /// Каталог и установка доверенных пакетов инструментов.
+    /// Catalog and installer for trusted tool packages.
     pub tool_packages: Arc<crate::tools::packages::ToolPackageManager>,
-    /// Индикатор прогресса в панели задач ОС.
+    /// OS taskbar progress indicator.
     pub taskbar: Arc<SystemTaskbarProgress>,
-    /// Сервис анализа медиафайлов через `ffprobe`.
+    /// Media file analyzer backed by `ffprobe`.
     pub media_probe: Arc<dyn MediaProbe>,
-    /// Сервис извлечения отдельных потоков контейнеров.
+    /// Container stream extractor service.
     pub stream_extractor: Arc<dyn StreamExtractor>,
-    /// Сервис анализа и загрузки через `yt-dlp`.
+    /// Media analyzer and downloader backed by `yt-dlp`.
     pub downloader: Arc<dyn MediaDownloader>,
-    /// Все доступные кодировщики медиа и документов.
+    /// All available media and document encoders.
     pub encoders: Vec<Arc<dyn MediaEncoder>>,
-    /// Буфер последних записей лога для UI (до 1000 строк).
+    /// Ring buffer of recent log entries for the UI (up to 1000 entries).
     pub log_history: Arc<Mutex<VecDeque<LogEntry>>>,
-    /// Активные контроллеры фоновых операций по ключу (`"converter"`, `"extractor"`, `"downloader"`).
+    /// Active background operation controllers keyed by tool (`"converter"`, `"extractor"`, `"downloader"`).
     pub operations: OperationRegistry,
-    /// Время запуска приложения для расчёта длительности сессии.
+    /// Application startup timestamp used to measure session duration.
     pub started_at: Instant,
 }
 
 impl AppState {
-    /// Инициализирует все сервисы, каталоги и кодировщики приложения.
+    /// Initializes all application services, directories, and encoders.
     #[must_use]
     pub fn initialize() -> Self {
         let paths = Arc::new(PortablePaths::from_executable().unwrap_or_else(|_| {
@@ -151,7 +151,7 @@ impl AppState {
         }
     }
 
-    /// Подключает трансляцию новых записей журнала в буфер и во все окна UI.
+    /// Subscribes UI windows and the ring buffer to incoming log entries.
     pub fn bind_log_forwarding(&self, app_handle: AppHandle) {
         let history = Arc::clone(&self.log_history);
         self.log_service
@@ -163,7 +163,7 @@ impl AppState {
                     guard.push_back(entry.clone());
                 }
                 if let Err(err) = app_handle.emit("melcora://log-entry", entry) {
-                    warn!("Не удалось отправить запись лога в интерфейс: {err}");
+                    warn!("Failed to emit log entry to UI: {err}");
                 }
             }));
     }

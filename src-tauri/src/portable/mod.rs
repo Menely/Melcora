@@ -1,4 +1,4 @@
-//! Портативные пути, политика хранения и публикация результатов.
+//! Portable paths, storage policy, and result publication.
 pub mod atomic;
 pub mod backdrop;
 pub(crate) mod commit;

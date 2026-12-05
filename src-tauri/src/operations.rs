@@ -1,4 +1,4 @@
-//! Владение операциями, их отмена и пауза независимо от команд Tauri.
+//! Operation ownership, cancellation, and pause control decoupled from Tauri commands.
 use crate::process::PauseController;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -11,18 +11,18 @@ pub(crate) struct OperationControl {
     pause: Arc<PauseController>,
 }
 
-/// Регистрация операции: освобождает только собственный контроллер при завершении.
+/// Operation lease that releases only its own controller on drop.
 pub struct OperationLease {
     key: String,
     control: OperationControl,
     registry: Arc<Mutex<HashMap<String, OperationControl>>>,
 }
 impl OperationLease {
-    /// Возвращает токен отмены операции.
+    /// Returns the operation cancellation token.
     pub fn token(&self) -> CancellationToken {
         self.control.token.clone()
     }
-    /// Возвращает контроллер паузы операции.
+    /// Returns the operation pause controller.
     pub fn pause(&self) -> Arc<PauseController> {
         Arc::clone(&self.control.pause)
     }
@@ -38,14 +38,14 @@ impl Drop for OperationLease {
         }
     }
 }
-/// Реестр операций: владеет отменой, паузой и занятостью временных ресурсов.
+/// Operation registry owning cancellation, pause, and temporary resource occupancy.
 #[derive(Default)]
 pub struct OperationRegistry {
     active_operations: Arc<Mutex<HashMap<String, OperationControl>>>,
 }
 
 impl OperationRegistry {
-    /// Регистрирует операцию с автоматическим освобождением и отменой предшественника.
+    /// Registers an operation with automatic release and cancels any predecessor with the same key.
     pub fn register_operation(&self, key: &str) -> OperationLease {
         let control = OperationControl {
             id: uuid::Uuid::new_v4(),
@@ -65,15 +65,15 @@ impl OperationRegistry {
             registry: Arc::clone(&self.active_operations),
         }
     }
-    /// Регистрирует команду, отказывая при занятом инструменте или очистке ресурсов.
+    /// Registers a command, rejecting it if the tool slot is busy or cleanup is active.
     pub fn try_register_operation(&self, key: &str) -> Result<OperationLease, String> {
         self.acquire_operation(key, false)
     }
-    /// Исключительно резервирует каталог временных ресурсов для очистки.
+    /// Exclusively reserves the temporary directory for cleanup.
     pub fn reserve_cleanup(&self) -> Result<OperationLease, String> {
         self.acquire_operation("__temp_cleanup__", true)
     }
-    /// Исключительно резервирует инструменты до окончания установки.
+    /// Exclusively reserves tools until package installation finishes.
     pub fn reserve_tool_install(
         &self,
         window_label: &str,
@@ -107,7 +107,9 @@ impl OperationRegistry {
                 .keys()
                 .any(|key| key.starts_with("__tool_install__:"))
         {
-            return Err("Операция уже выполняется или временные ресурсы заняты".to_owned());
+            return Err(
+                "Operation is already in progress or temporary resources are busy".to_owned(),
+            );
         }
         let control = OperationControl {
             id: uuid::Uuid::new_v4(),
@@ -121,7 +123,7 @@ impl OperationRegistry {
             registry: Arc::clone(&self.active_operations),
         })
     }
-    /// Ставит активную операцию на паузу и замораживает её дочерние процессы.
+    /// Pauses an active operation and suspends its child processes.
     #[must_use]
     pub fn pause_operation(&self, key: &str) -> bool {
         let pause = {
@@ -136,7 +138,7 @@ impl OperationRegistry {
         pause.is_some_and(|ctrl| ctrl.pause())
     }
 
-    /// Снимает активную операцию с паузы и возобновляет её дочерние процессы.
+    /// Resumes an active operation and its suspended child processes.
     #[must_use]
     pub fn resume_operation(&self, key: &str) -> bool {
         let pause = {
@@ -151,7 +153,7 @@ impl OperationRegistry {
         pause.is_some_and(|ctrl| ctrl.resume())
     }
 
-    /// Отменяет активную операцию по ключу и возвращает `true`, если она была активна.
+    /// Cancels an active operation by key and returns `true` if it was active.
     #[must_use]
     pub fn cancel_operation(&self, key: &str) -> bool {
         let registry = self
@@ -169,7 +171,7 @@ impl OperationRegistry {
         cancelled
     }
 
-    /// Отменяет все активные фоновые операции (например, при закрытии главного окна).
+    /// Cancels all active background operations (e.g., when closing the main window).
     pub fn cancel_all_operations(&self) {
         if let Ok(guard) = self.active_operations.lock() {
             for ctrl in guard.values() {

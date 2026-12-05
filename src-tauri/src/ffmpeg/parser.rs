@@ -1,21 +1,21 @@
-//! Чистые функции разбора вывода `ffmpeg`/`ffprobe` и подбора расширений потоков.
+//! Pure functions for parsing `ffmpeg`/`ffprobe` output and resolving stream extensions.
 
 use crate::MediaStreamInfo;
 use serde_json::Value;
 use std::time::Duration;
 
-/// Краткое описание потока контейнера для построения аргументов извлечения.
+/// Brief container stream descriptor used to build extraction arguments.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StreamDescriptor {
-    /// Абсолютный индекс потока в контейнере.
+    /// Absolute stream index within the container.
     pub index: i32,
-    /// Внутренний тип потока ffmpeg: `"v"`, `"a"`, `"s"`, `"t"`.
+    /// Internal ffmpeg stream type: `"v"`, `"a"`, `"s"`, `"t"`.
     pub kind: &'static str,
-    /// Имя кодека в нижнем регистре.
+    /// Lowercase codec name.
     pub codec: String,
 }
 
-/// Разбирает процент выполнения из строки вывода `ffmpeg` вида `time=HH:MM:SS.ff`.
+/// Parses the completion percentage from an `ffmpeg` output line like `time=HH:MM:SS.ff`.
 #[must_use]
 pub fn parse_progress(line: &str, total_duration: Duration) -> Option<f64> {
     if line.is_empty() || total_duration.is_zero() {
@@ -42,11 +42,11 @@ fn parse_ffmpeg_timestamp(value: &str) -> Option<f64> {
     Some(hours * 3600.0 + minutes * 60.0 + seconds)
 }
 
-/// Выделяет содержательную часть ошибки `ffmpeg`, отбрасывая строки прогресса и подсказку `Press [q]`.
+/// Extracts meaningful `ffmpeg` error lines, discarding progress lines and `Press [q]` prompts.
 #[must_use]
 pub fn extract_meaningful_error(standard_error: &str) -> String {
     if standard_error.trim().is_empty() {
-        return "Подробности отсутствуют.".to_owned();
+        return "No details available.".to_owned();
     }
 
     let mut meaningful: Vec<&str> = standard_error
@@ -65,7 +65,7 @@ pub fn extract_meaningful_error(standard_error: &str) -> String {
     }
 }
 
-/// Разбирает CSV-вывод `ffprobe -show_entries stream=index,codec_name,codec_type -of csv=p=0`.
+/// Parses CSV output from `ffprobe -show_entries stream=index,codec_name,codec_type -of csv=p=0`.
 #[must_use]
 pub fn parse_streams_csv(csv_output: &str) -> Vec<StreamDescriptor> {
     let mut streams = Vec::new();
@@ -99,7 +99,7 @@ pub fn parse_streams_csv(csv_output: &str) -> Vec<StreamDescriptor> {
     streams
 }
 
-/// Преобразует предварительно прочитанные [`MediaStreamInfo`] во внутренние дескрипторы.
+/// Converts pre-read [`MediaStreamInfo`] entries into internal stream descriptors.
 #[must_use]
 pub fn from_media_stream_infos(known: &[MediaStreamInfo]) -> Vec<StreamDescriptor> {
     known
@@ -115,7 +115,7 @@ pub fn from_media_stream_infos(known: &[MediaStreamInfo]) -> Vec<StreamDescripto
         .collect()
 }
 
-/// Разбирает JSON-вывод `ffprobe -print_format json -show_streams`.
+/// Parses JSON output from `ffprobe -print_format json -show_streams`.
 #[must_use]
 pub fn parse_streams_json(json_output: &str) -> Vec<MediaStreamInfo> {
     let Ok(root) = serde_json::from_str::<Value>(json_output) else {
@@ -160,7 +160,7 @@ pub fn parse_streams_json(json_output: &str) -> Vec<MediaStreamInfo> {
     result
 }
 
-/// Преобразует тип потока ffprobe во внутренний классификатор (`v`, `a`, `s`, `t`).
+/// Maps an ffprobe stream type to the internal classifier (`v`, `a`, `s`, `t`).
 #[must_use]
 pub fn map_codec_type_to_kind(codec_type: &str) -> Option<&'static str> {
     let trimmed = codec_type.trim();
@@ -180,7 +180,7 @@ pub fn map_codec_type_to_kind(codec_type: &str) -> Option<&'static str> {
     }
 }
 
-/// Определяет расширение выходного файла для извлекаемого потока.
+/// Determines the output file extension for an extracted stream.
 #[must_use]
 pub fn resolve_extension(stream: &StreamDescriptor, pack_to_containers: bool) -> &'static str {
     match stream.kind {

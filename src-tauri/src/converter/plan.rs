@@ -1,4 +1,4 @@
-//! Классификация входных файлов и построение плана пакетной конвертации.
+//! Input file classification and batch conversion plan builder.
 
 use crate::ConversionJob;
 use crate::settings::AppSettings;
@@ -19,17 +19,17 @@ const AUDIO_BITRATES: &[&str] = &["128k", "192k", "256k", "320k", "448k"];
 const PHOTO_QUALITIES: &[&str] = &["100", "90", "80", "70", "50"];
 const PNG_COMPRESSIONS: &[&str] = &["3", "6", "9"];
 
-/// Категория исходного файла по его расширению.
+/// Source file category determined by its extension.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub enum FileCategory {
-    /// Видеоконтейнеры (`mp4`, `mkv`, `avi`, `mov`, `webm`, `flv`).
+    /// Video containers (`mp4`, `mkv`, `avi`, `mov`, `webm`, `flv`).
     Video,
-    /// Аудиофайлы и неизвестные медиаформаты по умолчанию.
+    /// Audio files and default fallback for unrecognized media formats.
     Audio,
-    /// Документы (`pdf`, `docx`, `doc`, `txt`, `rtf`).
+    /// Documents (`pdf`, `docx`, `doc`, `txt`, `rtf`).
     Document,
-    /// Растровые изображения (`jpg`, `png`, `webp`, `avif`, `heic` и др.).
+    /// Raster images (`jpg`, `png`, `webp`, `avif`, `heic`, etc.).
     Image,
 }
 
@@ -48,7 +48,7 @@ const IMAGE_EXTENSIONS: &[&str] = &[
     "jpg", "jpeg", "png", "webp", "avif", "bmp", "heic", "heif", "gif", "tiff", "tif", "ico", "tga",
 ];
 
-/// Возвращает категорию файла, соответствующую логике выбора кодировщика.
+/// Returns the file category matching the encoder selection logic.
 #[must_use]
 pub fn classify_category(file_path: &Path) -> FileCategory {
     let ext = file_path
@@ -71,8 +71,8 @@ pub fn classify_category(file_path: &Path) -> FileCategory {
     }
 }
 
-/// Проверяет, относится ли файл по расширению к поддерживаемым медиа- или документ-форматам.
-/// Используется при рекурсивном сканировании папок для отсеивания системных и служебных файлов.
+/// Checks whether the file extension belongs to supported media or document formats.
+/// Used during recursive folder scanning to filter out system and auxiliary files.
 #[must_use]
 pub fn is_supported_converter_file(file_path: &Path) -> bool {
     let Some(ext) = file_path
@@ -89,22 +89,22 @@ pub fn is_supported_converter_file(file_path: &Path) -> bool {
         || IMAGE_EXTENSIONS.contains(&ext.as_str())
 }
 
-/// Форматирует размер файла в байтах в человекочитаемый вид (`0 МБ`, `МБ`, `ГБ`).
+/// Formats a file size in bytes into a human-readable string (`0 MB`, `MB`, `GB`).
 #[must_use]
 pub fn format_size(bytes: u64) -> String {
     if bytes == 0 {
-        return "0 МБ".to_string();
+        return "0 MB".to_string();
     }
 
     let mb = bytes as f64 / 1_048_576.0;
     if mb >= 1024.0 {
-        format!("{:.2} ГБ", mb / 1024.0)
+        format!("{:.2} GB", mb / 1024.0)
     } else {
-        format!("{mb:.1} МБ")
+        format!("{mb:.1} MB")
     }
 }
 
-/// Возвращает элемент списка по индексу с откатом к значению по умолчанию.
+/// Returns the list element at the given index, falling back to `fallback` if out of bounds.
 #[must_use]
 pub fn resolve_choice<'a>(options: &[&'a str], index: i32, fallback: &'a str) -> &'a str {
     usize::try_from(index)
@@ -113,95 +113,95 @@ pub fn resolve_choice<'a>(options: &[&'a str], index: i32, fallback: &'a str) ->
         .unwrap_or(fallback)
 }
 
-/// Параметры пакетной конвертации на основе индексов выбранных настроек.
+/// Batch conversion options derived from selected UI setting indices.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub struct ConversionOptions {
-    /// Целевой каталог сохранения результатов.
+    /// Target output directory for converted files.
     pub target_directory: PathBuf,
-    /// Индекс формата видео (`MKV`, `MP4`, `MOV`, `WebM`, `AVI`, `M4V`, `TS`).
+    /// Video format index (`MKV`, `MP4`, `MOV`, `WebM`, `AVI`, `M4V`, `TS`).
     pub video_format_index: i32,
-    /// Индекс режима аудио при конвертации видео (`0` — копировать, `1` — перекодировать, `2` — удалить).
+    /// Audio handling mode for video conversion (`0` - copy, `1` - transcode, `2` - remove).
     pub video_audio_copy_index: i32,
-    /// Индекс формата аудио при перекодировании видео (`AAC`, `OPUS`, `MP3`, `AC3`, `EAC3`, `FLAC`).
+    /// Audio format index when transcoding video (`AAC`, `OPUS`, `MP3`, `AC3`, `EAC3`, `FLAC`).
     #[serde(default)]
     pub video_audio_format_index: i32,
-    /// Индекс режима субтитров при конвертации видео (`0` — копировать, `1` — конвертировать, `2` — удалить).
+    /// Subtitle mode for video conversion (`0` - copy, `1` - convert, `2` - remove).
     #[serde(default)]
     pub video_subtitle_mode_index: i32,
-    /// Индекс формата субтитров при конвертации (`SRT`, `ASS`, `WebVTT`, `MOV_TEXT`).
+    /// Subtitle format index when converting (`SRT`, `ASS`, `WebVTT`, `MOV_TEXT`).
     #[serde(default)]
     pub video_subtitle_format_index: i32,
-    /// Индекс формата аудио (`AAC`, `WAV`, `FLAC`, `OPUS`, `MP3`, `ALAC`, `AC3`, `EAC3`).
+    /// Audio format index (`AAC`, `WAV`, `FLAC`, `OPUS`, `MP3`, `ALAC`, `AC3`, `EAC3`).
     pub audio_format_index: i32,
-    /// Индекс движка кодирования AAC (`0` — FFmpeg, `1` — QAAC).
+    /// AAC encoder engine index (`0` - FFmpeg, `1` - QAAC).
     #[serde(default)]
     pub audio_aac_encoder_index: i32,
-    /// Индекс качества QAAC (`VBR 109`, `VBR 112`, `VBR 127`).
+    /// QAAC quality preset index (`VBR 109`, `VBR 112`, `VBR 127`).
     pub qaac_quality_index: i32,
-    /// Индекс формата документов (`PDF`, `DOCX`, `DOC`).
+    /// Document format index (`PDF`, `DOCX`, `DOC`).
     pub document_format_index: i32,
-    /// Индекс формата изображений (`PNG`, `JPG`, `WEBP`, `AVIF`, `HEIC`, `BMP`, `JPEG`).
+    /// Image format index (`PNG`, `JPG`, `WEBP`, `AVIF`, `HEIC`, `BMP`, `JPEG`).
     pub photo_format_index: i32,
-    /// Индекс качества сжатия фото (`100`, `90`, `80`, `70`, `50`).
+    /// Image compression quality index (`100`, `90`, `80`, `70`, `50`).
     pub photo_quality_index: i32,
-    /// Индекс уровня сжатия PNG (`3`, `6`, `9`).
+    /// PNG compression level index (`3`, `6`, `9`).
     #[serde(default = "default_png_compression_index")]
     pub png_compression_index: i32,
-    /// Индекс битности WAV (`16-bit`, `24-bit`, `32-bit Float`).
+    /// WAV bit depth index (`16-bit`, `24-bit`, `32-bit Float`).
     pub wav_bit_depth_index: i32,
-    /// Индекс степени сжатия FLAC (`4`, `6`, `8`, `10`, `12`).
+    /// FLAC compression level index (`4`, `6`, `8`, `10`, `12`).
     pub flac_compression_index: i32,
-    /// Индекс битрейта сжатого аудио (`128k`, `192k`, `256k`, `320k`, `448k`).
+    /// Compressed audio bitrate index (`128k`, `192k`, `256k`, `320k`, `448k`).
     pub bitrate_index: i32,
-    /// Использовать ли режим без потерь для WebP.
+    /// Whether to use lossless mode for WebP.
     pub is_webp_lossless: bool,
-    /// Общий флаг перезаписи (устаревший, резервный).
+    /// Legacy global overwrite flag (fallback).
     #[serde(default)]
     pub overwrite_existing: bool,
-    /// Перезаписывать ли выходные видеофайлы.
+    /// Whether to overwrite existing output video files.
     #[serde(default)]
     pub overwrite_video: bool,
-    /// Пользовательский суффикс к имени выходных видеофайлов.
+    /// Custom filename suffix for output video files.
     #[serde(default)]
     pub suffix_video: String,
-    /// Перезаписывать ли выходные аудиофайлы.
+    /// Whether to overwrite existing output audio files.
     #[serde(default)]
     pub overwrite_audio: bool,
-    /// Пользовательский суффикс к имени выходных аудиофайлов.
+    /// Custom filename suffix for output audio files.
     #[serde(default)]
     pub suffix_audio: String,
-    /// Перезаписывать ли выходные документы.
+    /// Whether to overwrite existing output document files.
     #[serde(default)]
     pub overwrite_document: bool,
-    /// Пользовательский суффикс к имени выходных документов.
+    /// Custom filename suffix for output document files.
     #[serde(default)]
     pub suffix_document: String,
-    /// Перезаписывать ли выходные изображения.
+    /// Whether to overwrite existing output image files.
     #[serde(default)]
     pub overwrite_image: bool,
-    /// Пользовательский суффикс к имени выходных изображений.
+    /// Custom filename suffix for output image files.
     #[serde(default)]
     pub suffix_image: String,
-    /// Максимальное число одновременно обрабатываемых видео (`0` — авто).
+    /// Maximum concurrent video conversions (`0` - auto).
     #[serde(default)]
     pub concurrency_video: i32,
-    /// Максимальное число одновременно обрабатываемых аудио (`0` — авто).
+    /// Maximum concurrent audio conversions (`0` - auto).
     #[serde(default)]
     pub concurrency_audio: i32,
-    /// Максимальное число одновременно обрабатываемых документов (`0` — авто).
+    /// Maximum concurrent document conversions (`0` - auto).
     #[serde(default)]
     pub concurrency_document: i32,
-    /// Максимальное число одновременно обрабатываемых изображений (`0` — авто).
+    /// Maximum concurrent image conversions (`0` - auto).
     #[serde(default)]
     pub concurrency_image: i32,
-    /// Сохранять ли результаты в папку исходного файла (если не переопределено выше).
+    /// Whether to save results into the source file's directory unless overridden above.
     #[serde(default)]
     pub save_alongside_original: bool,
-    /// Индивидуальные папки сохранения по категориям файлов.
+    /// Per-category output directory overrides.
     #[serde(default)]
     pub category_target_directories: BTreeMap<FileCategory, PathBuf>,
-    /// Индивидуальные папки сохранения по путям отдельных файлов.
+    /// Per-file output directory overrides keyed by file path.
     #[serde(default)]
     pub file_target_directories: BTreeMap<String, PathBuf>,
 }
@@ -235,7 +235,7 @@ fn resolve_suffix_policy(
 }
 
 impl ConversionOptions {
-    /// Создаёт параметры конвертации на основе текущих пользовательских настроек.
+    /// Creates conversion options from the current user settings.
     #[must_use]
     pub fn from_settings(target_directory: impl Into<PathBuf>, settings: &AppSettings) -> Self {
         let (overwrite_video, suffix_video) =
@@ -296,54 +296,54 @@ impl ConversionOptions {
     }
 }
 
-/// План пакетной конвертации с разбивкой заданий по категориям.
+/// Batch conversion plan with jobs grouped by category.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub struct ConversionPlan {
-    /// Задания конвертации видеоконтейнеров.
+    /// Video container conversion jobs.
     pub video_jobs: Vec<ConversionJob>,
-    /// Задания кодирования аудио.
+    /// Audio encoding jobs.
     pub audio_jobs: Vec<ConversionJob>,
-    /// Задания конвертации изображений.
+    /// Image conversion jobs.
     pub image_jobs: Vec<ConversionJob>,
-    /// Задания конвертации документов.
+    /// Document conversion jobs.
     pub document_jobs: Vec<ConversionJob>,
-    /// Пути к отсутствующим на диске исходным файлам.
+    /// Paths to source files missing on disk.
     pub missing_files: Vec<PathBuf>,
-    /// Выбранный формат видео.
+    /// Selected video format.
     pub selected_video_format: String,
-    /// Выбранный формат аудио.
+    /// Selected audio format.
     pub selected_audio_format: String,
-    /// Выбранный формат документов.
+    /// Selected document format.
     pub selected_document_format: String,
-    /// Выбранный формат изображений.
+    /// Selected image format.
     pub selected_photo_format: String,
-    /// Выбранное качество QAAC.
+    /// Selected QAAC quality preset.
     pub qaac_quality: String,
-    /// Выбранная битность WAV.
+    /// Selected WAV bit depth.
     pub wav_bit_depth: String,
-    /// Выбранная степень сжатия FLAC.
+    /// Selected FLAC compression level.
     pub flac_compression: String,
-    /// Выбранный битрейт аудио.
+    /// Selected audio bitrate.
     pub bitrate: String,
-    /// Выбранное качество изображений.
+    /// Selected image quality.
     pub photo_quality: String,
-    /// Максимальное число одновременно обрабатываемых видео (`0` — авто).
+    /// Maximum concurrent video conversions (`0` - auto).
     #[serde(default)]
     pub max_concurrent_video: usize,
-    /// Максимальное число одновременно обрабатываемых аудио (`0` — авто).
+    /// Maximum concurrent audio conversions (`0` - auto).
     #[serde(default)]
     pub max_concurrent_audio: usize,
-    /// Максимальное число одновременно обрабатываемых документов (`0` — авто).
+    /// Maximum concurrent document conversions (`0` - auto).
     #[serde(default)]
     pub max_concurrent_document: usize,
-    /// Максимальное число одновременно обрабатываемых изображений (`0` — авто).
+    /// Maximum concurrent image conversions (`0` - auto).
     #[serde(default)]
     pub max_concurrent_image: usize,
 }
 
 impl ConversionPlan {
-    /// Возвращает суммарное количество заданий во всех категориях.
+    /// Returns the total number of jobs across all categories.
     #[must_use]
     pub fn total_jobs(&self) -> usize {
         self.video_jobs.len()
@@ -353,7 +353,7 @@ impl ConversionPlan {
     }
 }
 
-/// Строит план пакетной конвертации по списку входных файлов и настройкам.
+/// Builds a batch conversion plan from the input file list and options.
 #[must_use]
 pub fn build_conversion_plan(files: &[PathBuf], options: &ConversionOptions) -> ConversionPlan {
     let mut plan = ConversionPlan {

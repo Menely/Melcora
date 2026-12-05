@@ -1,5 +1,5 @@
-//! Извлечение потоков из медиаконтейнеров: модели, правила фильтрации,
-//! дерево потоков с трёхсостоянийными чекбоксами и форматирование подписей.
+//! Media container stream extraction: models, filter rules,
+//! tri-state checkbox stream tree, and label formatting.
 
 pub mod filter;
 pub mod formatter;
@@ -20,22 +20,22 @@ use std::path::{Path, PathBuf};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-/// Тип потока внутри медиаконтейнера.
+/// Stream type inside a media container.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum StreamKind {
-    /// Видеопоток.
+    /// Video stream.
     Video,
-    /// Аудиодорожка.
+    /// Audio track.
     Audio,
-    /// Дорожка субтитров.
+    /// Subtitle track.
     Subtitle,
-    /// Вложение (например, шрифты контейнера MKV).
+    /// Attachment (for example, fonts inside an MKV container).
     Attachment,
 }
 
 impl StreamKind {
-    /// Возвращает строковый идентификатор типа потока, совместимый с ffprobe.
+    /// Returns the ffprobe-compatible string identifier for this stream type.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -46,7 +46,7 @@ impl StreamKind {
         }
     }
 
-    /// Преобразует строковое имя типа потока из ffprobe в [`StreamKind`] без аллокаций.
+    /// Parses an ffprobe stream type name into [`StreamKind`] without allocations.
     #[must_use]
     pub fn from_ffprobe_str(value: &str) -> Option<Self> {
         let trimmed = value.trim();
@@ -64,50 +64,50 @@ impl StreamKind {
     }
 }
 
-/// Подробные сведения об отдельном потоке внутри медиафайла.
+/// Detailed metadata for a single stream inside a media file.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub struct MediaStreamInfo {
-    /// Абсолютный индекс потока в контейнере.
+    /// Absolute stream index in the container.
     pub index: i32,
-    /// Тип потока (`video`, `audio`, `subtitle`, `attachment`).
+    /// Stream type (`video`, `audio`, `subtitle`, `attachment`).
     #[serde(rename = "Type")]
     pub stream_type: String,
-    /// Короткое имя кодека.
+    /// Short codec name.
     pub codec: String,
-    /// Полное название кодека.
+    /// Full codec name.
     pub codec_long_name: String,
-    /// Профиль кодека.
+    /// Codec profile.
     pub profile: String,
-    /// Ширина кадра (для видео).
+    /// Frame width (for video).
     pub width: u32,
-    /// Высота кадра (для видео).
+    /// Frame height (for video).
     pub height: u32,
-    /// Количество аудиоканалов (для аудио).
+    /// Number of audio channels (for audio).
     pub channels: u32,
-    /// Код языка потока.
+    /// Stream language code.
     pub language: String,
-    /// Имя вложенного файла (для вложений).
+    /// Embedded filename (for attachments).
     pub filename: String,
-    /// Название дорожки из метаданных.
+    /// Track title from metadata.
     pub title: String,
 }
 
-/// Набор флагов, определяющих состав и способ упаковки извлекаемых потоков.
+/// Flags controlling which stream types are extracted and how they are packaged.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub struct ExtractionFlags {
-    /// Извлекать ли видеопотоки.
+    /// Whether to extract video streams.
     pub extract_video: bool,
-    /// Извлекать ли аудиодорожки.
+    /// Whether to extract audio tracks.
     pub extract_audio: bool,
-    /// Извлекать ли субтитры.
+    /// Whether to extract subtitles.
     pub extract_subtitles: bool,
-    /// Извлекать ли шрифты (вложения).
+    /// Whether to extract fonts (attachments).
     pub extract_fonts: bool,
-    /// Упаковывать ли извлечённые потоки в контейнеры.
+    /// Whether to mux extracted streams into containers.
     pub pack_to_containers: bool,
-    /// Создавать ли отдельную подпапку для результатов файла.
+    /// Whether to create a separate subfolder for each file's outputs.
     pub create_subfolder: bool,
 }
 
@@ -124,28 +124,28 @@ impl Default for ExtractionFlags {
     }
 }
 
-/// Задание на извлечение потоков из медиаконтейнера.
+/// Job for extracting streams from a media container.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub struct ExtractionJob {
-    /// Уникальный идентификатор задания.
+    /// Unique job identifier.
     pub id: Uuid,
-    /// Абсолютный путь к исходному файлу.
+    /// Absolute path to the source file.
     pub input_file_path: PathBuf,
-    /// Абсолютный путь к каталогу назначения.
+    /// Absolute path to the destination directory.
     pub output_directory: PathBuf,
-    /// Флаги фильтрации и упаковки потоков.
+    /// Stream filtering and packaging flags.
     #[serde(flatten)]
     pub flags: ExtractionFlags,
-    /// Абсолютные индексы выбранных пользователем потоков.
-    /// `None` означает все потоки включённых типов; `Some(vec![])` — ничего не извлекать.
+    /// Absolute indices of user-selected streams.
+    /// `None` selects all streams of enabled types; `Some(vec![])` selects nothing.
     pub selected_streams: Option<Vec<i32>>,
-    /// Предварительно прочитанные сведения о потоках для пропуска повторного вызова ffprobe.
+    /// Pre-probed stream metadata to skip redundant ffprobe invocations.
     pub known_streams: Option<Vec<MediaStreamInfo>>,
 }
 
 impl ExtractionJob {
-    /// Создаёт новое задание на извлечение потоков.
+    /// Creates a new stream extraction job.
     #[must_use]
     pub fn create(
         input_file_path: impl Into<PathBuf>,
@@ -165,34 +165,34 @@ impl ExtractionJob {
     }
 }
 
-/// Промежуточный прогресс выполнения задания извлечения потоков.
+/// Intermediate progress report for a stream extraction job.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub struct ExtractionProgress {
-    /// Идентификатор задания.
+    /// Job identifier.
     pub job_id: Uuid,
-    /// Имя обрабатываемого файла.
+    /// Name of the file being processed.
     pub file_name: String,
-    /// Процент выполнения (`0.0..=100.0`).
+    /// Completion percentage (`0.0..=100.0`).
     pub percent_complete: f64,
-    /// Количество завершённых заданий.
+    /// Number of completed jobs.
     pub completed_jobs: usize,
 }
 
-/// Результат выполнения задания извлечения потоков.
+/// Outcome of a stream extraction job.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub struct ExtractionResult {
-    /// Идентификатор исходного задания.
+    /// Original job identifier.
     pub job_id: Uuid,
-    /// Признак успешного выполнения.
+    /// Whether extraction succeeded.
     pub is_success: bool,
-    /// Сообщение об ошибке (пустая строка при успехе).
+    /// Error message (empty string on success).
     pub error_message: String,
 }
 
 impl ExtractionResult {
-    /// Создаёт успешный результат извлечения.
+    /// Creates a successful extraction result.
     #[must_use]
     pub fn success(job_id: Uuid) -> Self {
         Self {
@@ -202,7 +202,7 @@ impl ExtractionResult {
         }
     }
 
-    /// Создаёт результат извлечения с ошибкой.
+    /// Creates a failed extraction result.
     #[must_use]
     pub fn failure(job_id: Uuid, error_message: impl Into<String>) -> Self {
         Self {
@@ -213,10 +213,10 @@ impl ExtractionResult {
     }
 }
 
-/// Контракт сервиса массового извлечения потоков из медиаконтейнеров.
+/// Service contract for batch stream extraction from media containers.
 #[async_trait]
 pub trait StreamExtractor: Send + Sync {
-    /// Выполняет пакет заданий на извлечение потоков.
+    /// Executes a batch of stream extraction jobs.
     async fn extract(
         &self,
         jobs: Vec<ExtractionJob>,
@@ -224,7 +224,7 @@ pub trait StreamExtractor: Send + Sync {
         cancellation_token: CancellationToken,
     ) -> Result<Vec<ExtractionResult>>;
 
-    /// Получает сведения о потоках внутри указанного файла.
+    /// Inspects stream metadata inside the specified file.
     async fn inspect_streams(
         &self,
         file_path: &Path,

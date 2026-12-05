@@ -1,5 +1,5 @@
-//! Tauri-команды работы с файловой системой, сканирования папок,
-//! очистки временного каталога и открытия проводника/файлового менеджера.
+//! Tauri commands for filesystem operations, recursive directory scanning,
+//! temporary directory cleanup, and revealing paths in the system file manager.
 
 use crate::AppPaths;
 use crate::commands::converter::ScannedFileEntry;
@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use tauri::State;
 use tracing::info;
 
-/// Рекурсивно разворачивает список файлов и папок в фоновом потоке с вычислением размеров и категорий.
+/// Recursively expands files and folders in a background thread, computing sizes and categories.
 #[tauri::command]
 pub async fn scan_paths_for_files_cmd(paths: Vec<String>) -> Vec<ScannedFileEntry> {
     tokio::task::spawn_blocking(move || scan_paths_for_files_sync(paths))
@@ -87,7 +87,7 @@ fn push_file_entry(path: &Path, out: &mut Vec<ScannedFileEntry>) {
     });
 }
 
-/// Очищает содержимое каталога временных файлов (сохраняя активный профиль `webview/`).
+/// Clears the temporary directory contents while preserving the active `webview/` profile.
 #[tauri::command]
 pub async fn clear_temp_directory_cmd(state: State<'_, AppState>) -> Result<usize, String> {
     let cleanup = state.operations.reserve_cleanup()?;
@@ -97,7 +97,7 @@ pub async fn clear_temp_directory_cmd(state: State<'_, AppState>) -> Result<usiz
         clear_temp_directory_sync(&temp_dir)
     })
     .await
-    .map_err(|err| format!("Сбой фоновой очистки временных файлов: {err}"))?
+    .map_err(|err| format!("Background temporary files cleanup failed: {err}"))?
 }
 
 fn clear_temp_directory_sync(temp_dir: &Path) -> Result<usize, String> {
@@ -122,11 +122,11 @@ fn clear_temp_directory_sync(temp_dir: &Path) -> Result<usize, String> {
         }
     }
 
-    info!(removed, "Очистка временного каталога завершена");
+    info!(removed, "Temporary directory cleanup completed");
     Ok(removed)
 }
 
-/// Открывает каталог или выделяет файл в системном файловом менеджере.
+/// Opens a directory or reveals a file in the system file manager.
 #[tauri::command]
 pub fn open_path_in_shell_cmd(path: String, reveal_file: bool) -> Result<(), String> {
     let target = PathBuf::from(&path);
@@ -138,7 +138,7 @@ pub fn open_path_in_shell_cmd(path: String, reveal_file: bool) -> Result<(), Str
     if ok {
         Ok(())
     } else {
-        Err("Не удалось открыть путь в файловом менеджере".to_string())
+        Err("Failed to open path in file manager".to_string())
     }
 }
 

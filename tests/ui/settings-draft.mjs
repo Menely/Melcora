@@ -9,4 +9,4 @@ const server={VideoFormatIndex:1, BitrateIndex:1};
 const pending={VideoFormatIndex:1, BitrateIndex:3};
 assert.deepEqual(mergeSettingsDraft(previous,server,pending),{VideoFormatIndex:1, BitrateIndex:3});
 assert.deepEqual(mergeSettingsDraft(previous,server,previous),server);
-process.stdout.write('Синхронизация настроек сохраняет локальный черновик и принимает внешние изменения.\n');
+process.stdout.write('Settings sync preserves local draft edits and accepts external changes.\n');

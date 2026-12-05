@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import SvgIcon from "./SvgIcon.svelte";
+  import { localizeCategoryTitle, localizeToolTitle, t } from "../lib/i18n/index.svelte";
   import type { ToolCategoryInfo } from "../lib/types";
 
   let {
@@ -89,19 +90,19 @@
 <svelte:window onpointerdown={handleWindowPointerDown} onkeydown={handleWindowKeyDown} />
 
 <aside bind:this={sidebarEl} class="sidebar-col" class:expanded>
-  <!-- Карточка 1: навигация и главная (высота синхронизирована с шапкой главной страницы) -->
+  <!-- Card 1: navigation toggle and Home button -->
   <div class="sidebar-card sidebar-card-top">
     <button
       type="button"
       class="nav-item toggle-btn"
-      title={expanded ? "Свернуть меню" : "Развернуть меню"}
-      aria-label={expanded ? "Свернуть меню навигации" : "Развернуть меню навигации"}
+      title={expanded ? t("nav.collapseMenu") : t("nav.expandMenu")}
+      aria-label={expanded ? t("nav.collapseAria") : t("nav.expandAria")}
       aria-expanded={expanded}
       onclick={onToggleExpanded}
     >
       <span class="nav-icon"><SvgIcon name="Menu" size={19} strokeWidth={2.45} /></span>
       {#if expanded}
-        <span class="nav-label muted">Навигация</span>
+        <span class="nav-label muted">{t("nav.navigation")}</span>
       {/if}
     </button>
 
@@ -109,30 +110,31 @@
       type="button"
       class="nav-item"
       class:active={activeTag === "Home"}
-      title="Главная"
-      aria-label="Главная"
+      title={t("nav.home")}
+      aria-label={t("nav.home")}
       onmouseenter={() => (openCategory = null)}
       onclick={() => pickTool("Home")}
     >
       <span class="nav-icon"><SvgIcon name="Home" size={19} strokeWidth={2.45} /></span>
       {#if expanded}
-        <span class="nav-label">Главная</span>
+        <span class="nav-label">{t("nav.home")}</span>
       {/if}
     </button>
   </div>
 
-  <!-- Карточка 2: все группы инструментов (начинается на одной линии с основной доской) -->
+  <!-- Card 2: tool category groups -->
   <div class="sidebar-card sidebar-card-tools">
     <div class="sidebar-scroll">
       {#each categories as cat (cat.tag)}
         {@const active = isGroupActive(cat)}
         {@const popoverOpen = openCategory?.tag === cat.tag}
+        {@const catLabel = localizeCategoryTitle(cat.tag, cat.title)}
         <button
           type="button"
           class="nav-item sidebar-group-btn"
           class:active
           class:popover-open={popoverOpen && !active}
-          aria-label={cat.title}
+          aria-label={catLabel}
           aria-haspopup="menu"
           aria-expanded={popoverOpen}
           onmouseenter={(e) => openGroupPopover(cat, e.currentTarget)}
@@ -147,7 +149,7 @@
         >
           <span class="nav-icon"><SvgIcon name={cat.tag} size={19} strokeWidth={2.45} /></span>
           {#if expanded}
-            <span class="nav-label">{cat.title}</span>
+            <span class="nav-label">{catLabel}</span>
             <span class="group-arrow"><SvgIcon name="ChevronRight" size={13} strokeWidth={2.25} /></span>
           {/if}
         </button>
@@ -155,20 +157,20 @@
     </div>
   </div>
 
-  <!-- Карточка 3: аналитика, логи и настройки -->
+  <!-- Card 3: analytics, logs, and settings -->
   <div class="sidebar-card sidebar-card-bottom">
     <button
       type="button"
       class="nav-item"
       class:active={activeTag === "Analytics"}
-      title="Аналитика"
-      aria-label="Аналитика"
+      title={t("nav.analytics")}
+      aria-label={t("nav.analytics")}
       onmouseenter={() => (openCategory = null)}
       onclick={() => pickTool("Analytics")}
     >
       <span class="nav-icon"><SvgIcon name="Analytics" size={19} strokeWidth={2.45} /></span>
       {#if expanded}
-        <span class="nav-label">Аналитика</span>
+        <span class="nav-label">{t("nav.analytics")}</span>
       {/if}
     </button>
 
@@ -176,14 +178,14 @@
       type="button"
       class="nav-item"
       class:active={activeTag === "GlobalLogs"}
-      title="Логи"
-      aria-label="Журнал логов"
+      title={t("nav.logs")}
+      aria-label={t("nav.logsAria")}
       onmouseenter={() => (openCategory = null)}
       onclick={() => pickTool("GlobalLogs")}
     >
       <span class="nav-icon"><SvgIcon name="GlobalLogs" size={19} strokeWidth={2.45} /></span>
       {#if expanded}
-        <span class="nav-label">Логи</span>
+        <span class="nav-label">{t("nav.logs")}</span>
       {/if}
     </button>
 
@@ -191,14 +193,14 @@
       type="button"
       class="nav-item"
       class:active={activeTag === "Settings"}
-      title="Настройки"
-      aria-label="Настройки"
+      title={t("nav.settings")}
+      aria-label={t("nav.settings")}
       onmouseenter={() => (openCategory = null)}
       onclick={() => pickTool("Settings")}
     >
       <span class="nav-icon"><SvgIcon name="Settings" size={19} strokeWidth={2.45} /></span>
       {#if expanded}
-        <span class="nav-label">Настройки</span>
+        <span class="nav-label">{t("nav.settings")}</span>
       {/if}
     </button>
   </div>
@@ -209,7 +211,7 @@
     class="group-popover panel"
     style="left: {popoverPos.left}px; top: {popoverPos.centerY}px;"
     role="menu"
-    aria-label={openCategory.title}
+    aria-label={localizeCategoryTitle(openCategory.tag, openCategory.title)}
     tabindex="-1"
     onmouseenter={clearCloseTimer}
     onmouseleave={scheduleClose}
@@ -225,9 +227,9 @@
           onclick={() => pickTool(tool.tag)}
         >
           <span class="popover-tool-ico"><SvgIcon name={tool.tag} size={16} strokeWidth={2.2} /></span>
-          <span class="popover-tool-title">{tool.title}</span>
+          <span class="popover-tool-title">{localizeToolTitle(tool.tag, tool.title)}</span>
           {#if !tool.isAvailable}
-            <span class="popover-soon">Скоро</span>
+            <span class="popover-soon">{t("common.soon")}</span>
           {/if}
         </button>
       {/each}
@@ -393,7 +395,7 @@
     font-size: 11.5px;
   }
 
-  /* Всплывающее меню инструментов группы при наведении (центрируется относительно иконки) */
+  /* Hover popover menu for grouped tools (vertically centered on the icon) */
   .group-popover {
     position: fixed;
     transform: translateY(-50%);
@@ -411,7 +413,7 @@
     animation: popover-in 240ms var(--ease-standard);
   }
 
-  /* Невидимый мостик слева, чтобы курсор не терял наведение при переходе к окну */
+  /* Invisible left bridge so the cursor keeps hover focus while moving into the popover */
   .group-popover::before {
     content: "";
     position: absolute;

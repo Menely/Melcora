@@ -1,5 +1,5 @@
-//! Хранилище пользовательских настроек `settings.json` с миграцией схемы v0→v3,
-//! санитизацией границ, резервным копированием повреждённых файлов и атомарной записью.
+//! User settings storage (`settings.json`) with v0->v3 schema migration,
+//! range sanitization, corrupted file backup, and atomic writes.
 
 use crate::write_atomic;
 use crate::{AppPaths, Result};
@@ -10,176 +10,185 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use tracing::warn;
 
-/// Имя файла настроек в каталоге данных.
+/// Settings file name inside the data directory.
 const SETTINGS_FILE_NAME: &str = "settings.json";
 
-/// Текущая версия схемы настроек (полностью совместима с C# `SettingsService`).
+/// Current settings schema version (fully compatible with the C# `SettingsService`).
 pub const CURRENT_SCHEMA_VERSION: i32 = 3;
 
-/// Название приложения по умолчанию.
+/// Default application name.
 pub const DEFAULT_APP_NAME: &str = "Melcora";
+/// Default UI language (`"ru"`).
+pub const DEFAULT_LANGUAGE: &str = "ru";
 
-/// Набор пользовательских настроек приложения.
+fn default_language() -> String {
+    DEFAULT_LANGUAGE.to_owned()
+}
+
+/// Application user settings.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase", default)]
 pub struct AppSettings {
-    /// Версия схемы для миграции.
+    /// Schema version for migrations.
     pub schema_version: i32,
-    /// Название программы, выводимое в заголовке окна и на главной странице.
+    /// Application name displayed in window title and home screen.
     pub app_name: String,
+    /// Interface language (`"ru"` or `"en"`).
+    #[serde(default = "default_language")]
+    pub language: String,
 
-    /// Индекс темы: `0` — светлая, `1` — тёмная, `2` — системная.
+    /// Theme index: `0` = Light, `1` = Dark, `2` = System.
     pub selected_theme_index: i32,
-    /// Индекс эффекта фона окна:
-    /// Windows (`2` — Acrylic, `4` — Glass Blur, `3` — без эффекта),
-    /// macOS (`0` — Подложка, `1` — Sidebar, `2` — Матовое стекло, `4` — Popover, `5` — FullScreenUI, `6` — Liquid Glass, `3` — без эффекта),
-    /// Linux (`2` — прозрачный буфер, `3` — сплошной фон).
+    /// Window backdrop effect index:
+    /// Windows (`2` = Acrylic, `4` = Glass Blur, `3` = None),
+    /// macOS (`0` = UnderWindowBackground, `1` = Sidebar, `2` = HudWindow, `4` = Popover, `5` = FullScreenUI, `6` = Liquid Glass, `3` = None),
+    /// Linux (`2` = transparent buffer, `3` = solid background).
     pub selected_backdrop_index: i32,
-    /// Интенсивность тонирования фона (`10..=95`, по умолчанию `50`).
+    /// Backdrop tint intensity (`10..=95`, default `50`).
     pub backdrop_intensity: i32,
-    /// Декоративная атмосфера фона (`0` — нет, `1` — Аврора, `2` — зерно, `3` — Аврора + зерно).
+    /// Decorative background atmosphere (`0` = none, `1` = Aurora, `2` = grain, `3` = Aurora + grain).
     pub backdrop_atmosphere: i32,
-    /// Имя файла портативного фонового изображения в каталоге данных (`backdrop.jpg` и т.п.).
+    /// Portable backdrop image file name in the data directory (`backdrop.jpg`, etc.).
     pub backdrop_image_path: String,
-    /// Радиус размытия пользовательского фонового изображения в пикселях (`0..=64`, по умолчанию `18`).
+    /// Custom backdrop image blur radius in pixels (`0..=64`, default `18`).
     pub backdrop_image_blur: i32,
-    /// Видимость (непрозрачность) пользовательского фонового изображения (`5..=100%`, по умолчанию `35`).
+    /// Custom backdrop image opacity (`5..=100%`, default `35`).
     pub backdrop_image_opacity: i32,
 
-    /// Индекс целевого формата видео в Конвертере.
+    /// Target video format index in Converter.
     pub video_format_index: i32,
-    /// Индекс режима аудио при конвертации видео (`0` — копировать, `1` — перекодировать, `2` — удалить).
+    /// Video audio handling mode index (`0` = copy, `1` = re-encode, `2` = remove).
     pub video_audio_copy_index: i32,
-    /// Индекс целевого формата аудио при перекодировании видео (`AAC`, `OPUS`, `MP3`, `AC3`, `EAC3`, `FLAC`).
+    /// Target audio format index when re-encoding video (`AAC`, `OPUS`, `MP3`, `AC3`, `EAC3`, `FLAC`).
     pub video_audio_format_index: i32,
-    /// Индекс режима субтитров при конвертации видео (`0` — копировать, `1` — конвертировать, `2` — удалить).
+    /// Video subtitle handling mode index (`0` = copy, `1` = convert, `2` = remove).
     pub video_subtitle_mode_index: i32,
-    /// Индекс целевого формата субтитров (`SRT`, `ASS`, `WebVTT`, `MOV_TEXT`).
+    /// Target subtitle format index (`SRT`, `ASS`, `WebVTT`, `MOV_TEXT`).
     pub video_subtitle_format_index: i32,
-    /// Индекс целевого формата аудио в Конвертере.
+    /// Target audio format index in Converter.
     pub audio_format_index: i32,
-    /// Индекс кодировщика для формата AAC (`0` — FFmpeg, `1` — QAAC).
+    /// AAC encoder index (`0` = FFmpeg, `1` = QAAC).
     pub audio_aac_encoder_index: i32,
-    /// Индекс качества QAAC.
+    /// QAAC quality index.
     pub qaac_quality_index: i32,
-    /// Индекс целевого формата документов.
+    /// Target document format index.
     pub document_format_index: i32,
-    /// Индекс целевого формата изображений (`0` — PNG по умолчанию).
+    /// Target image format index (`0` = PNG by default).
     pub photo_format_index: i32,
-    /// Индекс качества сжатия фото (`100`, `90`, `80`, `70`, `50`).
+    /// Photo compression quality index (`100`, `90`, `80`, `70`, `50`).
     pub photo_quality_index: i32,
-    /// Индекс уровня сжатия PNG (`0` — быстрое 3, `1` — стандарт 6, `2` — максимум 9).
+    /// PNG compression level index (`0` = fast 3, `1` = standard 6, `2` = maximum 9).
     pub png_compression_index: i32,
-    /// Индекс разрядности WAV (`0` — 16-bit, `1` — 24-bit, `2` — 32-bit Float).
+    /// WAV bit depth index (`0` = 16-bit, `1` = 24-bit, `2` = 32-bit Float).
     pub wav_bit_depth_index: i32,
-    /// Индекс уровня сжатия FLAC (`0`..=`4`).
+    /// FLAC compression level index (`0`..=`4`).
     pub flac_compression_index: i32,
-    /// Индекс битрейта аудио (`0` — 128k, `1` — 192k, `2` — 256k, `3` — 320k, `4` — 448k).
+    /// Audio bitrate index (`0` = 128k, `1` = 192k, `2` = 256k, `3` = 320k, `4` = 448k).
     pub bitrate_index: i32,
-    /// Режим сжатия WebP без потерь.
+    /// Lossless WebP compression mode.
     pub is_webp_lossless: bool,
-    /// Общий флаг перезаписи (устаревший, сохранён для совместимости).
+    /// Global overwrite flag (legacy, kept for compatibility).
     pub overwrite_existing: bool,
-    /// Включена ли приписка к имени выходных видеофайлов (по умолчанию выключена).
+    /// Whether output video filenames use a suffix (disabled by default).
     pub use_suffix_video: bool,
-    /// Перезаписывать ли выходные видеофайлы (для совместимости).
+    /// Whether to overwrite output video files (kept for compatibility).
     pub overwrite_video: bool,
-    /// Пользовательский суффикс к имени выходных видеофайлов.
+    /// Custom suffix for output video filenames.
     pub suffix_video: String,
-    /// Включена ли приписка к имени выходных аудиофайлов (по умолчанию выключена).
+    /// Whether output audio filenames use a suffix (disabled by default).
     pub use_suffix_audio: bool,
-    /// Перезаписывать ли выходные аудиофайлы (для совместимости).
+    /// Whether to overwrite output audio files (kept for compatibility).
     pub overwrite_audio: bool,
-    /// Пользовательский суффикс к имени выходных аудиофайлов.
+    /// Custom suffix for output audio filenames.
     pub suffix_audio: String,
-    /// Включена ли приписка к имени выходных документов (по умолчанию выключена).
+    /// Whether output document filenames use a suffix (disabled by default).
     pub use_suffix_document: bool,
-    /// Перезаписывать ли выходные документы (для совместимости).
+    /// Whether to overwrite output document files (kept for compatibility).
     pub overwrite_document: bool,
-    /// Пользовательский суффикс к имени выходных документов.
+    /// Custom suffix for output document filenames.
     pub suffix_document: String,
-    /// Включена ли приписка к имени выходных изображений (по умолчанию выключена).
+    /// Whether output image filenames use a suffix (disabled by default).
     pub use_suffix_image: bool,
-    /// Перезаписывать ли выходные изображения (для совместимости).
+    /// Whether to overwrite output image files (kept for compatibility).
     pub overwrite_image: bool,
-    /// Пользовательский суффикс к имени выходных изображений.
+    /// Custom suffix for output image filenames.
     pub suffix_image: String,
-    /// Активная вкладка категории в Конвертере (`0..=4`, где `4` — общие настройки).
+    /// Active category tab in Converter (`0..=4`, where `4` is shared settings).
     pub converter_active_category: i32,
-    /// Активная левая вкладка в Конвертере (`"files"` или `"logs"`).
+    /// Active left pane in Converter (`"files"` or `"logs"`).
     pub converter_left_pane: String,
-    /// Последняя папка сохранения в Конвертере.
+    /// Last output directory in Converter.
     pub converter_target_directory: String,
-    /// Сохранять ли сконвертированные файлы в папку соответствующего оригинала.
+    /// Whether to save converted files alongside each original file.
     pub converter_save_alongside_original: bool,
-    /// Включена ли общая настройка одновременной обработки для всех категорий.
+    /// Whether shared concurrency setting is enabled for all categories.
     pub converter_shared_concurrency_enabled: bool,
-    /// Общее число одновременно обрабатываемых файлов (`0` — Авто, `1..=8`).
+    /// Shared number of concurrent jobs (`0` = Auto, `1..=8`).
     pub converter_shared_concurrency: i32,
-    /// Число одновременно обрабатываемых видеофайлов (`0` — Авто, `1..=8`).
+    /// Concurrent video conversion jobs (`0` = Auto, `1..=8`).
     pub converter_concurrency_video: i32,
-    /// Число одновременно обрабатываемых аудиофайлов (`0` — Авто, `1..=8`).
+    /// Concurrent audio conversion jobs (`0` = Auto, `1..=8`).
     pub converter_concurrency_audio: i32,
-    /// Число одновременно обрабатываемых документов (`0` — Авто, `1..=8`).
+    /// Concurrent document conversion jobs (`0` = Auto, `1..=8`).
     pub converter_concurrency_document: i32,
-    /// Число одновременно обрабатываемых изображений (`0` — Авто, `1..=8`).
+    /// Concurrent image conversion jobs (`0` = Auto, `1..=8`).
     pub converter_concurrency_image: i32,
-    /// Включена ли общая настройка приписки к имени для всех категорий.
+    /// Whether shared filename suffix setting is enabled for all categories.
     pub converter_shared_suffix_enabled: bool,
-    /// Включена ли общая приписка к имени выходных файлов.
+    /// Whether the shared output filename suffix is enabled.
     pub use_suffix_shared: bool,
-    /// Общий суффикс к имени выходных файлов.
+    /// Shared suffix for output filenames.
     pub suffix_shared: String,
 
-    /// Режим загрузки (`0` — видео+аудио, `1` — аудио, `2` — видео+субтитры).
+    /// Download mode (`0` = video+audio, `1` = audio only, `2` = video+subtitles).
     pub download_type_index: i32,
-    /// Индекс качества загрузки видео.
+    /// Video download quality index.
     pub download_quality_index: i32,
-    /// Индекс формата аудио в Загрузчике.
+    /// Audio format index in Downloader.
     pub download_audio_format_index: i32,
-    /// Использовать ли cookies браузера.
+    /// Whether to use browser cookies.
     pub use_browser_cookies: bool,
-    /// Индекс выбранного браузера для cookies.
+    /// Selected browser index for cookies.
     pub selected_browser_index: i32,
-    /// Встраивать ли метаданные и обложку в загруженный файл.
+    /// Whether to embed metadata and cover art into the downloaded file.
     pub embed_metadata: bool,
-    /// Включена ли авторизация пресетом.
+    /// Whether preset authentication is enabled.
     pub is_auth_enabled: bool,
-    /// Упаковывать ли загруженные субтитры в MKV.
+    /// Whether to pack downloaded subtitles into MKV.
     pub downloader_pack_subs_into_mkv: bool,
-    /// Активная вкладка инфо-блока в Загрузчике (`"info"` или `"logs"`).
+    /// Active info panel tab in Downloader (`"info"` or `"logs"`).
     pub downloader_info_tab: String,
-    /// Последняя папка сохранения в Загрузчике.
+    /// Last output directory in Downloader.
     pub downloader_output_directory: String,
 
-    /// Извлекать ли видеопотоки в Экстракторе.
+    /// Whether to extract video streams in Extractor.
     pub extract_video: bool,
-    /// Извлекать ли аудиодорожки в Экстракторе.
+    /// Whether to extract audio tracks in Extractor.
     pub extract_audio: bool,
-    /// Извлекать ли субтитры в Экстракторе.
+    /// Whether to extract subtitles in Extractor.
     pub extract_subtitles: bool,
-    /// Извлекать ли шрифты/вложения в Экстракторе.
+    /// Whether to extract fonts/attachments in Extractor.
     pub extract_fonts: bool,
-    /// Упаковывать ли извлечённые потоки в контейнеры.
+    /// Whether to mux extracted streams into containers.
     pub pack_to_containers: bool,
-    /// Создавать ли подпапку для извлечённых файлов.
+    /// Whether to create a subfolder for extracted files.
     pub create_subfolder: bool,
-    /// Активная левая вкладка в Экстракторе (`"files"`, `"tree"` или `"logs"`).
+    /// Active left pane in Extractor (`"files"`, `"tree"`, or `"logs"`).
     pub extractor_left_pane: String,
-    /// Последняя папка сохранения в Экстракторе.
+    /// Last output directory in Extractor.
     pub extractor_output_directory: String,
-    /// Сохранять ли извлечённые потоки в папку соответствующего оригинала.
+    /// Whether to save extracted streams alongside each original file.
     pub extractor_save_alongside_original: bool,
 
-    /// Сохранённая ширина окна.
+    /// Saved window width.
     pub window_width: i32,
-    /// Сохранённая высота окна.
+    /// Saved window height.
     pub window_height: i32,
-    /// Сохранённая координата X окна (`-1` — не задана).
+    /// Saved window X coordinate (`-1` = unset).
     pub window_x: i32,
-    /// Сохранённая координата Y окна (`-1` — не задана).
+    /// Saved window Y coordinate (`-1` = unset).
     pub window_y: i32,
-    /// Сохранять ли размеры и положение главного окна между запусками.
+    /// Whether to persist main window size and position across launches.
     pub remember_window_size: bool,
 }
 
@@ -188,6 +197,7 @@ impl Default for AppSettings {
         Self {
             schema_version: 0,
             app_name: DEFAULT_APP_NAME.to_owned(),
+            language: default_language(),
             selected_theme_index: 2,
             selected_backdrop_index: 2,
             backdrop_intensity: 50,
@@ -266,7 +276,7 @@ impl Default for AppSettings {
 }
 
 impl AppSettings {
-    /// Нормализует название программы, подставляя [`DEFAULT_APP_NAME`] при пустом вводе.
+    /// Normalizes the application name, falling back to [`DEFAULT_APP_NAME`] when blank.
     pub fn set_app_name(&mut self, value: &str) {
         let trimmed = value.trim();
         self.app_name = if trimmed.is_empty() {
@@ -276,8 +286,8 @@ impl AppSettings {
         };
     }
 
-    /// Выполняет последовательную миграцию схемы с версий 0/1/2 до [`CURRENT_SCHEMA_VERSION`]
-    /// и ограничивает индексы темы/фона допустимыми диапазонами.
+    /// Runs sequential schema migration from versions 0/1/2 up to [`CURRENT_SCHEMA_VERSION`]
+    /// and clamps theme/backdrop indices and numeric settings to valid bounds.
     pub fn migrate_and_sanitize(&mut self) {
         if self.schema_version < 1 {
             self.schema_version = 1;
@@ -303,6 +313,11 @@ impl AppSettings {
         } else if trimmed_name.len() != self.app_name.len() {
             self.app_name = trimmed_name.to_owned();
         }
+        self.language = if self.language.trim().eq_ignore_ascii_case("en") {
+            "en".to_owned()
+        } else {
+            default_language()
+        };
 
         self.selected_theme_index = self.selected_theme_index.clamp(0, 2);
         self.selected_backdrop_index = self.selected_backdrop_index.clamp(0, 6);
@@ -355,7 +370,7 @@ impl AppSettings {
     }
 }
 
-/// Потокобезопасный менеджер чтения и сохранения настроек приложения.
+/// Thread-safe manager for reading and persisting application settings.
 pub struct SettingsStore {
     file_path: PathBuf,
     temp_dir: PathBuf,
@@ -372,7 +387,7 @@ impl std::fmt::Debug for SettingsStore {
 }
 
 impl SettingsStore {
-    /// Создаёт хранилище настроек и сразу загружает/мигрирует `settings.json`.
+    /// Creates the settings store and immediately loads/migrates `settings.json`.
     #[must_use]
     pub fn load(app_paths: &Arc<dyn AppPaths>) -> Self {
         let file_path = app_paths.data_directory().join(SETTINGS_FILE_NAME);
@@ -387,13 +402,13 @@ impl SettingsStore {
         }
     }
 
-    /// Возвращает путь к каталогу временных файлов.
+    /// Returns the path to the temporary files directory.
     #[must_use]
     pub fn temp_directory(&self) -> &Path {
         &self.temp_dir
     }
 
-    /// Возвращает актуальный снимок настроек.
+    /// Returns a current snapshot of the settings.
     #[must_use]
     pub fn snapshot(&self) -> AppSettings {
         self.state
@@ -402,7 +417,7 @@ impl SettingsStore {
             .unwrap_or_default()
     }
 
-    /// Обновляет настройки в памяти без немедленной записи на диск (для частых событий окна).
+    /// Updates settings in memory without immediately writing to disk (for frequent window events).
     pub fn update_in_memory<F>(&self, mutator: F)
     where
         F: FnOnce(&mut AppSettings),
@@ -412,7 +427,7 @@ impl SettingsStore {
         guard.migrate_and_sanitize();
     }
 
-    /// Атомарно применяет обновление к настройкам, санитизирует значения и сохраняет на диск.
+    /// Atomically applies a settings update, sanitizes values, and saves to disk.
     pub fn update<F>(&self, mutator: F) -> Result<AppSettings>
     where
         F: FnOnce(&mut AppSettings),
@@ -429,7 +444,7 @@ impl SettingsStore {
         Ok(snapshot)
     }
 
-    /// Объединяет изменения клиента с актуальным состоянием, отклоняя конфликты полей.
+    /// Merges client changes into the current state, rejecting conflicting field edits.
     pub fn merge_snapshot(
         &self,
         base: &AppSettings,
@@ -455,7 +470,7 @@ impl SettingsStore {
                 }
                 if target.get(key) != base.get(key) && target.get(key) != Some(value) {
                     return Err(crate::MelcoraError::InvalidInput(format!(
-                        "Настройка {key} изменена в другом окне; обновите экран"
+                        "Setting '{key}' was modified in another window; refresh the screen"
                     )));
                 }
                 target.insert(key.clone(), value.clone());
@@ -469,7 +484,7 @@ impl SettingsStore {
         Ok(updated)
     }
 
-    /// Сохраняет текущие настройки в `settings.json` атомарным переименованием.
+    /// Saves the current settings to `settings.json` via atomic rename.
     pub fn save(&self) -> Result<()> {
         let _persistence = self.persistence.lock().unwrap_or_else(|p| p.into_inner());
         let snapshot = self.snapshot();
@@ -499,7 +514,7 @@ fn load_from_disk(file_path: &Path) -> AppSettings {
     let content = match fs::read_to_string(file_path) {
         Ok(txt) => txt,
         Err(err) => {
-            warn!(error = %err, path = %file_path.display(), "Не удалось прочитать файл настроек");
+            warn!(error = %err, path = %file_path.display(), "Failed to read settings file");
             let mut defaults = AppSettings::default();
             defaults.migrate_and_sanitize();
             return defaults;
@@ -521,7 +536,7 @@ fn load_from_disk(file_path: &Path) -> AppSettings {
             warn!(
                 error = %err,
                 path = %file_path.display(),
-                "Файл настроек повреждён; создаётся резервная копия и применяются значения по умолчанию"
+                "Settings file is corrupted; creating backup and applying defaults"
             );
             backup_corrupted_file(file_path);
             let mut defaults = AppSettings::default();
@@ -538,6 +553,33 @@ fn backup_corrupted_file(file_path: &Path) {
     };
     let backup = file_path.with_file_name(format!("{name}.broken-{stamp}"));
     if let Err(err) = fs::rename(file_path, backup) {
-        warn!(error = %err, "Резервная копия повреждённого файла настроек не создана");
+        warn!(error = %err, "Failed to create backup of corrupted settings file");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn migrate_and_sanitize_normalizes_language_with_ru_fallback() {
+        let mut settings = AppSettings {
+            language: " EN ".to_owned(),
+            ..Default::default()
+        };
+        settings.migrate_and_sanitize();
+        assert_eq!(settings.language, "en");
+
+        settings.language = "ru".to_owned();
+        settings.migrate_and_sanitize();
+        assert_eq!(settings.language, "ru");
+
+        settings.language = "fr".to_owned();
+        settings.migrate_and_sanitize();
+        assert_eq!(settings.language, "ru");
+
+        settings.language = "   ".to_owned();
+        settings.migrate_and_sanitize();
+        assert_eq!(settings.language, "ru");
     }
 }

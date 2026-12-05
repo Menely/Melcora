@@ -1,5 +1,5 @@
-//! Исполнитель пакетной конвертации с маршрутизацией по категориям,
-//! контролем параллелизма, агрегацией прогресса и обновлением статистики.
+//! Batch conversion executor with category routing,
+//! concurrency control, progress aggregation, and statistics tracking.
 
 use super::plan::ConversionPlan;
 use crate::process::{current_pause_controller, with_pause_controller};
@@ -18,7 +18,7 @@ use tokio_util::sync::CancellationToken;
 use tracing::{Instrument, Span, error, info, warn};
 use uuid::Uuid;
 
-/// Оркестратор параллельной маршрутизации и выполнения плана конвертации.
+/// Orchestrator for parallel category routing and conversion plan execution.
 pub struct ConversionOrchestrator {
     encoders: Vec<Arc<dyn MediaEncoder>>,
     taskbar: Arc<dyn TaskbarProgress>,
@@ -34,7 +34,7 @@ impl std::fmt::Debug for ConversionOrchestrator {
 }
 
 impl ConversionOrchestrator {
-    /// Создаёт оркестратор с набором зарегистрированных кодировщиков и сервисом панели задач.
+    /// Creates an orchestrator with registered encoders and a taskbar progress service.
     #[must_use]
     pub fn new(
         encoders: Vec<Arc<dyn MediaEncoder>>,
@@ -48,7 +48,7 @@ impl ConversionOrchestrator {
         }
     }
 
-    /// Выполняет весь план конвертации по категориям с контролем параллелизма и прогресса.
+    /// Executes the entire conversion plan by category with concurrency and progress control.
     pub async fn execute_plan(
         &self,
         plan: &ConversionPlan,
@@ -60,7 +60,7 @@ impl ConversionOrchestrator {
             return Ok(Vec::new());
         }
 
-        info!("Запуск пакетной конвертации: всего заданий {total_jobs}");
+        info!("Starting batch conversion: total jobs {total_jobs}");
         self.taskbar
             .set_progress_state(TaskbarProgressState::Normal);
         self.taskbar.set_progress_percent(0.0);
@@ -124,7 +124,7 @@ impl ConversionOrchestrator {
                     return Err(MelcoraError::Cancelled);
                 }
                 Err(err) => {
-                    error!("Критическая ошибка пакетной конвертации: {err}");
+                    error!("Critical batch conversion error: {err}");
                     self.taskbar.set_progress_state(TaskbarProgressState::Error);
                     return Err(err);
                 }
@@ -138,7 +138,7 @@ impl ConversionOrchestrator {
         }
 
         info!(
-            "Пакетная конвертация завершена: успешно {}, с ошибкой {}",
+            "Batch conversion finished: succeeded {}, failed {}",
             all_results.iter().filter(|res| res.is_success).count(),
             all_results.iter().filter(|res| !res.is_success).count(),
         );
@@ -185,7 +185,7 @@ impl ConversionOrchestrator {
                 join_set.spawn(std::future::ready(Ok(ConversionResult::failure(
                     job.id,
                     format!(
-                        "Не найден кодировщик категории {category:?} для формата {}",
+                        "No encoder found in category {category:?} for format {}",
                         job.target_format
                     ),
                     Duration::ZERO,
@@ -262,7 +262,7 @@ async fn execute_single_job(
     let input_path = job.input_file_path.clone();
     let file_name = job_file_name(&job);
     let target_fmt = job.target_format.clone();
-    info!("Обработка «{file_name}» → {target_fmt}");
+    info!("Processing \"{file_name}\" -> {target_fmt}");
 
     let initial_overall = record_job_progress(&progress_map, job_id, 0.0, total_jobs);
     on_progress(
@@ -312,15 +312,12 @@ async fn execute_single_job(
         .with_input_path(&input_path);
     if result.is_success {
         info!(
-            "Готово: «{file_name}» ({:.1} с)",
+            "Done: \"{file_name}\" ({:.1} s)",
             result.duration.as_secs_f64()
         );
     } else {
-        let msg = result
-            .error_message
-            .as_deref()
-            .unwrap_or("неизвестная ошибка");
-        error!("Ошибка «{file_name}»: {msg}");
+        let msg = result.error_message.as_deref().unwrap_or("unknown error");
+        error!("Failed \"{file_name}\": {msg}");
     }
     let done_after = completed_counter.fetch_add(1, Ordering::Relaxed) + 1;
     let overall = record_job_progress(&progress_map, job_id, 100.0, total_jobs);
@@ -356,7 +353,7 @@ async fn collect_join_set_results(
                 return Err(MelcoraError::ProcessFailed {
                     executable: "ConversionOrchestrator".to_string(),
                     exit_code: Some(-1),
-                    message: format!("Аварийное завершение задачи конвертации: {join_err}"),
+                    message: format!("Conversion task panicked or aborted: {join_err}"),
                 });
             }
         }
@@ -466,7 +463,7 @@ fn record_conversion_stats(
         total_bytes,
         &pairs,
     ) {
-        warn!("Не удалось обновить подробную статистику конвертации: {err}");
+        warn!("Failed to update detailed conversion statistics: {err}");
     }
 }
 

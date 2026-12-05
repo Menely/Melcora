@@ -1,4 +1,4 @@
-//! Модель узла дерева экстрактора с трёхсостоянийным выбором и построитель заданий.
+//! Extractor tree node model with tri-state selection and extraction job builder.
 
 use super::formatter::{
     build_file_caption, format_file_size, format_track_label, get_track_icon_glyph,
@@ -10,44 +10,44 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Узел дерева экстрактора: файл (корень) или отдельная дорожка (дочерний узел).
+/// Extractor tree node: either a root file node or a child track node.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub struct ExtractorTreeNode {
-    /// Отображаемая строка в дереве.
+    /// Display string shown in the tree.
     pub display_text: String,
-    /// Глиф иконки для интерфейса.
+    /// Icon glyph for the UI.
     pub icon_glyph: String,
-    /// Абсолютный путь к исходному медиафайлу.
+    /// Absolute path to the source media file.
     pub file_path: PathBuf,
-    /// Индекс потока в контейнере (`-1` для корневого узла файла).
+    /// Stream index in the container (`-1` for a root file node).
     pub track_index: i32,
-    /// Тип потока (`video`, `audio`, `subtitle`, `attachment` или пусто для файла).
+    /// Stream type (`video`, `audio`, `subtitle`, `attachment`, or empty for a file node).
     pub track_type: String,
-    /// Кодек потока (`h264`, `aac`, `subrip`).
+    /// Stream codec (`h264`, `aac`, `subrip`).
     pub codec: String,
-    /// Код языка потока (`rus`, `eng`).
+    /// Stream language code (`rus`, `eng`).
     pub language: String,
-    /// Название дорожки из метаданных.
+    /// Track title from metadata.
     pub track_title: String,
-    /// Отформатированный размер файла (для корневых узлов).
+    /// Formatted file size (for root nodes).
     pub file_size_str: String,
-    /// Признак корневого файлового узла.
+    /// Whether this node represents a root file entry.
     pub is_file_node: bool,
-    /// Видим ли узел в дереве после применения глобальных фильтров типов.
+    /// Whether the node is visible after applying global type filters.
     pub is_visible: bool,
-    /// Состояние чекбокса: `Some(true)` — выбран, `Some(false)` — снят, `None` — частичный выбор.
+    /// Checkbox state: `Some(true)` checked, `Some(false)` unchecked, `None` indeterminate.
     pub check_state: Option<bool>,
-    /// Развёрнут ли узел в UI.
+    /// Whether the node is expanded in the UI.
     pub is_expanded: bool,
-    /// Кэшированные потоки `ffprobe` для пропуска повторного анализа при извлечении.
+    /// Cached `ffprobe` streams to skip re-probing during extraction.
     pub known_streams: Option<Vec<MediaStreamInfo>>,
-    /// Дочерние узлы потоков.
+    /// Child stream nodes.
     pub children: Vec<ExtractorTreeNode>,
 }
 
 impl ExtractorTreeNode {
-    /// Создаёт корневой файловый узел с вычисленной подписью и размером.
+    /// Creates a root file node with computed caption and formatted size.
     #[must_use]
     pub fn new_file(file_path: impl Into<PathBuf>) -> Self {
         let path = file_path.into();
@@ -74,7 +74,7 @@ impl ExtractorTreeNode {
         }
     }
 
-    /// Создаёт файловый узел сразу с готовыми дочерними узлами из отчёта `ffprobe`.
+    /// Creates a file node populated with child track nodes from an `ffprobe` report.
     #[must_use]
     pub fn from_probed_streams(
         file_path: impl Into<PathBuf>,
@@ -90,7 +90,7 @@ impl ExtractorTreeNode {
         root
     }
 
-    /// Создаёт дочерний узел потока из [`MediaStreamInfo`].
+    /// Creates a child stream node from [`MediaStreamInfo`].
     #[must_use]
     pub fn from_stream(file_path: &Path, stream: &MediaStreamInfo) -> Self {
         Self {
@@ -112,7 +112,7 @@ impl ExtractorTreeNode {
         }
     }
 
-    /// Изменяет выбор корневого узла и распространяет его только на видимых детей.
+    /// Toggles selection on the root node and propagates it only to visible children.
     pub fn set_file_checked(&mut self, selected: bool) {
         if !self.is_file_node {
             return;
@@ -125,7 +125,7 @@ impl ExtractorTreeNode {
         self.refresh_check_state();
     }
 
-    /// Изменяет выбор конкретного потока по `track_index` и пересчитывает состояние файла.
+    /// Toggles selection for a specific stream by `track_index` and recalculates file state.
     pub fn set_track_checked(&mut self, track_index: i32, selected: bool) {
         for child in &mut self.children {
             if child.track_index == track_index {
@@ -135,7 +135,7 @@ impl ExtractorTreeNode {
         self.refresh_check_state();
     }
 
-    /// Пересчитывает трёхсостоянийный чекбокс файла на основе видимых потоков.
+    /// Recalculates the file's tri-state checkbox from its visible streams.
     pub fn refresh_check_state(&mut self) {
         if !self.is_file_node || self.children.is_empty() {
             return;
@@ -163,7 +163,7 @@ impl ExtractorTreeNode {
         };
     }
 
-    /// Собирает отсортированный список индексов видимых выбранных потоков файла.
+    /// Collects a sorted list of indices for visible checked streams in this file.
     #[must_use]
     pub fn collect_selected_stream_indices(&self) -> Vec<i32> {
         let mut indices: BTreeSet<i32> = BTreeSet::new();
@@ -180,7 +180,7 @@ impl ExtractorTreeNode {
     }
 }
 
-/// Строит список [`ExtractionJob`] из дерева файлов только для файлов с выбранными потоками.
+/// Builds [`ExtractionJob`] entries from the file tree for files with selected streams.
 #[must_use]
 pub fn build_extraction_jobs(
     files: &[ExtractorTreeNode],

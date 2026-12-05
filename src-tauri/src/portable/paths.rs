@@ -1,4 +1,4 @@
-//! Выбор переносимых каталогов и платформенный откат при read-only запуске.
+//! Portable directory selection and platform fallback for read-only launches.
 use super::{TEMP_COUNTER, TEMP_FOLDER_NAME, WRITE_PROBE_PREFIX};
 use crate::{MelcoraError, Result};
 use std::{
@@ -8,17 +8,17 @@ use std::{
 };
 use std::{process, sync::atomic::Ordering};
 use tracing::{debug, error};
-/// Каталоги хранения переносимых данных программы и временных файлов.
+/// Directories for storing portable application data and temporary files.
 pub trait AppPaths: Send + Sync {
-    /// Каталог данных программы: настройки, статистика, журналы, авторизация.
+    /// Application data directory: settings, statistics, logs, auth.
     fn data_directory(&self) -> &Path;
 
-    /// Каталог временных файлов (профили утилит, `yt-dlp-shim`, кэш WebView).
+    /// Temporary files directory (tool profiles, `yt-dlp-shim`, WebView cache).
     fn temp_directory(&self) -> &Path;
 }
 
-/// Реализация [`AppPaths`], хранящая данные рядом с исполняемым файлом
-/// (либо в заданном базовом каталоге для тестов).
+/// [`AppPaths`] implementation storing data next to the executable
+/// (or in a given base directory for tests).
 #[derive(Debug, Clone)]
 pub struct PortablePaths {
     data_directory: PathBuf,
@@ -26,15 +26,13 @@ pub struct PortablePaths {
 }
 
 impl PortablePaths {
-    /// Определяет каталоги данных относительно расположения текущего исполняемого файла.
-    /// На Linux/macOS (при запуске из read-only каталогов ОС, `AppImage` или `.app`-бандла)
-    /// и в защищённых каталогах Windows автоматически переключается на пользовательский каталог.
+    /// Resolves data directories relative to the current executable's location.
+    /// On Linux/macOS (when launched from read-only OS directories, `AppImage`, or `.app` bundle)
+    /// and in protected Windows directories, automatically falls back to a user directory.
     pub fn from_executable() -> Result<Self> {
         let exe_path = std::env::current_exe()?;
         let base_dir = exe_path.parent().map(Path::to_path_buf).ok_or_else(|| {
-            MelcoraError::InvalidInput(
-                "Не удалось определить каталог исполняемого файла".to_owned(),
-            )
+            MelcoraError::InvalidInput("Failed to determine executable directory".to_owned())
         })?;
 
         if can_use_portable_exe_dir(&base_dir) {
@@ -42,14 +40,8 @@ impl PortablePaths {
         }
 
         let (data_directory, temp_directory) = resolve_user_data_and_temp_dirs();
-        ensure_writable(
-            &data_directory,
-            "данных программы (пользовательский каталог)",
-        );
-        ensure_writable(
-            &temp_directory,
-            "временных файлов (пользовательский каталог)",
-        );
+        ensure_writable(&data_directory, "application data (user directory)");
+        ensure_writable(&temp_directory, "temporary files (user directory)");
 
         Ok(Self {
             data_directory,
@@ -57,14 +49,14 @@ impl PortablePaths {
         })
     }
 
-    /// Инициализирует пути относительно переданного базового каталога и проверяет права на запись.
+    /// Initializes paths relative to the supplied base directory and checks write permissions.
     #[must_use]
     pub fn from_base_dir(base_dir: impl Into<PathBuf>) -> Self {
         let data_directory = base_dir.into();
         let temp_directory = data_directory.join(TEMP_FOLDER_NAME);
 
-        ensure_writable(&data_directory, "данных программы");
-        ensure_writable(&temp_directory, "временных файлов");
+        ensure_writable(&data_directory, "application data");
+        ensure_writable(&temp_directory, "temporary files");
 
         Self {
             data_directory,
@@ -72,7 +64,7 @@ impl PortablePaths {
         }
     }
 
-    /// Возвращает путь к каталогу журналов (`logs/` рядом с данными программы).
+    /// Returns the path to the logs directory (`logs/` next to application data).
     #[must_use]
     pub fn logs_directory(&self) -> PathBuf {
         self.data_directory.join("logs")
@@ -95,13 +87,13 @@ fn ensure_writable(directory: &Path, purpose: &str) {
             error = %err,
             purpose = purpose,
             directory = %directory.display(),
-            "Каталог недоступен для записи. Данные сохраняться не будут."
+            "Directory is not writable. Data will not be saved."
         );
     } else {
         debug!(
             purpose = purpose,
             directory = %directory.display(),
-            "Каталог доступен для записи"
+            "Directory is writable"
         );
     }
 }

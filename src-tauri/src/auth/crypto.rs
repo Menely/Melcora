@@ -1,5 +1,5 @@
-//! Защита учётных данных авторизации (формат `v2:`):
-//! PBKDF2-HMAC-SHA256 (100 000 итераций) + AES-256-GCM с переносимым мастер-ключом.
+//! Credential protection (format `v2:`):
+//! PBKDF2-HMAC-SHA256 (100,000 iterations) + AES-256-GCM with a portable master key.
 
 use crate::auth::secret_file::create_private;
 use crate::{MelcoraError, Result};
@@ -22,11 +22,11 @@ const TAG_SIZE: usize = 16;
 const KEY_SIZE: usize = 32;
 const PBKDF2_ITERATIONS: u32 = 100_000;
 
-/// Префикс зашифрованных значений формата `v2`.
+/// Prefix of `v2`-encrypted values.
 pub const FORMAT_PREFIX: &str = "v2:";
 
-/// Шифрует открытый пароль в строку формата `v2:<salt>.<nonce>.<tag>.<cipher>`.
-/// Пустая строка возвращается без изменений.
+/// Encrypts a plaintext password into `v2:<salt>.<nonce>.<tag>.<cipher>`.
+/// Empty strings are returned unchanged.
 pub fn encrypt(plain_text: &str, key_file_path: &Path) -> Result<String> {
     if plain_text.is_empty() {
         return Ok(String::new());
@@ -39,14 +39,14 @@ pub fn encrypt(plain_text: &str, key_file_path: &Path) -> Result<String> {
 
     let key = derive_key(&salt, key_file_path, true)?;
     let cipher = Aes256Gcm::new_from_slice(&*key)
-        .map_err(|err| MelcoraError::Crypto(format!("Ошибка инициализации AES-256-GCM: {err}")))?;
+        .map_err(|err| MelcoraError::Crypto(format!("Failed to initialize AES-256-GCM: {err}")))?;
 
     let nonce = Nonce::from_slice(&nonce_bytes);
     let mut buffer = Zeroizing::new(plain_text.as_bytes().to_vec());
 
     let tag = cipher
         .encrypt_in_place_detached(nonce, &[], buffer.as_mut_slice())
-        .map_err(|err| MelcoraError::Crypto(format!("Ошибка шифрования AES-GCM: {err}")))?;
+        .map_err(|err| MelcoraError::Crypto(format!("AES-GCM encryption failed: {err}")))?;
 
     Ok(format!(
         "{FORMAT_PREFIX}{}.{}.{}.{}",
@@ -57,8 +57,8 @@ pub fn encrypt(plain_text: &str, key_file_path: &Path) -> Result<String> {
     ))
 }
 
-/// Расшифровывает строку формата `v2:`. Пустые и не зашифрованные legacy-строки
-/// возвращаются без изменений для обратной совместимости.
+/// Decrypts a `v2:`-formatted string. Empty and unencrypted legacy strings
+/// are returned unchanged for backward compatibility.
 pub fn decrypt(cipher_text: &str, key_file_path: &Path) -> Result<String> {
     if cipher_text.is_empty() {
         return Ok(String::new());
@@ -71,20 +71,22 @@ pub fn decrypt(cipher_text: &str, key_file_path: &Path) -> Result<String> {
     let parts: Vec<&str> = payload.split('.').collect();
     if parts.len() != 4 {
         return Err(MelcoraError::Crypto(
-            "Повреждён формат сохранённого пароля.".to_owned(),
+            "Stored password format is corrupted.".to_owned(),
         ));
     }
 
-    let salt = decode_exact_len(parts[0], SALT_SIZE, "соли")?;
-    let nonce_bytes = decode_exact_len(parts[1], NONCE_SIZE, "вектора инициализации")?;
-    let tag_bytes = decode_exact_len(parts[2], TAG_SIZE, "тега аутентификации")?;
-    let mut cipher_bytes = Zeroizing::new(BASE64.decode(parts[3]).map_err(|_| {
-        MelcoraError::Crypto("Некорректная Base64-последовательность шифротекста.".to_owned())
-    })?);
+    let salt = decode_exact_len(parts[0], SALT_SIZE, "salt")?;
+    let nonce_bytes = decode_exact_len(parts[1], NONCE_SIZE, "nonce")?;
+    let tag_bytes = decode_exact_len(parts[2], TAG_SIZE, "authentication tag")?;
+    let mut cipher_bytes = Zeroizing::new(
+        BASE64
+            .decode(parts[3])
+            .map_err(|_| MelcoraError::Crypto("Invalid Base64 ciphertext payload.".to_owned()))?,
+    );
 
     let key = derive_key(&salt, key_file_path, false)?;
     let cipher = Aes256Gcm::new_from_slice(&*key)
-        .map_err(|err| MelcoraError::Crypto(format!("Ошибка инициализации AES-256-GCM: {err}")))?;
+        .map_err(|err| MelcoraError::Crypto(format!("Failed to initialize AES-256-GCM: {err}")))?;
 
     let nonce = Nonce::from_slice(&nonce_bytes);
     let tag = Tag::from_slice(&tag_bytes);
@@ -93,21 +95,19 @@ pub fn decrypt(cipher_text: &str, key_file_path: &Path) -> Result<String> {
         .decrypt_in_place_detached(nonce, &[], cipher_bytes.as_mut_slice(), tag)
         .map_err(|_| {
             MelcoraError::Crypto(
-                "Пароль сохранён с другим мастер-ключом или повреждён и не может быть расшифрован."
+                "Password was saved with a different master key or is corrupted and cannot be decrypted."
                     .to_owned(),
             )
         })?;
 
-    // Проверяем UTF-8 на месте, чтобы не оставлять незанулённую копию буфера.
+    // Validate UTF-8 in place so no unzeroized copy of the buffer is left behind.
     let decoded = std::str::from_utf8(cipher_bytes.as_slice()).map_err(|_| {
-        MelcoraError::Crypto(
-            "Расшифрованные данные не являются корректной строкой UTF-8.".to_owned(),
-        )
+        MelcoraError::Crypto("Decrypted data is not a valid UTF-8 string.".to_owned())
     })?;
     Ok(decoded.to_owned())
 }
 
-/// Возвращает `true`, если строка имеет префикс зашифрованного формата `v2:`.
+/// Returns `true` if the value has the `v2:` encrypted format prefix.
 #[must_use]
 pub fn is_encrypted_blob(value: &str) -> bool {
     value.starts_with(FORMAT_PREFIX)
@@ -116,11 +116,11 @@ pub fn is_encrypted_blob(value: &str) -> bool {
 fn decode_exact_len(encoded: &str, expected_len: usize, field_name: &str) -> Result<Vec<u8>> {
     let bytes = BASE64
         .decode(encoded)
-        .map_err(|_| MelcoraError::Crypto(format!("Некорректные Base64-данные {field_name}.")))?;
+        .map_err(|_| MelcoraError::Crypto(format!("Invalid Base64 data for {field_name}.")))?;
 
     if bytes.len() != expected_len {
         return Err(MelcoraError::Crypto(format!(
-            "Повреждены служебные данные {field_name} (ожидалось {expected_len} байт)."
+            "Corrupted {field_name} metadata (expected {expected_len} bytes)."
         )));
     }
 
@@ -139,7 +139,7 @@ fn derive_key(
         }
         Err(error) => {
             return Err(MelcoraError::Crypto(format!(
-                "Мастер-ключ недоступен: {error}"
+                "Master key is unavailable: {error}"
             )));
         }
     };
@@ -150,11 +150,11 @@ fn derive_key(
 
 fn decode_master_key(text: &str) -> Result<Zeroizing<Vec<u8>>> {
     let decoded = BASE64.decode(text.trim()).map_err(|_| {
-        MelcoraError::Crypto("Мастер-ключ повреждён; восстановите исходный файл ключа.".to_owned())
+        MelcoraError::Crypto("Master key is corrupted; restore the original key file.".to_owned())
     })?;
     if decoded.len() != KEY_SIZE {
         return Err(MelcoraError::Crypto(
-            "Некорректная длина мастер-ключа; файл сохранён без изменений.".to_owned(),
+            "Invalid master key length; the key file was left unchanged.".to_owned(),
         ));
     }
     Ok(Zeroizing::new(decoded))
@@ -173,14 +173,14 @@ fn create_master_key(key_file_path: &Path) -> Result<Zeroizing<Vec<u8>>> {
         file.write_all(encoded.as_bytes())?;
         file.sync_all()?;
         drop(file);
-        // Публикуем готовый ключ без перезаписи уже существующего ключа другого вызова.
+        // Publish the generated key without overwriting an existing key from another call.
         publish_key(&temporary, key_file_path)?;
         Ok(())
     })();
     if temporary.exists()
         && let Err(error) = fs::remove_file(&temporary)
     {
-        tracing::warn!(error = %error, "Не удалось удалить временный файл мастер-ключа");
+        tracing::warn!(error = %error, "Failed to remove temporary master key file");
     }
     match outcome {
         Ok(()) => Ok(created),
@@ -200,7 +200,7 @@ fn publish_key(temporary: &Path, destination: &Path) -> std::io::Result<()> {
 #[allow(unsafe_code)]
 fn publish_key(temporary: &Path, destination: &Path) -> std::io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
-    // SAFETY: сигнатура и соглашение вызова соответствуют системной функции kernel32 MoveFileW.
+    // SAFETY: Signature and calling convention match the kernel32 `MoveFileW` system API.
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn MoveFileW(existing: *const u16, destination: *const u16) -> i32;
@@ -211,8 +211,8 @@ fn publish_key(temporary: &Path, destination: &Path) -> std::io::Result<()> {
         .encode_wide()
         .chain(Some(0))
         .collect();
-    // SAFETY: оба буфера живы во время вызова и завершены нулём. MoveFileW атомарно
-    // переносит файл внутри одного каталога и отказывает при существующей цели.
+    // SAFETY: Both buffers remain alive during the call and are null-terminated. `MoveFileW`
+    // atomically moves the file within the same directory and fails if the destination exists.
     if unsafe { MoveFileW(existing.as_ptr(), target.as_ptr()) } == 0 {
         return Err(std::io::Error::last_os_error());
     }

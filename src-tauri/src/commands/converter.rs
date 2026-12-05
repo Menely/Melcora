@@ -1,4 +1,4 @@
-//! Tauri-команды инструмента «Конвертер»: планирование и пакетное кодирование.
+//! Tauri commands for the Converter tool: batch planning and encoding.
 
 use crate::ConversionResult;
 use crate::state::AppState;
@@ -12,30 +12,30 @@ use std::sync::Arc;
 use tauri::{AppHandle, Emitter, State};
 use tracing::{error, info};
 
-/// Расширенное описание элемента файла в очереди конвертации.
+/// Extended description of a file item in the conversion queue.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ScannedFileEntry {
-    /// Абсолютный путь к файлу.
+    /// Absolute path to the file.
     pub path: String,
-    /// Имя файла.
+    /// File name.
     pub name: String,
-    /// Размер файла в байтах.
+    /// File size in bytes.
     pub size_bytes: u64,
-    /// Отформатированный размер (`МБ`/`ГБ`).
+    /// Formatted file size (`MB`/`GB`).
     pub size_formatted: String,
-    /// Категория (`Video`, `Audio`, `Document`, `Image`).
+    /// Category (`Video`, `Audio`, `Document`, `Image`).
     pub category: crate::FileCategory,
 }
 
-/// Строит план конвертации на основе списка файлов и настроек из интерфейса.
+/// Builds a conversion plan from the file list and UI options.
 #[tauri::command]
 pub fn build_conversion_plan_cmd(files: Vec<String>, options: ConversionOptions) -> ConversionPlan {
     let paths: Vec<PathBuf> = files.into_iter().map(PathBuf::from).collect();
     build_conversion_plan(&paths, &options)
 }
 
-/// Запускает пакетную конвертацию и транслирует прогресс в событие `melcora://conversion-progress`.
+/// Starts batch conversion and emits progress to `melcora://conversion-progress`.
 #[tauri::command]
 pub async fn start_conversion_cmd(
     app: AppHandle,
@@ -64,10 +64,7 @@ pub async fn start_conversion_cmd(
             Some(Arc::clone(&state.statistics)),
         );
 
-        info!(
-            "Запуск пакетной конвертации (заданий: {})",
-            plan.total_jobs()
-        );
+        info!("Starting batch conversion (jobs: {})", plan.total_jobs());
 
         let app_for_progress = app.clone();
         let window_label = window.label().to_owned();
@@ -83,7 +80,7 @@ pub async fn start_conversion_cmd(
         match result {
             Ok(list) => Ok(list),
             Err(err) => {
-                error!("Ошибка пакетной конвертации: {err}");
+                error!("Batch conversion failed: {err}");
                 Err(err.to_string())
             }
         }

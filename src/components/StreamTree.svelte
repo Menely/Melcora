@@ -5,6 +5,7 @@
   import { api } from "../lib/ipc";
   import { animateList, prefersReducedMotion } from "../lib/motion";
   import { portal } from "../lib/portal";
+  import { t } from "../lib/i18n/index.svelte";
   import type { ExtractorTreeNode, MediaStreamInfo } from "../lib/types";
 
   let {
@@ -61,12 +62,12 @@
   }
 
   function trackKindTitle(trackType: string): string {
-    const t = trackType.toLowerCase();
-    if (t === "video") return "Видео";
-    if (t === "audio") return "Аудио";
-    if (t === "subtitle") return "Субтитры";
-    if (t === "attachment") return "Вложение";
-    return "Поток";
+    const kind = trackType.toLowerCase();
+    if (kind === "video") return t("extractor.kind.video");
+    if (kind === "audio") return t("extractor.kind.audio");
+    if (kind === "subtitle") return t("extractor.kind.subtitle");
+    if (kind === "attachment") return t("extractor.kind.attachment");
+    return t("extractor.streamDefault");
   }
 
   function fileBaseAndExt(path: string): { stem: string; ext: string } {
@@ -99,7 +100,7 @@
         const tail = child.DisplayText.slice(dotPos + 1).trim();
         if (tail) return tail;
       }
-      return `Вложение #${child.TrackIndex}`;
+      return t("extractor.attachmentFallback", { index: child.TrackIndex });
     }
     const cleanTitle = child.TrackTitle.trim();
     if (cleanTitle) return cleanTitle;
@@ -167,13 +168,13 @@
     <div class="drop-icon">
       <SvgIcon name="Upload" size={34} strokeWidth={1.7} />
     </div>
-    <div class="drop-title">Перетащите видеофайлы или контейнеры сюда</div>
+    <div class="drop-title">{t("extractor.emptyTitle")}</div>
     <p class="drop-hint">
-      Анализ потоков выполняется через ffprobe. Поддерживаются MKV, MP4, MOV, AVI, WebM и аудиоконтейнеры.
+      {t("extractor.emptyHint")}
     </p>
     <div class="drop-btns">
-      <button class="btn" {disabled} onclick={onPickFiles}>Выбрать файлы</button>
-      <button class="btn" {disabled} onclick={onPickFolder}>Выбрать папку</button>
+      <button class="btn" {disabled} onclick={onPickFiles}>{t("common.selectFiles")}</button>
+      <button class="btn" {disabled} onclick={onPickFolder}>{t("common.selectFolder")}</button>
     </div>
   </div>
 {:else}
@@ -181,7 +182,7 @@
     <DropDashedFrame subtle={true} />
 
     <div class="tree-toolbar">
-      <div class="toolbar-hint">Клик по дорожке отмечает её для извлечения</div>
+      <div class="toolbar-hint">{t("extractor.treeHint")}</div>
       <div class="toolbar-actions">
         <button
           type="button"
@@ -190,7 +191,7 @@
           onclick={() => onSelectAllTracks(!allVisibleSelected)}
         >
           <SvgIcon name="Check" size={13} strokeWidth={2.2} />
-          <span>{allVisibleSelected ? "Снять все" : "Выбрать все"}</span>
+          <span>{allVisibleSelected ? t("extractor.deselectAll") : t("extractor.selectAll")}</span>
         </button>
         {#if nodes.length > 1}
           <button
@@ -199,7 +200,7 @@
             onclick={() => onExpandAll(!allExpanded)}
           >
             <SvgIcon name={allExpanded ? "ArrowUp" : "ArrowDown"} size={13} strokeWidth={2.1} />
-            <span>{allExpanded ? "Свернуть все" : "Развернуть все"}</span>
+            <span>{allExpanded ? t("extractor.collapseAll") : t("extractor.expandAll")}</span>
           </button>
         {/if}
       </div>
@@ -223,8 +224,11 @@
               type="button"
               class="expand-btn"
               class:expanded={fileNode.IsExpanded}
-              title={fileNode.IsExpanded ? "Свернуть" : "Развернуть"}
-              aria-label={`${fileNode.IsExpanded ? "Свернуть" : "Развернуть"} потоки файла ${nameParts.stem}`}
+              title={fileNode.IsExpanded ? t("extractor.collapse") : t("extractor.expand")}
+              aria-label={t("extractor.expandFileAria", {
+                action: fileNode.IsExpanded ? t("extractor.collapse") : t("extractor.expand"),
+                name: nameParts.stem,
+              })}
               aria-expanded={fileNode.IsExpanded}
               onclick={() => onToggleExpand(fIdx)}
             >
@@ -235,7 +239,7 @@
               type="button"
               role="checkbox"
               aria-checked={fileNode.CheckState === null ? "mixed" : fileNode.CheckState === true}
-              aria-label={`Выбрать видимые потоки файла ${nameParts.stem}`}
+              aria-label={t("extractor.selectVisibleAria", { name: nameParts.stem })}
               class="custom-check"
               class:is-checked={fileNode.CheckState === true}
               class:is-mixed={fileNode.CheckState === null}
@@ -268,7 +272,7 @@
             <span
               class="track-count tabular"
               class:active={selectedInFile > 0}
-              title="Выбрано дорожек из доступных"
+              title={t("extractor.tracksRatioTitle")}
             >
               {selectedInFile} / {visibleChildren.length}
             </span>
@@ -281,8 +285,8 @@
               <button
                 type="button"
                 class="row-btn"
-                title="Анализ MediaInfo"
-                aria-label={`Анализ MediaInfo для ${nameParts.stem}`}
+                title={t("extractor.mediaInfoTitle")}
+                aria-label={t("extractor.mediaInfoAria", { name: nameParts.stem })}
                 onclick={() => api.openMediaInfoWindow(fileNode.FilePath)}
               >
                 <SvgIcon name="Info" size={15} strokeWidth={2.15} />
@@ -290,8 +294,8 @@
               <button
                 type="button"
                 class="row-btn row-btn-del"
-                title="Удалить файл"
-                aria-label={`Удалить файл ${nameParts.stem}`}
+                title={t("extractor.removeFileTitle")}
+                aria-label={t("extractor.removeFileAria", { name: nameParts.stem })}
                 {disabled}
                 onclick={() => onRemoveFile(fileNode.FilePath)}
               >
@@ -303,7 +307,7 @@
           {#if fileNode.IsExpanded}
             <div class="children-col" transition:slide={{ duration: prefersReducedMotion() ? 0 : 200 }}>
               {#if visibleChildren.length === 0}
-                <div class="no-tracks">Нет потоков, подходящих под выбранные фильтры.</div>
+                <div class="no-tracks">{t("extractor.noMatchingTracks")}</div>
               {:else}
                 {#each visibleChildren as child (`${fileNode.FilePath}-${child.TrackIndex}`)}
                   {@const streamMeta = resolveStreamMeta(fileNode, child.TrackIndex)}
@@ -389,7 +393,7 @@
     use:portal
     class="ctx-menu"
     role="menu"
-    aria-label="Действия с файлом в дереве потоков"
+    aria-label={t("extractor.treeContextAria")}
     style="left: {menuPos.x}px; top: {menuPos.y}px;"
     transition:fly={{ y: -4, duration: prefersReducedMotion() ? 0 : 150 }}
   >
@@ -413,7 +417,7 @@
       }}
     >
       <span class="ctx-ico"><SvgIcon name="Check" size={15} strokeWidth={2} /></span>
-      <span class="ctx-label">Выбрать все дорожки файла</span>
+      <span class="ctx-label">{t("extractor.ctxSelectAllTracks")}</span>
     </button>
     <button
       type="button"
@@ -426,7 +430,7 @@
       }}
     >
       <span class="ctx-ico"><SvgIcon name="Close" size={15} strokeWidth={2} /></span>
-      <span class="ctx-label">Снять все дорожки файла</span>
+      <span class="ctx-label">{t("extractor.ctxDeselectAllTracks")}</span>
     </button>
 
     <div class="ctx-sep"></div>
@@ -440,7 +444,7 @@
       }}
     >
       <span class="ctx-ico"><SvgIcon name="Folder" size={15} strokeWidth={2} /></span>
-      <span class="ctx-label">Открыть в папке</span>
+      <span class="ctx-label">{t("extractor.ctxOpenInFolder")}</span>
     </button>
     <button
       type="button"
@@ -452,7 +456,7 @@
       }}
     >
       <span class="ctx-ico"><SvgIcon name="Info" size={15} strokeWidth={2} /></span>
-      <span class="ctx-label">Анализ MediaInfo</span>
+      <span class="ctx-label">{t("extractor.mediaInfoTitle")}</span>
     </button>
 
     <div class="ctx-sep"></div>
@@ -467,7 +471,7 @@
       }}
     >
       <span class="ctx-ico"><SvgIcon name="Trash" size={15} strokeWidth={2} /></span>
-      <span class="ctx-label">Удалить файл</span>
+      <span class="ctx-label">{t("extractor.removeFileTitle")}</span>
     </button>
   </div>
 {/if}

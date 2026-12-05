@@ -1,4 +1,4 @@
-//! Модели, контракт и внешние кодировщики медиафайлов и документов.
+//! Models, trait contract, and external media/document encoders.
 
 pub mod imagemagick;
 pub mod libreoffice;
@@ -18,40 +18,40 @@ use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-/// Потокобезопасный обратный вызов для передачи прогресса.
+/// Thread-safe callback for reporting progress.
 pub type ProgressCallback<T> = Arc<dyn Fn(T) + Send + Sync>;
 
-/// Категория кодировщика.
+/// Encoder category.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum EncoderCategory {
-    /// Аудиокодировщики (FFmpeg, QAAC/ALAC).
+    /// Audio encoders (FFmpeg, QAAC/ALAC).
     Audio,
-    /// Видеокодировщики и упаковщики контейнеров.
+    /// Video encoders and container remuxers.
     Video,
-    /// Кодировщики изображений (ImageMagick).
+    /// Image encoders (ImageMagick).
     Image,
-    /// Конвертеры документов (LibreOffice).
+    /// Document converters (LibreOffice).
     Document,
 }
 
-/// Единица задания на конвертацию одного файла.
+/// Single file conversion job unit.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub struct ConversionJob {
-    /// Уникальный идентификатор задания.
+    /// Unique job identifier.
     pub id: Uuid,
-    /// Абсолютный путь к исходному файлу.
+    /// Absolute path to the source file.
     pub input_file_path: PathBuf,
-    /// Абсолютный путь к каталогу назначения.
+    /// Absolute path to the destination directory.
     pub output_directory: PathBuf,
-    /// Целевой формат кодека или контейнера (например, `"QAAC"`, `"FLAC"`, `"MKV"`).
+    /// Target codec or container format (e.g., `"QAAC"`, `"FLAC"`, `"MKV"`).
     pub target_format: String,
-    /// Параметры кодирования в виде карты ключ-значение.
+    /// Encoding parameters as a key-value map.
     pub encoder_settings: BTreeMap<String, String>,
 }
 
 impl ConversionJob {
-    /// Создаёт новое задание конвертации с автоматически сгенерированным идентификатором.
+    /// Creates a new conversion job with an auto-generated identifier.
     #[must_use]
     pub fn create(
         input_file_path: impl Into<PathBuf>,
@@ -69,30 +69,30 @@ impl ConversionJob {
     }
 }
 
-/// Промежуточный отчёт о ходе выполнения задания конвертации.
+/// Intermediate progress report for a conversion job.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub struct ConversionProgress {
-    /// Идентификатор текущего задания.
+    /// Current job identifier.
     pub job_id: Uuid,
-    /// Имя обрабатываемого файла.
+    /// Name of the file being processed.
     pub file_name: String,
-    /// Процент выполнения в диапазоне `0.0..=100.0`.
+    /// Completion percentage in `0.0..=100.0`.
     pub percent_complete: f64,
-    /// Количество завершённых заданий в очереди.
+    /// Number of completed jobs in the queue.
     pub completed_jobs: usize,
-    /// Общее количество заданий в очереди.
+    /// Total number of jobs in the queue.
     pub total_jobs: usize,
-    /// Абсолютный путь к исходному файлу для точного сопоставления со строкой очереди в UI.
+    /// Absolute path to the source file for exact matching with the UI queue row.
     #[serde(default)]
     pub input_file_path: Option<PathBuf>,
-    /// Общий монотонный прогресс всей очереди с учётом параллельных потоков (`0.0..=100.0`).
+    /// Monotonic overall queue progress across parallel workers (`0.0..=100.0`).
     #[serde(default)]
     pub overall_percent: Option<f64>,
 }
 
 impl ConversionProgress {
-    /// Создаёт отчёт о прогрессе с безопасным ограничением процента в `0.0..=100.0`.
+    /// Creates a progress report with the percentage safely clamped to `0.0..=100.0`.
     #[must_use]
     pub fn new(
         job_id: Uuid,
@@ -118,7 +118,7 @@ impl ConversionProgress {
         }
     }
 
-    /// Прикрепляет путь к исходному файлу и общий процент очереди.
+    /// Attaches the source file path and overall queue percentage.
     #[must_use]
     pub fn with_context(
         mut self,
@@ -135,27 +135,27 @@ impl ConversionProgress {
     }
 }
 
-/// Итоговый результат выполнения одного задания конвертации.
+/// Final result of a single conversion job.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub struct ConversionResult {
-    /// Идентификатор задания.
+    /// Job identifier.
     pub job_id: Uuid,
-    /// Признак успешного завершения операции.
+    /// Whether the operation completed successfully.
     pub is_success: bool,
-    /// Путь к созданному выходному файлу при успехе.
+    /// Path to the created output file on success.
     pub output_file_path: Option<PathBuf>,
-    /// Описание ошибки при неуспехе.
+    /// Error description on failure.
     pub error_message: Option<String>,
-    /// Длительность выполнения задания.
+    /// Job execution duration.
     pub duration: Duration,
-    /// Абсолютный путь к исходному файлу для отображения результата в очереди UI.
+    /// Absolute path to the source file for displaying the result in the UI queue.
     #[serde(default)]
     pub input_file_path: Option<PathBuf>,
 }
 
 impl ConversionResult {
-    /// Создаёт успешный результат конвертации.
+    /// Creates a successful conversion result.
     #[must_use]
     pub fn success(job_id: Uuid, output_file_path: impl Into<PathBuf>, duration: Duration) -> Self {
         Self {
@@ -168,7 +168,7 @@ impl ConversionResult {
         }
     }
 
-    /// Создаёт результат с ошибкой конвертации.
+    /// Creates a failed conversion result.
     #[must_use]
     pub fn failure(job_id: Uuid, error_message: impl Into<String>, duration: Duration) -> Self {
         Self {
@@ -181,7 +181,7 @@ impl ConversionResult {
         }
     }
 
-    /// Прикрепляет путь к исходному файлу для привязки результата к строке очереди.
+    /// Attaches the source file path to associate the result with a queue row.
     #[must_use]
     pub fn with_input_path(mut self, input_file_path: impl Into<PathBuf>) -> Self {
         self.input_file_path = Some(input_file_path.into());
@@ -189,7 +189,7 @@ impl ConversionResult {
     }
 }
 
-/// Возвращает `true`, если задание разрешает перезаписывать существующий выходной файл.
+/// Returns `true` if the job allows overwriting an existing output file.
 #[must_use]
 pub fn should_overwrite_existing(settings: &BTreeMap<String, String>) -> bool {
     settings
@@ -197,7 +197,7 @@ pub fn should_overwrite_existing(settings: &BTreeMap<String, String>) -> bool {
         .is_some_and(|val| val.eq_ignore_ascii_case("true"))
 }
 
-/// Возвращает очищенный пользовательский суффикс к имени выходного файла.
+/// Returns the user-configured suffix for the output filename.
 #[must_use]
 pub fn output_suffix(settings: &BTreeMap<String, String>) -> &str {
     settings
@@ -206,23 +206,23 @@ pub fn output_suffix(settings: &BTreeMap<String, String>) -> &str {
         .unwrap_or("")
 }
 
-/// Контракт всех кодировщиков медиа и документов.
+/// Contract for all media and document encoders.
 #[async_trait]
 pub trait MediaEncoder: Send + Sync {
-    /// Категория кодировщика.
+    /// Encoder category.
     fn category(&self) -> EncoderCategory;
 
-    /// Список целевых форматов, поддерживаемых кодировщиком.
+    /// List of target formats supported by this encoder.
     fn supported_formats(&self) -> &[&'static str];
 
-    /// Проверяет поддержку указанного целевого формата без учёта регистра.
+    /// Checks case-insensitively whether the specified target format is supported.
     fn supports(&self, format: &str) -> bool {
         self.supported_formats()
             .iter()
             .any(|item| item.eq_ignore_ascii_case(format))
     }
 
-    /// Асинхронно выполняет кодирование задания.
+    /// Asynchronously encodes the conversion job.
     async fn encode(
         &self,
         job: ConversionJob,

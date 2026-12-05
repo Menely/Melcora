@@ -60,10 +60,10 @@
     if (!svgEl || typeof ResizeObserver === "undefined") return;
     const syncSize = (entryRect?: DOMRectReadOnly) => {
       if (!svgEl) return;
-      // Используем локальные размеры (clientWidth/contentRect), не зависящие от CSS transform/scale предков
+      // Use local dimensions (clientWidth/contentRect) unaffected by ancestor CSS transform/scale
       const nextW = svgEl.clientWidth || entryRect?.width || 0;
       const nextH = svgEl.clientHeight || entryRect?.height || 0;
-      // При скрытой вкладке (display: none) размеры обнуляются — сохраняем последние валидные габариты
+      // Hidden tabs (display: none) collapse dimensions to zero — preserve the last valid bounds
       if (nextW > inset * 2 + 4 && nextH > inset * 2 + 4) {
         width = nextW;
         height = nextH;

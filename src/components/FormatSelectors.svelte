@@ -1,5 +1,6 @@
 <script lang="ts">
   import SvgIcon from "./SvgIcon.svelte";
+  import { t } from "../lib/i18n/index.svelte";
   import type { GroupedMediaFormats } from "../lib/types";
 
   let {
@@ -46,26 +47,26 @@
     <div class="empty-ico">
       <SvgIcon name="Downloader" size={38} strokeWidth={1.6} />
     </div>
-    <div class="empty-title">Здесь появятся доступные форматы для скачивания</div>
-    <p class="empty-sub">Вставьте ссылку внизу и нажмите «Анализ» — появятся таблицы видео, аудиодорожек и субтитров.</p>
+    <div class="empty-title">{t("downloader.formatsEmptyTitle")}</div>
+    <p class="empty-sub">{t("downloader.formatsEmptySub")}</p>
   </div>
 {:else}
   <div class="formats-panel panel scroll-area">
     {#if downloadTypeIndex !== 1 && grouped.VideoGroups.length > 0}
       <div class="fmt-section">
         <div class="sec-head">
-          <span>Видео</span>
+          <span>{t("converter.cat.Video")}</span>
           <span class="sec-cnt tabular">{grouped.VideoGroups.length}</span>
         </div>
 
         <div class="tbl-head video-cols">
-          <span>Качество</span>
-          <span>Формат</span>
-          <span>Разрешение</span>
-          <span>Размер</span>
-          <span>Кодек</span>
-          <span>FPS</span>
-          <span>Битрейт</span>
+          <span>{t("downloader.colQuality")}</span>
+          <span>{t("downloader.colFormat")}</span>
+          <span>{t("downloader.colResolution")}</span>
+          <span>{t("downloader.colSize")}</span>
+          <span>{t("downloader.colCodec")}</span>
+          <span>{t("downloader.colFps")}</span>
+          <span>{t("downloader.colBitrate")}</span>
         </div>
 
         <div class="tbl-body">
@@ -86,7 +87,7 @@
                   type="button"
                   class="row-select-btn"
                   aria-pressed={idx === selectedVideoGroupIdx}
-                  aria-label={`Выбрать качество видео ${g.Quality}`}
+                  aria-label={t("downloader.selectVideoQualityAria", { quality: g.Quality })}
                   title={rowTitle}
                   onclick={() => selectVideoGroup(idx)}
                 ></button>
@@ -94,7 +95,7 @@
                 <span class="cell-select-wrap">
                   <select
                     class="cell-select"
-                    aria-label={`Формат видео для качества ${g.Quality}`}
+                    aria-label={t("downloader.videoFormatForQualityAria", { quality: g.Quality })}
                     value={idx === selectedVideoGroupIdx ? selectedVideoFormatIdx : (g.SelectedIndex ?? 0)}
                     onfocus={() => {
                       if (idx !== selectedVideoGroupIdx) selectVideoGroup(idx);
@@ -129,16 +130,16 @@
     {#if grouped.AudioGroups.length > 0}
       <div class="fmt-section">
         <div class="sec-head">
-          <span>Аудио</span>
+          <span>{t("converter.cat.Audio")}</span>
           <span class="sec-cnt tabular">{grouped.AudioGroups.length}</span>
         </div>
 
         <div class="tbl-head audio-cols">
-          <span>Дорожка / Язык</span>
-          <span>Формат</span>
-          <span>Размер</span>
-          <span>Статус</span>
-          <span>Битрейт</span>
+          <span>{t("downloader.colTrackLang")}</span>
+          <span>{t("downloader.colFormat")}</span>
+          <span>{t("downloader.colSize")}</span>
+          <span>{t("downloader.colStatus")}</span>
+          <span>{t("downloader.colBitrate")}</span>
         </div>
 
         <div class="tbl-body">
@@ -159,7 +160,7 @@
                   type="button"
                   class="row-select-btn"
                   aria-pressed={idx === selectedAudioGroupIdx}
-                  aria-label={`Выбрать аудиодорожку ${g.Quality}`}
+                  aria-label={t("downloader.selectAudioTrackAria", { quality: g.Quality })}
                   title={audioTitle}
                   onclick={() => selectAudioGroup(idx)}
                 ></button>
@@ -167,7 +168,7 @@
                 <span class="cell-select-wrap">
                   <select
                     class="cell-select"
-                    aria-label={`Формат аудио для ${g.Quality}`}
+                    aria-label={t("downloader.audioFormatForAria", { quality: g.Quality })}
                     value={idx === selectedAudioGroupIdx ? selectedAudioFormatIdx : (g.SelectedIndex ?? 0)}
                     onfocus={() => {
                       if (idx !== selectedAudioGroupIdx) selectAudioGroup(idx);
@@ -198,15 +199,15 @@
     {#if downloadTypeIndex === 2 && grouped.SubtitleGroups.length > 0}
       <div class="fmt-section">
         <div class="sec-head">
-          <span>Субтитры</span>
+          <span>{t("extractor.kind.subtitle")}</span>
           <span class="sec-cnt tabular">{grouped.SubtitleGroups.length}</span>
         </div>
 
         <div class="tbl-head sub-cols">
-          <span>Язык</span>
-          <span>Формат</span>
-          <span>Название / Источник</span>
-          <span>Авто</span>
+          <span>{t("downloader.colLang")}</span>
+          <span>{t("downloader.colFormat")}</span>
+          <span>{t("downloader.colSubTitleSource")}</span>
+          <span>{t("downloader.colAuto")}</span>
         </div>
 
         <div class="tbl-body">
@@ -224,7 +225,7 @@
                 type="button"
                 class="row-select-btn"
                 aria-pressed={idx === selectedSubGroupIdx}
-                aria-label={`Выбрать субтитры ${sg.LanguageCode}`}
+                aria-label={t("downloader.selectSubAria", { lang: sg.LanguageCode })}
                 title={subTitle}
                 onclick={() => selectSubGroup(idx)}
               ></button>
@@ -232,7 +233,7 @@
               <span class="cell-select-wrap">
                 <select
                   class="cell-select"
-                  aria-label={`Формат субтитров для языка ${sg.LanguageCode}`}
+                  aria-label={t("downloader.subFormatForAria", { lang: sg.LanguageCode })}
                   value={idx === selectedSubGroupIdx ? selectedSubFormatIdx : (sg.SelectedIndex ?? 0)}
                   onfocus={() => {
                     if (idx !== selectedSubGroupIdx) selectSubGroup(idx);
@@ -251,7 +252,7 @@
                 </select>
               </span>
               <span class="cell-primary">{curSub?.Name || "-"}</span>
-              <span class="cell-muted">{curSub?.IsAutoGenerated ? "Авто" : "Автор"}</span>
+              <span class="cell-muted">{curSub?.IsAutoGenerated ? t("downloader.colAuto") : t("downloader.subAuthor")}</span>
             </div>
           {/each}
         </div>

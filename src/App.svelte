@@ -5,6 +5,7 @@
   import TitleBar, { type OpenTab } from "./components/TitleBar.svelte";
   import ToolStubView from "./components/ToolStubView.svelte";
   import { api, acceptSettingsSnapshot, currentWindowLabel, events, subscribeSafe } from "./lib/ipc";
+  import { LANGUAGE_STORAGE_KEY, localizeToolTitle, setLocale, t } from "./lib/i18n/index.svelte";
   import {
     ACCENT_COLOR_STORAGE_KEY,
     APP_THEME_STORAGE_KEY,
@@ -47,8 +48,11 @@
   let backdropObjectUrl: string | null = null;
   let backdropLoadToken = 0;
   let tabs = $state<OpenTab[]>([
-    { id: "Home", tag: "Home", title: "Главная", isClosable: false },
+    { id: "Home", tag: "Home", title: "Home", isClosable: false },
   ]);
+  let displayTabs = $derived(
+    tabs.map((tab) => ({ ...tab, title: localizeToolTitle(tab.tag, tab.title) })),
+  );
   let activeTabId = $state("Home");
   let pendingDropPaths = $state<string[]>([]);
 
@@ -80,7 +84,7 @@
     try {
       await api.windowShow(winLabel, source);
     } catch {
-      // Игнорируем ошибку показа окна в изолированном тестовом окружении.
+      // Ignore window reveal error in isolated test environments.
     } finally {
       windowRevealed = true;
     }
@@ -110,7 +114,7 @@
         backdropImageUrl = blobUrl;
         return;
       } catch {
-        // Откат на прямой data-URL при нестандартном заголовке.
+        // Fall back to direct data URL when header parsing fails.
       }
     }
     backdropImageUrl = dataUrl;
@@ -136,6 +140,7 @@
     api
       .getBootstrapState()
       .then((state) => {
+        setLocale(state.settings.Language);
         bootstrap = state;
         applyDomAppearance(state.settings, state.backdropActive);
         if (state.settings.BackdropImagePath?.trim()) {
@@ -268,6 +273,10 @@
     mediaQuery?.addEventListener("change", onSchemeChange);
 
     const onStorageChange = (event: StorageEvent) => {
+      if (event.key === LANGUAGE_STORAGE_KEY) {
+        setLocale(window.localStorage.getItem(LANGUAGE_STORAGE_KEY));
+        return;
+      }
       if (event.key !== APP_THEME_STORAGE_KEY && event.key !== ACCENT_COLOR_STORAGE_KEY) return;
       appThemeId = loadAppTheme();
       accentColor = loadAccentColor();
@@ -355,7 +364,7 @@
       const stats = await api.getStatistics();
       if (bootstrap) bootstrap = { ...bootstrap, statistics: stats };
     } catch (err) {
-      actionError = `Не удалось обновить статистику: ${String(err)}`;
+      actionError = t("app.statsRefreshFailed", { error: String(err) });
     }
   }
 
@@ -364,7 +373,7 @@
       const stats = await api.resetStatistics();
       if (bootstrap) bootstrap = { ...bootstrap, statistics: stats };
     } catch (err) {
-      actionError = `Не удалось сбросить статистику: ${String(err)}`;
+      actionError = t("app.statsResetFailed", { error: String(err) });
     }
   }
 
@@ -422,22 +431,23 @@
   async function detachTab(tab: OpenTab) {
     if (!tab.isClosable) return;
     try {
-      await api.openDetachedToolWindow(tab.tag, tab.title);
+      await api.openDetachedToolWindow(tab.tag, localizeToolTitle(tab.tag, tab.title));
       closeTab(tab.id);
     } catch (err) {
-      actionError = `Не удалось открыть отдельное окно: ${String(err)}`;
+      actionError = t("app.detachFailed", { error: String(err) });
     }
   }
 
   async function detachToolByTag(tag: string, title: string) {
     try {
-      await api.openDetachedToolWindow(tag, title);
+      await api.openDetachedToolWindow(tag, localizeToolTitle(tag, title));
     } catch (err) {
-      actionError = `Не удалось открыть отдельное окно: ${String(err)}`;
+      actionError = t("app.detachFailed", { error: String(err) });
     }
   }
 
   function syncUpdatedSettings(updated: AppSettings, active?: boolean) {
+    setLocale(updated.Language);
     if (bootstrap) {
       bootstrap = {
         ...bootstrap,
@@ -488,13 +498,13 @@
     <div class="app-atmosphere" aria-hidden="true"></div>
     <TitleBar
       appName={bootstrap.settings.AppName}
-      {tabs}
+      tabs={displayTabs}
       {activeTabId}
       detachedTag={detachedTag ?? (mediaInfoPath ? "Info" : null)}
       detachedTitle={
         mediaInfoPath
-          ? "Подробности MediaInfo"
-          : (resolveTool(detachedTag ?? "")?.title ?? detachedTag ?? "")
+          ? t("app.mediaInfoWindowTitle")
+          : localizeToolTitle(detachedTag ?? "", resolveTool(detachedTag ?? "")?.title ?? detachedTag ?? "")
       }
       canReattach={Boolean(detachedTag)}
       onSelectTab={activateTab}
@@ -538,7 +548,7 @@
     {#if actionError}
       <div class="action-banner panel" role="alert">
         <span>{actionError}</span>
-        <button class="btn" type="button" onclick={() => (actionError = null)}>Закрыть</button>
+        <button class="btn" type="button" onclick={() => (actionError = null)}>{t("common.close")}</button>
       </div>
     {/if}
   </div>
@@ -547,16 +557,16 @@
     <div class="boot-error-card panel" role="alert">
       <div class="boot-error-head">
         <BrandMark variant="mark" height={22} />
-        <h2>Не удалось запустить Melcora</h2>
+        <h2>{t("app.bootFailed")}</h2>
       </div>
       <p class="boot-error-msg">{bootError}</p>
-      <button class="btn btn-primary" type="button" onclick={loadBootstrap}>Повторить</button>
+      <button class="btn btn-primary" type="button" onclick={loadBootstrap}>{t("common.retry")}</button>
     </div>
   </div>
 {:else}
   <div class="boot-loading" role="status">
     <BrandMark variant="mark" height={42} className="boot-mark" />
-    <span>Инициализация Melcora...</span>
+    <span>{t("app.initializing")}</span>
   </div>
 {/if}
 

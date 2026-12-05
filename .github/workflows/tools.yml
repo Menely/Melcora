@@ -1,4 +1,4 @@
-name: Инструменты Melcora
+name: Melcora Tools
 
 on:
   workflow_dispatch:
@@ -30,24 +30,26 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
-      - name: Зависимости сборки Linux
+      - name: Install Linux build dependencies
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y build-essential autoconf automake libtool pkg-config zlib1g-dev cmake nasm
-      - name: Зависимости сборки macOS
+      - name: Install macOS build dependencies
         if: runner.os == 'macOS'
         run: brew install autoconf automake libtool pkg-config nasm cmake
-      - name: Проверить безопасность сборщика
+      - name: Verify packager unit tests
         run: python -m unittest discover -s tests/tool_packages
-      - name: Подготовить актуальные стабильные версии
+      - name: Download, trim, and package latest stable tools
         env:
           GH_TOKEN: ${{ github.token }}
+          PYTHONUTF8: '1'
+          PYTHONIOENCODING: utf-8
         run: python scripts/package_tools.py --platform ${{ matrix.platform }} --output packages
-      - name: Отчёт запуска
+      - name: Write platform report to GitHub Summary
         if: always()
         shell: bash
         run: |
-          echo "## ${{ matrix.platform }} — запуск ${{ github.run_number }}" >> "$GITHUB_STEP_SUMMARY"
-          date -u '+Время отчёта UTC: %Y-%m-%dT%H:%M:%SZ' >> "$GITHUB_STEP_SUMMARY"
+          echo "## ${{ matrix.platform }} — run #${{ github.run_number }}" >> "$GITHUB_STEP_SUMMARY"
+          date -u '+Report timestamp (UTC): %Y-%m-%dT%H:%M:%SZ' >> "$GITHUB_STEP_SUMMARY"
           if [ -f packages/report.md ]; then cat packages/report.md >> "$GITHUB_STEP_SUMMARY"; fi
       - uses: actions/upload-artifact@v4
         if: always()
@@ -69,20 +71,20 @@ jobs:
         with:
           pattern: tools-*
           path: collected
-      - name: Объединить каталог и отчёт
+      - name: Merge manifest and summary report
         run: python scripts/merge_tool_packages.py collected release
-      - name: Отчёт запуска в GitHub Summary
+      - name: Write combined report to GitHub Summary
         if: always()
         shell: bash
         run: |
           if [ -f release/report.md ]; then cat release/report.md >> "$GITHUB_STEP_SUMMARY"; fi
-      - name: Опубликовать пакеты и отчёт в GitHub
+      - name: Publish packages and report to GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
-          gh release view tools >/dev/null 2>&1 || gh release create tools --title 'Инструменты Melcora' --notes-file release/report.md
+          gh release view tools >/dev/null 2>&1 || gh release create tools --title 'Melcora Tools' --notes-file release/report.md
           gh release upload tools release/*.zip --clobber
-          # Каталог публикуется последним: клиент не увидит ещё не загруженные архивы.
+          # Publish manifest.json last so clients never reference unuploaded archives.
           gh release upload tools release/manifest.json --clobber
-          gh release edit tools --notes-file release/report.md
+          gh release edit tools --title 'Melcora Tools' --notes-file release/report.md

@@ -1,4 +1,4 @@
-//! Перепаковка видеоконтейнеров через `ffmpeg` без перекодирования видеопотока.
+//! Video container remuxing via `ffmpeg` without re-encoding the video stream.
 
 use crate::ffmpeg::runner_base::{probe_primary_video_codec, run_ffmpeg_job};
 use crate::portable::output_path::{build_output_path_with_suffix, ensure_rooted};
@@ -13,7 +13,7 @@ use tokio_util::sync::CancellationToken;
 
 const SUPPORTED_FORMATS: &[&str] = &["MKV", "MP4", "MOV", "WEBM", "AVI", "M4V", "TS"];
 
-/// Кодировщик смены контейнера видео на базе `ffmpeg`.
+/// Video container remuxing encoder backed by `ffmpeg`.
 pub struct FfmpegVideoEncoder {
     tool_locator: Arc<dyn ToolLocator>,
     process_runner: Arc<dyn ProcessRunner>,
@@ -26,7 +26,7 @@ impl std::fmt::Debug for FfmpegVideoEncoder {
 }
 
 impl FfmpegVideoEncoder {
-    /// Создаёт новый видеокодировщик контейнеров.
+    /// Creates a new video container encoder.
     #[must_use]
     pub fn new(tool_locator: Arc<dyn ToolLocator>, process_runner: Arc<dyn ProcessRunner>) -> Self {
         Self {
@@ -35,7 +35,7 @@ impl FfmpegVideoEncoder {
         }
     }
 
-    /// Строит итоговый путь выходного видеофайла.
+    /// Builds the final output video file path.
     #[must_use]
     pub fn build_output_path(job: &ConversionJob) -> PathBuf {
         let lower = job.target_format.to_ascii_lowercase();
@@ -54,13 +54,13 @@ impl FfmpegVideoEncoder {
         )
     }
 
-    /// Формирует аргументы `ffmpeg` для конвертации видеоконтейнера, аудио и субтитров.
+    /// Builds `ffmpeg` arguments for converting the video container, audio, and subtitles.
     #[must_use]
     pub fn build_arguments(job: &ConversionJob, output_path: &Path) -> Vec<String> {
         Self::build_arguments_with_codec(job, output_path, None)
     }
 
-    /// Формирует аргументы `ffmpeg` с учётом известного кодека видеодорожки исходного файла.
+    /// Builds `ffmpeg` arguments taking the known source video stream codec into account.
     #[must_use]
     pub fn build_arguments_with_codec(
         job: &ConversionJob,
@@ -85,7 +85,7 @@ impl FfmpegVideoEncoder {
         ];
 
         match target.as_str() {
-            // WebM не поддерживает H.264/HEVC/AAC; перекодируем видео в VP9 и звук в Opus.
+            // WebM does not support H.264/HEVC/AAC; transcode video to VP9 and audio to Opus.
             "WEBM" => {
                 args.extend([
                     "-map".to_owned(),
@@ -123,7 +123,7 @@ impl FfmpegVideoEncoder {
                     }
                 }
             }
-            // MP4, MOV и M4V принимают основной видеопоток, аудио и текстовые субтитры в формате mov_text.
+            // MP4, MOV, and M4V accept the primary video stream, audio, and text subtitles as mov_text.
             "MP4" | "MOV" | "M4V" => {
                 args.extend([
                     "-map".to_owned(),
@@ -147,8 +147,8 @@ impl FfmpegVideoEncoder {
                 }
                 args.extend(["-movflags".to_owned(), "+faststart".to_owned()]);
             }
-            // AVI и TS: копируем основной видеопоток; для AVI с H.264/HEVC добавляем Annex B BSF,
-            // для TS можно копировать субтитры, для AVI субтитры и Opus не поддерживаются контейнером.
+            // AVI and TS: copy the primary video stream; for AVI with H.264/HEVC add the Annex B BSF,
+            // TS supports copying subtitles, while AVI containers do not support subtitles or Opus.
             "AVI" | "TS" => {
                 args.extend([
                     "-map".to_owned(),
@@ -186,8 +186,8 @@ impl FfmpegVideoEncoder {
                     args.push("-sn".to_owned());
                 }
             }
-            // MKV поддерживает все медиапотоки и вложения (без data/tmcd-дорожек, ломающих муксер),
-            // а также конвертацию субтитров в SRT/ASS/WebVTT.
+            // MKV supports all media streams and attachments (excluding data/tmcd tracks that break the muxer),
+            // as well as subtitle conversion to SRT/ASS/WebVTT.
             _ => {
                 match subtitle_mode {
                     VideoSubtitleMode::Strip => {

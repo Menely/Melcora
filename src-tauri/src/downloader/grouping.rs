@@ -1,5 +1,5 @@
-//! Группировка и сортировка форматов видео, аудиодорожек (с приоритетом русского языка)
-//! и авторских субтитров из метаданных `yt-dlp`.
+//! Grouping and sorting of video formats, audio tracks (prioritizing Russian),
+//! and creator subtitles from `yt-dlp` metadata.
 
 use crate::{SubtitleFormatGroup, VideoFormat, VideoFormatGroup, VideoMetadata};
 use serde::{Deserialize, Serialize};
@@ -7,25 +7,25 @@ use std::collections::BTreeMap;
 
 const SERVICE_AUDIO_NOTES: &[&str] = &["audio only", "tiny", "medium", "low", "high", "default"];
 
-/// Сгруппированные и отсортированные списки форматов ролика для UI загрузчика.
+/// Grouped and sorted media format lists for the downloader UI.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub struct GroupedMediaFormats {
-    /// Группы видеоформатов от 720p и выше, отсортированные по убыванию качества.
+    /// Video format groups of 720p and above, sorted by descending quality.
     pub video_groups: Vec<VideoFormatGroup>,
-    /// Группы аудиодорожек, с русскими дорожками в приоритете и нумерацией дубликатов.
+    /// Audio track groups, prioritizing Russian tracks and numbering duplicates.
     pub audio_groups: Vec<VideoFormatGroup>,
-    /// Группы авторских субтитров (заполняются, если присутствуют русские авторские субтитры).
+    /// Creator subtitle groups (populated when Russian creator subtitles are present).
     pub subtitle_groups: Vec<SubtitleFormatGroup>,
-    /// Индекс приоритетной группы видео по умолчанию.
+    /// Default priority video group index.
     pub default_video_index: Option<usize>,
-    /// Индекс приоритетной группы аудио по умолчанию (с учётом приоритета `ru`).
+    /// Default priority audio group index (with `ru` prioritized).
     pub default_audio_index: Option<usize>,
-    /// Индекс приоритетной группы субтитров по умолчанию (с учётом приоритета `ru`).
+    /// Default priority subtitle group index (with `ru` prioritized).
     pub default_subtitle_index: Option<usize>,
 }
 
-/// Группирует доступные видео-, аудио- и субтитровые форматы из [`VideoMetadata`].
+/// Groups available video, audio, and subtitle formats from [`VideoMetadata`].
 #[must_use]
 pub fn group_formats(metadata: &VideoMetadata) -> GroupedMediaFormats {
     let video_groups = build_video_groups(&metadata.formats);
@@ -178,7 +178,7 @@ fn build_subtitle_groups(metadata: &VideoMetadata) -> Vec<SubtitleFormatGroup> {
     groups
 }
 
-/// Извлекает числовое качество (например, `"1080p60"` -> `1080`) для сортировки и фильтрации.
+/// Extracts the numeric quality value (e.g., `"1080p60"` -> `1080`) for sorting and filtering.
 #[must_use]
 pub fn parse_quality_for_sort(quality: &str) -> u32 {
     let trimmed = quality.trim();
@@ -198,7 +198,7 @@ pub fn parse_quality_for_sort(quality: &str) -> u32 {
     digits.parse::<u32>().unwrap_or(0)
 }
 
-/// Определяет метку качества видео (например `"1080p"`, `"1080p60"`) по полям формата.
+/// Determines a video quality label (e.g., `"1080p"`, `"1080p60"`) from format fields.
 #[must_use]
 pub fn video_quality_label(format: &VideoFormat) -> String {
     let note = format.note.trim();
@@ -228,7 +228,7 @@ pub fn video_quality_label(format: &VideoFormat) -> String {
     "Unknown".to_string()
 }
 
-/// Приводит код языка дорожки к каноническому 2-буквенному виду (`ru`, `en`, `ja` и др.).
+/// Normalizes a track language code to its canonical 2-letter form (`ru`, `en`, `ja`, etc.).
 #[must_use]
 pub fn normalize_language_code(lang_code: &str) -> String {
     let trimmed = lang_code.trim();
@@ -268,7 +268,7 @@ pub fn normalize_language_code(lang_code: &str) -> String {
     code.split('-').next().unwrap_or("").to_string()
 }
 
-/// Вычисляет ключ группировки аудиодорожки.
+/// Computes the grouping key for an audio track.
 #[must_use]
 pub fn audio_track_group_key(format: &VideoFormat) -> String {
     let lang = normalize_language_code(&format.language);
@@ -283,7 +283,7 @@ pub fn audio_track_group_key(format: &VideoFormat) -> String {
     format.format_id.clone()
 }
 
-/// Формирует человекочитаемое имя аудиодорожки для списка форматов.
+/// Builds a human-readable audio track name for the format list.
 #[must_use]
 pub fn audio_track_name(format: &VideoFormat) -> String {
     let lang = normalize_language_code(&format.language);
