@@ -29,6 +29,8 @@ pub struct TranscodeOptions {
     pub container: String,
     /// Acceleration backend: cpu, nvenc, amf, qsv, vaapi or videotoolbox.
     pub accelerator: String,
+    /// Optional Linux VAAPI render node; empty means automatic discovery before execution.
+    pub vaapi_device: Option<PathBuf>,
     /// Video codec: h264, hevc, av1 or vp9.
     pub codec: String,
     /// Rate control mode: crf or bitrate.
@@ -92,6 +94,7 @@ impl Default for TranscodeOptions {
         Self {
             container: "mkv".into(),
             accelerator: "cpu".into(),
+            vaapi_device: None,
             codec: "h264".into(),
             rate_control: "crf".into(),
             quality: 23,
@@ -423,8 +426,10 @@ pub fn build_arguments_with_crop(
     .map(str::to_owned)
     .collect();
 
-    if options.accelerator == "vaapi" {
-        args.extend(["-vaapi_device".into(), "/dev/dri/renderD128".into()]);
+    if options.accelerator == "vaapi"
+        && let Some(device) = &options.vaapi_device
+    {
+        args.extend(["-vaapi_device".into(), ensure_rooted(device)]);
     }
 
     args.extend(["-i".into(), ensure_rooted(input)]);
@@ -741,5 +746,65 @@ fn append_metadata_and_mux_args(
         if options.codec == "hevc" {
             args.extend(["-tag:v".into(), "hvc1".into()]);
         }
+    }
+}
+
+/// Selects the first accessible render node without assuming a fixed GPU number.
+pub(super) fn detect_vaapi_device(directory: &Path) -> std::io::Result<PathBuf> {
+    let mut candidates = Vec::new();
+    for entry in std::fs::read_dir(directory)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if name.to_str().is_some_and(|name| {
+            name.strip_prefix("renderD").is_some_and(|suffix| {
+                !suffix.is_empty() && suffix.bytes().all(|byte| byte.is_ascii_digit())
+            })
+        }) {
+            candidates.push(entry.path());
+        }
+    }
+    candidates.sort();
+    candidates
+        .into_iter()
+        .find(|path| {
+            std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(path)
+                .is_ok()
+        })
+        .ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "No accessible VAAPI render node found",
+            )
+        })
+}
+
+#[cfg(test)]
+mod device_tests {
+    use super::*;
+    #[test]
+    fn vaapi_discovery_handles_missing_default_node() -> std::io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        std::fs::write(dir.path().join("card0"), b"")?;
+        std::fs::write(dir.path().join("renderD130"), b"")?;
+        std::fs::write(dir.path().join("renderD129"), b"")?;
+        assert_eq!(
+            detect_vaapi_device(dir.path())?,
+            dir.path().join("renderD129")
+        );
+        std::fs::remove_file(dir.path().join("renderD129"))?;
+        assert_eq!(
+            detect_vaapi_device(dir.path())?,
+            dir.path().join("renderD130")
+        );
+        Ok(())
+    }
+    #[test]
+    fn vaapi_discovery_reports_missing_render_nodes() -> std::io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        assert!(detect_vaapi_device(dir.path()).is_err());
+        Ok(())
     }
 }

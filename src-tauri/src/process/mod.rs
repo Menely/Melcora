@@ -11,7 +11,7 @@ pub use pause::{PauseController, current_pause_controller, with_pause_controller
 use crate::error::{MelcoraError, Result};
 use async_trait::async_trait;
 use buffer::{MAX_CAPTURED_BYTES, OutputBuffer, redact_arguments, redact_urls, truncate_for_log};
-use encoding::decode_output;
+use encoding::decode_output_borrowed;
 use pause::PauseController as PauseCtrl;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -497,7 +497,7 @@ fn emit_decoded_line(
     buffer: &mut OutputBuffer,
     on_output: &Option<OutputCallback>,
 ) {
-    let line = decode_output(raw_bytes, encoding);
+    let line = decode_output_borrowed(raw_bytes, encoding);
     buffer.push_line(&line);
     if let Some(callback) = on_output {
         callback(&line);

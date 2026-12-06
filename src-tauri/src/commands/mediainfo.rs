@@ -7,12 +7,15 @@ use tauri::State;
 #[tauri::command]
 pub async fn analyze_media_info_cmd(
     state: State<'_, AppState>,
+    window: tauri::WebviewWindow,
     file_path: String,
 ) -> Result<MediaInfoDetails, String> {
     crate::with_tool_log_context("MediaInfo", async move {
-        let operation = state
-            .operations
-            .try_register_operation(&format!("mediainfo:{}", uuid::Uuid::new_v4()))?;
+        let operation = state.operations.try_register_operation(&format!(
+            "{}::mediainfo:{}",
+            window.label(),
+            uuid::Uuid::new_v4()
+        ))?;
         state
             .media_probe
             .analyze(&PathBuf::from(&file_path), operation.token())
@@ -29,10 +32,11 @@ pub async fn analyze_media_info_cmd(
 #[tauri::command]
 pub async fn analyze_native_media_info_cmd(
     state: State<'_, AppState>,
+    window: tauri::WebviewWindow,
     file_path: String,
 ) -> Result<String, String> {
     crate::with_tool_log_context("MediaInfo", async move {
-        let operation = state.operations.try_register_operation(&format!("mediainfo:{}", uuid::Uuid::new_v4()))?;
+        let operation = state.operations.try_register_operation(&format!("{}::mediainfo:{}", window.label(), uuid::Uuid::new_v4()))?;
         let tools = state.tool_locator.tools_root().map(std::path::Path::to_path_buf)
             .unwrap_or_else(|| state.app_paths.data_directory().join("tools"));
         #[cfg(windows)]

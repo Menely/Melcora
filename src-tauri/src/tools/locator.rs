@@ -127,6 +127,14 @@ impl PortableToolLocator {
             }
         }
 
+        for directory in standard_tool_directories() {
+            for name in candidate_base_names {
+                let candidate = directory.join(exe_file_name(name));
+                if is_usable_executable(&candidate) {
+                    return Some(candidate);
+                }
+            }
+        }
         None
     }
 
@@ -401,5 +409,26 @@ fn system_libreoffice_candidates() -> Vec<PathBuf> {
             PathBuf::from("/var/lib/flatpak/exports/bin/org.libreoffice.LibreOffice"),
             PathBuf::from("/snap/bin/libreoffice"),
         ]
+    }
+}
+
+fn standard_tool_directories() -> Vec<PathBuf> {
+    #[cfg(target_os = "macos")]
+    {
+        ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"]
+            .into_iter()
+            .map(PathBuf::from)
+            .collect()
+    }
+    #[cfg(target_os = "linux")]
+    {
+        ["/usr/local/bin", "/usr/bin", "/bin"]
+            .into_iter()
+            .map(PathBuf::from)
+            .collect()
+    }
+    #[cfg(not(unix))]
+    {
+        Vec::new()
     }
 }

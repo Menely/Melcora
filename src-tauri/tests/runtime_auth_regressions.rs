@@ -120,13 +120,31 @@ struct StubDownloadRunner(String);
 impl melcora_lib::ProcessRunner for StubDownloadRunner {
     async fn run(
         &self,
-        _: melcora_lib::ProcessRequest,
+        request: melcora_lib::ProcessRequest,
         _: tokio_util::sync::CancellationToken,
         _: Option<melcora_lib::process::OutputCallback>,
     ) -> melcora_lib::Result<melcora_lib::ProcessOutput> {
+        let mut stdout = self.0.clone();
+        if let Some(encoded) = stdout.trim().strip_prefix("melcora-result:") {
+            let original: std::path::PathBuf = serde_json::from_str(encoded)
+                .map_err(|error| melcora_lib::MelcoraError::InvalidInput(error.to_string()))?;
+            if let Some(template) = request.arguments.windows(2).find(|args| args[0] == "-o") {
+                let parent = std::path::Path::new(&template[1]).parent().ok_or_else(|| {
+                    melcora_lib::MelcoraError::InvalidInput("Output parent missing".into())
+                })?;
+                let target = parent.join("result.mp4");
+                fs::copy(&original, &target)?;
+                stdout = format!(
+                    "melcora-result:{}\n",
+                    serde_json::to_string(&target).map_err(|error| {
+                        melcora_lib::MelcoraError::InvalidInput(error.to_string())
+                    })?
+                );
+            }
+        }
         Ok(melcora_lib::ProcessOutput {
             exit_code: 0,
-            standard_output: self.0.clone(),
+            standard_output: stdout,
             standard_error: String::new(),
             is_output_truncated: false,
         })
@@ -275,5 +293,65 @@ fn netrc_files_are_unique_and_credentials_cannot_inject_tokens()
         )
         .is_err()
     );
+    Ok(())
+}
+
+struct CancelledDownloadRunner;
+#[async_trait::async_trait]
+impl melcora_lib::ProcessRunner for CancelledDownloadRunner {
+    async fn run(
+        &self,
+        request: melcora_lib::ProcessRequest,
+        _: tokio_util::sync::CancellationToken,
+        _: Option<melcora_lib::process::OutputCallback>,
+    ) -> melcora_lib::Result<melcora_lib::ProcessOutput> {
+        let template = request
+            .arguments
+            .windows(2)
+            .find(|args| args[0] == "-o")
+            .ok_or_else(|| {
+                melcora_lib::MelcoraError::InvalidInput("Output template missing".into())
+            })?;
+        let parent = std::path::Path::new(&template[1]).parent().ok_or_else(|| {
+            melcora_lib::MelcoraError::InvalidInput("Output parent missing".into())
+        })?;
+        fs::write(parent.join("interrupted.mp4.part"), b"partial")?;
+        Err(melcora_lib::MelcoraError::Cancelled)
+    }
+}
+
+#[tokio::test]
+async fn cancelled_download_cleans_only_its_intermediates() -> Result<(), Box<dyn std::error::Error>>
+{
+    use melcora_lib::{DownloadRequest, MediaDownloader, PortablePaths, YtdlpDownloader};
+    use std::sync::Arc;
+    let dir = TempDir::new()?;
+    let destination = dir.path().join("output");
+    fs::create_dir(&destination)?;
+    let existing = destination.join("keep.mp4");
+    fs::write(&existing, b"existing")?;
+    let stub = dir.path().join("stub");
+    fs::write(&stub, b"stub")?;
+    let downloader = YtdlpDownloader::new(
+        Arc::new(StubTools(stub)),
+        Arc::new(CancelledDownloadRunner),
+        Arc::new(PortablePaths::from_base_dir(dir.path())),
+    );
+    let result = downloader
+        .download(
+            DownloadRequest {
+                url: "https://example.com/v".into(),
+                output_directory: destination.clone(),
+                format_selector: "best".into(),
+                audio_convert_format: None,
+                extra_flags: None,
+            },
+            Arc::new(|_| {}),
+            tokio_util::sync::CancellationToken::new(),
+        )
+        .await;
+    assert!(matches!(result, Err(melcora_lib::MelcoraError::Cancelled)));
+    assert_eq!(fs::read(&existing)?, b"existing");
+    assert_eq!(fs::read_dir(&destination)?.count(), 1);
     Ok(())
 }

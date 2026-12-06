@@ -17,7 +17,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, error, info, warn};
 use url::Url;
@@ -113,11 +113,10 @@ impl YtdlpDownloader {
         args
     }
 
-    fn prepare_ffmpeg_shim(&self, ffmpeg_exe: &Path, ffprobe_exe: &Path) -> PathBuf {
-        let shim_dir = self.app_paths.temp_directory().join("yt-dlp-shim");
+    fn prepare_ffmpeg_shim(shim_dir: &Path, ffmpeg_exe: &Path, ffprobe_exe: &Path) -> PathBuf {
         let ffmpeg_dir = ffmpeg_exe.parent().unwrap_or_else(|| Path::new("."));
 
-        if let Err(err) = fs::create_dir_all(&shim_dir) {
+        if let Err(err) = fs::create_dir_all(shim_dir) {
             warn!(
                 error = %err,
                 "Failed to create yt-dlp-shim directory; using original ffmpeg directory"
@@ -136,25 +135,27 @@ impl YtdlpDownloader {
             "ffprobe"
         };
 
-        let ok = link_or_copy(&shim_dir, std_ffmpeg, ffmpeg_exe).is_ok()
-            && link_or_copy(&shim_dir, std_ffprobe, ffprobe_exe).is_ok();
+        let ok = link_or_copy(shim_dir, std_ffmpeg, ffmpeg_exe).is_ok()
+            && link_or_copy(shim_dir, std_ffprobe, ffprobe_exe).is_ok();
         if !ok {
             return ffmpeg_dir.to_path_buf();
         }
 
         if let Some(actual_name) = ffmpeg_exe.file_name().and_then(|n| n.to_str())
             && !actual_name.eq_ignore_ascii_case(std_ffmpeg)
+            && let Err(error) = link_or_copy(shim_dir, actual_name, ffmpeg_exe)
         {
-            let _ = link_or_copy(&shim_dir, actual_name, ffmpeg_exe);
+            warn!(%error, "Failed to create alternate FFmpeg alias");
         }
 
         if let Some(actual_name) = ffprobe_exe.file_name().and_then(|n| n.to_str())
             && !actual_name.eq_ignore_ascii_case(std_ffprobe)
+            && let Err(error) = link_or_copy(shim_dir, actual_name, ffprobe_exe)
         {
-            let _ = link_or_copy(&shim_dir, actual_name, ffprobe_exe);
+            warn!(%error, "Failed to create alternate ffprobe alias");
         }
 
-        shim_dir
+        shim_dir.to_path_buf()
     }
 }
 
@@ -183,9 +184,19 @@ impl MediaDownloader for YtdlpDownloader {
             .ok()
             .and_then(|p| p.parent().map(Path::to_path_buf));
 
-        let shim_folder = self.prepare_ffmpeg_shim(&ffmpeg_exe, &ffprobe_exe);
-        fs::create_dir_all(&request.output_directory)?;
-
+        let destination = request.output_directory.clone();
+        let temp = self.app_paths.temp_directory().to_path_buf();
+        let output = destination.clone();
+        let (workspace, shim_folder) = tokio::task::spawn_blocking(move || {
+            let workspace = super::workspace::DownloadWorkspace::create(&temp, &output)?;
+            let shim = Self::prepare_ffmpeg_shim(&workspace.shim, &ffmpeg_exe, &ffprobe_exe);
+            Ok::<_, std::io::Error>((workspace, shim))
+        })
+        .await
+        .map_err(|error| {
+            MelcoraError::InvalidInput(format!("Download preparation failed: {error}"))
+        })??;
+        request.output_directory = workspace.staging.clone();
         let args = Self::build_download_arguments(&request, &shim_folder);
         let env_vars = build_path_env(&[Some(&shim_folder), deno_dir.as_deref()]);
 
@@ -227,7 +238,7 @@ impl MediaDownloader for YtdlpDownloader {
 
         let result = self
             .process_runner
-            .run(proc_req, cancellation_token, Some(output_cb))
+            .run(proc_req, cancellation_token.clone(), Some(output_cb))
             .await?;
 
         if !result.is_success() {
@@ -242,21 +253,31 @@ impl MediaDownloader for YtdlpDownloader {
             });
         }
 
-        let mut files = completed_files
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        for path in result.standard_output.lines().filter_map(completed_path) {
-            if files.len() < 32 && !files.contains(&path) {
-                files.push(path);
+        let announced = {
+            let mut files = completed_files
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            for path in result.standard_output.lines().filter_map(completed_path) {
+                if files.len() < 32 && !files.contains(&path) {
+                    files.push(path);
+                }
             }
-        }
-        if files.is_empty() || files.iter().any(|path| !is_nonempty_file(path)) {
-            error!("yt-dlp exited without a confirmed non-empty output file");
-            return Err(MelcoraError::OutputMissing {
-                tool: "yt-dlp".to_owned(),
-                expected_path: request.output_directory.clone(),
-            });
-        }
+            if files.is_empty() || files.iter().any(|path| !is_nonempty_file(path)) {
+                error!("yt-dlp exited without a confirmed non-empty output file");
+                return Err(MelcoraError::OutputMissing {
+                    tool: "yt-dlp".to_owned(),
+                    expected_path: request.output_directory.clone(),
+                });
+            }
+            files.clone()
+        };
+        tokio::task::spawn_blocking(move || {
+            workspace.publish(&destination, &announced, &cancellation_token)
+        })
+        .await
+        .map_err(|error| {
+            MelcoraError::InvalidInput(format!("Download publication failed: {error}"))
+        })??;
         info!("Media download completed successfully");
         Ok(())
     }
@@ -373,30 +394,6 @@ fn build_path_env(extra_dirs: &[Option<&Path>]) -> BTreeMap<String, String> {
 fn link_or_copy(shim_dir: &Path, file_name: &str, source_path: &Path) -> std::io::Result<()> {
     let target_path = shim_dir.join(file_name);
 
-    if target_path.exists()
-        && let (Ok(t_meta), Ok(s_meta)) = (fs::metadata(&target_path), fs::metadata(source_path))
-    {
-        let same_len = t_meta.len() == s_meta.len();
-        let same_time = match (t_meta.modified(), s_meta.modified()) {
-            (Ok(t), Ok(s)) => {
-                let t_sec = t
-                    .duration_since(UNIX_EPOCH)
-                    .map(|d| d.as_secs())
-                    .unwrap_or(0);
-                let s_sec = s
-                    .duration_since(UNIX_EPOCH)
-                    .map(|d| d.as_secs())
-                    .unwrap_or(0);
-                t_sec.abs_diff(s_sec) < 2
-            }
-            _ => false,
-        };
-        if same_len && same_time {
-            return Ok(());
-        }
-        let _ = fs::remove_file(&target_path);
-    }
-
     #[cfg(unix)]
     if std::os::unix::fs::symlink(source_path, &target_path).is_ok() {
         return Ok(());
@@ -404,6 +401,10 @@ fn link_or_copy(shim_dir: &Path, file_name: &str, source_path: &Path) -> std::io
 
     #[cfg(windows)]
     if std::os::windows::fs::symlink_file(source_path, &target_path).is_ok() {
+        return Ok(());
+    }
+
+    if fs::hard_link(source_path, &target_path).is_ok() {
         return Ok(());
     }
 

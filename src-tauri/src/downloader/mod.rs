@@ -6,6 +6,7 @@ pub mod grouping;
 pub mod manifest;
 pub mod netrc;
 pub mod parser;
+mod workspace;
 pub mod ytdlp;
 
 pub use flags::{

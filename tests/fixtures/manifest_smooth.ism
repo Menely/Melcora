@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<SmoothStreamingMedia MajorVersion="2" MinorVersion="2" TimeScale="10000000" Duration="1505000000">
+  <StreamIndex Type="video" QualityLevels="1">
+    <QualityLevel Index="0" Bitrate="4500000" MaxWidth="1920" MaxHeight="1080" />
+  </StreamIndex>
+</SmoothStreamingMedia>

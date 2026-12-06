@@ -42,10 +42,10 @@ jobs:
           - os: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
             artifact_name: melcora-linux-x64
-          - os: macos-latest
+          - os: macos-15
             target: aarch64-apple-darwin
             artifact_name: melcora-macos-arm64
-          - os: macos-latest
+          - os: macos-15-intel
             target: x86_64-apple-darwin
             artifact_name: melcora-macos-x64
     runs-on: ${{ matrix.os }}
@@ -76,8 +76,8 @@ jobs:
       - name: Check formatting, Clippy, and tests
         run: |
           cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
-          cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
-          cargo test --locked --manifest-path src-tauri/Cargo.toml
+          cargo clippy --locked --manifest-path src-tauri/Cargo.toml --target ${{ matrix.target }} --all-targets -- -D warnings
+          cargo test --locked --manifest-path src-tauri/Cargo.toml --target ${{ matrix.target }}
 
       - name: Build portable Release binary
         run: cargo build --locked --manifest-path src-tauri/Cargo.toml --release --target ${{ matrix.target }}
@@ -96,3 +96,36 @@ jobs:
         with:
           name: ${{ matrix.artifact_name }}
           path: dist-artifact
+
+  linux-distributions:
+    needs: verify-ui
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["ubuntu:24.04", "debian:12", "fedora:latest", "archlinux:latest"]
+    container: ${{ matrix.image }}
+    steps:
+      - name: Install build and WebKitGTK dependencies
+        shell: bash
+        run: |
+          if command -v apt-get >/dev/null; then
+            apt-get update
+            DEBIAN_FRONTEND=noninteractive apt-get install -y build-essential curl git ca-certificates pkg-config libssl-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+          elif command -v dnf >/dev/null; then
+            dnf install -y --allowerasing gcc gcc-c++ make curl git ca-certificates pkgconf-pkg-config openssl-devel webkit2gtk4.1-devel libappindicator-gtk3-devel librsvg2-devel patchelf
+          else
+            pacman -Syu --noconfirm --needed base-devel curl git ca-certificates pkgconf openssl webkit2gtk-4.1 libappindicator-gtk3 librsvg patchelf
+          fi
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: melcora-ui-dist
+          path: dist
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - name: Check and test native Linux backend
+        run: |
+          cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+          cargo test --locked --manifest-path src-tauri/Cargo.toml

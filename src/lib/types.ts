@@ -235,6 +235,7 @@ export interface ConversionResult {
 export type TranscoderAccelerator = "cpu" | "nvenc" | "amf" | "qsv" | "vaapi" | "videotoolbox";
 
 export interface TranscoderOptions {
+  vaapiDevice?: string | null;
   container: "original" | "mkv" | "mp4" | "webm";
   accelerator: TranscoderAccelerator;
   codec: "h264" | "hevc" | "av1" | "vp9";

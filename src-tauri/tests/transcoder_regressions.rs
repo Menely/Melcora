@@ -337,8 +337,10 @@ fn hardware_accelerators_and_original_container_build_valid_arguments() {
     assert!(amf_args.windows(2).any(|p| p == ["-quality", "quality"]));
     assert!(amf_args.windows(2).any(|p| p == ["-rc", "cqp"]));
 
+    let device = std::env::temp_dir().join("renderD129");
     let vaapi = TranscodeOptions {
         accelerator: "vaapi".into(),
+        vaapi_device: Some(device.clone()),
         codec: "h264".into(),
         preset: "balanced".into(),
         ..Default::default()
@@ -348,7 +350,7 @@ fn hardware_accelerators_and_original_container_build_valid_arguments() {
     assert!(
         vaapi_args
             .windows(2)
-            .any(|p| p == ["-vaapi_device", "/dev/dri/renderD128"])
+            .any(|p| p[0] == "-vaapi_device" && Path::new(&p[1]) == device)
     );
     assert!(vaapi_args.windows(2).any(|p| p == ["-c:v", "h264_vaapi"]));
 

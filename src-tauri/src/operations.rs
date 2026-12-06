@@ -90,7 +90,7 @@ impl OperationRegistry {
             .lock()
             .unwrap_or_else(|p| p.into_inner());
         let slot = key.rsplit_once(':').map(|(slot, _)| slot);
-        let parallel_probe = key.contains("::extractor-probe:") || key.starts_with("mediainfo:");
+        let parallel_probe = key.contains("::extractor-probe:") || key.contains("::mediainfo:");
         let slot_busy = !parallel_probe
             && slot.is_some_and(|slot| {
                 registry.keys().any(|existing| {
@@ -169,6 +169,21 @@ impl OperationRegistry {
             }
         }
         cancelled
+    }
+
+    /// Cancels operations owned by a closing window without releasing their resource leases.
+    pub fn cancel_window_operations(&self, window_label: &str) {
+        let prefix = format!("{window_label}::");
+        let install_prefix = format!("__tool_install__:{window_label}:");
+        let registry = self
+            .active_operations
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        for (key, control) in registry.iter() {
+            if key.starts_with(&prefix) || key.starts_with(&install_prefix) {
+                control.token.cancel();
+            }
+        }
     }
 
     /// Cancels all active background operations (e.g., when closing the main window).

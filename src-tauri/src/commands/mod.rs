@@ -85,7 +85,7 @@ pub fn get_bootstrap_state_cmd(app: AppHandle, state: State<'_, AppState>) -> Bo
 
 /// Saves updated settings to `settings.json` and applies theme/backdrop to all windows.
 #[tauri::command]
-pub fn save_settings_cmd(
+pub async fn save_settings_cmd(
     app: AppHandle,
     state: State<'_, AppState>,
     settings: AppSettings,
@@ -112,59 +112,17 @@ pub fn save_settings_cmd(
             }
         }
     }
-    let updated = if let Some(base) = base_settings {
-        state
-            .settings
-            .merge_snapshot(&base, &settings)
-            .map_err(|err| err.to_string())?
-    } else {
-        state
-            .settings
-            .update(|cfg| {
-                let (prev_w, prev_h, prev_x, prev_y) = (
-                    cfg.window_width,
-                    cfg.window_height,
-                    cfg.window_x,
-                    cfg.window_y,
-                );
-                *cfg = settings;
-                if cfg.remember_window_size {
-                    if prev_w > 0 && prev_h > 0 {
-                        cfg.window_width = prev_w;
-                        cfg.window_height = prev_h;
-                    } else if let Some(win) = main_win.as_ref() {
-                        let scale = win.scale_factor().unwrap_or(1.0).max(1.0);
-                        if let Ok(size) = win.inner_size() {
-                            let w = (f64::from(size.width) / scale).round() as i32;
-                            let h = (f64::from(size.height) / scale).round() as i32;
-                            if w >= 720 && h >= 480 {
-                                cfg.window_width = w;
-                                cfg.window_height = h;
-                            }
-                        }
-                        if let Ok(pos) = win.outer_position() {
-                            let x = (f64::from(pos.x) / scale).round() as i32;
-                            let y = (f64::from(pos.y) / scale).round() as i32;
-                            if (-10_000..=10_000).contains(&x)
-                                && (-10_000..=10_000).contains(&y)
-                                && !(x == -1 && y == -1)
-                            {
-                                cfg.window_x = x;
-                                cfg.window_y = y;
-                            }
-                        }
-                    }
-                    if (-10_000..=10_000).contains(&prev_x)
-                        && (-10_000..=10_000).contains(&prev_y)
-                        && !(prev_x == -1 && prev_y == -1)
-                    {
-                        cfg.window_x = prev_x;
-                        cfg.window_y = prev_y;
-                    }
-                }
-            })
-            .map_err(|err| err.to_string())?
-    };
+    let store = Arc::clone(&state.settings);
+    let updated = tokio::task::spawn_blocking(move || {
+        if let Some(base) = base_settings {
+            store.merge_snapshot(&base, &settings)
+        } else {
+            store.update(|cfg| *cfg = settings)
+        }
+    })
+    .await
+    .map_err(|error| format!("Settings worker failed: {error}"))?
+    .map_err(|error| error.to_string())?;
 
     let backdrop_active = apply_appearance_to_all_windows(
         &app,
@@ -210,16 +168,25 @@ pub fn get_statistics_cmd(state: State<'_, AppState>) -> StatisticsData {
 
 /// Records a tool launch in statistics.
 #[tauri::command]
-pub fn register_tool_launch_cmd(state: State<'_, AppState>, tag: Option<String>) {
-    if let Err(err) = state.statistics.register_tool_launch_for(tag.as_deref()) {
-        warn!("Failed to update tool launch counter: {err}");
-    }
+pub async fn register_tool_launch_cmd(
+    state: State<'_, AppState>,
+    tag: Option<String>,
+) -> Result<(), String> {
+    let statistics = Arc::clone(&state.statistics);
+    tokio::task::spawn_blocking(move || statistics.register_tool_launch_for(tag.as_deref()))
+        .await
+        .map_err(|error| format!("Statistics worker failed: {error}"))?
+        .map_err(|error| error.to_string())
 }
 
 /// Resets all accumulated statistics and returns the updated snapshot.
 #[tauri::command]
-pub fn reset_statistics_cmd(state: State<'_, AppState>) -> Result<StatisticsData, String> {
-    state.statistics.reset().map_err(|err| err.to_string())
+pub async fn reset_statistics_cmd(state: State<'_, AppState>) -> Result<StatisticsData, String> {
+    let statistics = Arc::clone(&state.statistics);
+    tokio::task::spawn_blocking(move || statistics.reset())
+        .await
+        .map_err(|error| format!("Statistics worker failed: {error}"))?
+        .map_err(|error| error.to_string())
 }
 
 /// Pauses an active operation and freezes its child processes.
@@ -300,12 +267,14 @@ pub async fn set_backdrop_image_cmd(
     .map_err(|err| format!("Background wallpaper save failed: {err}"))?
     .map_err(|err| err.to_string())?;
 
-    let updated = state
-        .settings
-        .update(|cfg| {
-            cfg.backdrop_image_path = stored_name.clone();
-        })
-        .map_err(|err| err.to_string())?;
+    let store = Arc::clone(&state.settings);
+    let stored = stored_name.clone();
+    let updated = tokio::task::spawn_blocking(move || {
+        store.update(|cfg| cfg.backdrop_image_path = stored.clone())
+    })
+    .await
+    .map_err(|error| format!("Settings worker failed: {error}"))?
+    .map_err(|error| error.to_string())?;
 
     let _ = app.emit("melcora://backdrop-image-changed", ());
     info!(file = %stored_name, "Custom backdrop image set");
@@ -341,12 +310,12 @@ pub async fn clear_backdrop_image_cmd(
         .await
         .map_err(|err| format!("Failed to delete backdrop image: {err}"))?;
 
-    let updated = state
-        .settings
-        .update(|cfg| {
-            cfg.backdrop_image_path.clear();
-        })
-        .map_err(|err| err.to_string())?;
+    let store = Arc::clone(&state.settings);
+    let updated =
+        tokio::task::spawn_blocking(move || store.update(|cfg| cfg.backdrop_image_path.clear()))
+            .await
+            .map_err(|error| format!("Settings worker failed: {error}"))?
+            .map_err(|error| error.to_string())?;
 
     let _ = app.emit("melcora://backdrop-image-changed", ());
     info!("Custom backdrop image removed");

@@ -50,3 +50,17 @@ fn late_cancellation_cannot_reach_another_run_or_window() {
     assert!(!registry.cancel_operation("other::converter:new"));
     assert!(registry.cancel_operation("main::converter:new"));
 }
+
+#[test]
+fn closing_window_cancels_only_its_operations() -> Result<(), String> {
+    let registry = OperationRegistry::default();
+    let own = registry.try_register_operation("tool-a::converter:one")?;
+    let probe = registry.try_register_operation("tool-a::mediainfo:two")?;
+    let other = registry.try_register_operation("tool-ab::converter:three")?;
+    registry.cancel_window_operations("tool-a");
+    assert!(own.token().is_cancelled());
+    assert!(probe.token().is_cancelled());
+    assert!(!other.token().is_cancelled());
+    assert!(registry.reserve_cleanup().is_err());
+    Ok(())
+}

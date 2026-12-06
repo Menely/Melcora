@@ -46,11 +46,37 @@ impl Transcoder {
     pub async fn execute(
         &self,
         files: Vec<PathBuf>,
-        options: TranscodeOptions,
+        mut options: TranscodeOptions,
         on_progress: ProgressCallback<ConversionProgress>,
         token: CancellationToken,
     ) -> Result<Vec<ConversionResult>> {
         options.validate()?;
+        if options.accelerator == "vaapi" {
+            if !cfg!(target_os = "linux") {
+                return Err(MelcoraError::InvalidInput(
+                    "VAAPI is available only on Linux".into(),
+                ));
+            }
+            let selected = options.vaapi_device.take();
+            options.vaapi_device = Some(
+                tokio::task::spawn_blocking(move || {
+                    if let Some(path) = selected {
+                        let path = std::path::absolute(path)?;
+                        std::fs::OpenOptions::new()
+                            .read(true)
+                            .write(true)
+                            .open(&path)?;
+                        Ok(path)
+                    } else {
+                        options::detect_vaapi_device(std::path::Path::new("/dev/dri"))
+                    }
+                })
+                .await
+                .map_err(|error| {
+                    MelcoraError::InvalidInput(format!("VAAPI discovery failed: {error}"))
+                })??,
+            );
+        }
         if files.is_empty() || files.len() > 1000 {
             return Err(MelcoraError::InvalidInput(
                 "Select between 1 and 1000 video files".into(),

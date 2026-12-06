@@ -559,6 +559,9 @@ fn attach_window_handlers(window: &WebviewWindow, app_handle: AppHandle, persist
             save_window_position(&app_handle, &label, *pos);
         }
         WindowEvent::CloseRequested { .. } => {
+            if let Some(state) = app_handle.try_state::<AppState>() {
+                state.operations.cancel_window_operations(&label);
+            }
             if let Some(cache) = APPEARANCE_CACHE.get()
                 && let Ok(mut guard) = cache.lock()
             {

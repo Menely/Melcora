@@ -476,15 +476,12 @@ impl SettingsStore {
         F: FnOnce(&mut AppSettings),
     {
         let _persistence = self.persistence.lock().unwrap_or_else(|p| p.into_inner());
-        let snapshot = {
-            let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
-            mutator(&mut guard);
-            guard.migrate_and_sanitize();
-            guard.clone()
-        };
-
-        self.save_snapshot(&snapshot)?;
-        Ok(snapshot)
+        let previous = self.snapshot();
+        let mut updated = previous.clone();
+        mutator(&mut updated);
+        updated.migrate_and_sanitize();
+        self.save_snapshot(&updated)?;
+        Ok(self.commit_saved_snapshot(&previous, updated))
     }
 
     /// Merges client changes into the current state, rejecting conflicting field edits.
@@ -494,14 +491,14 @@ impl SettingsStore {
         incoming: &AppSettings,
     ) -> Result<AppSettings> {
         let _persistence = self.persistence.lock().unwrap_or_else(|p| p.into_inner());
-        let mut current = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        let previous = self.snapshot();
         let encode = |settings: &AppSettings| {
             serde_json::to_value(settings)
                 .map_err(|err| crate::MelcoraError::InvalidInput(err.to_string()))
         };
         let base_value = encode(base)?;
         let incoming_value = encode(incoming)?;
-        let mut merged = encode(&current)?;
+        let mut merged = encode(&previous)?;
         if let (Some(base), Some(incoming), Some(target)) = (
             base_value.as_object(),
             incoming_value.as_object(),
@@ -523,8 +520,31 @@ impl SettingsStore {
             .map_err(|err| crate::MelcoraError::InvalidInput(err.to_string()))?;
         updated.migrate_and_sanitize();
         self.save_snapshot(&updated)?;
+        Ok(self.commit_saved_snapshot(&previous, updated))
+    }
+
+    // Window geometry may change while a worker persists the snapshot. Keep those newer
+    // in-memory values without holding the state mutex during any filesystem operation.
+    fn commit_saved_snapshot(
+        &self,
+        previous: &AppSettings,
+        mut updated: AppSettings,
+    ) -> AppSettings {
+        let mut current = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        if current.window_width != previous.window_width {
+            updated.window_width = current.window_width;
+        }
+        if current.window_height != previous.window_height {
+            updated.window_height = current.window_height;
+        }
+        if current.window_x != previous.window_x {
+            updated.window_x = current.window_x;
+        }
+        if current.window_y != previous.window_y {
+            updated.window_y = current.window_y;
+        }
         *current = updated.clone();
-        Ok(updated)
+        updated
     }
 
     /// Saves the current settings to `settings.json` via atomic rename.
@@ -603,6 +623,59 @@ fn backup_corrupted_file(file_path: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_write_allows_geometry_updates_and_preserves_them()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let paths: Arc<dyn AppPaths> = Arc::new(crate::PortablePaths::from_base_dir(dir.path()));
+        let store = Arc::new(SettingsStore::load(&paths));
+        let writer_store = store.clone();
+        let (entered, waiting) = std::sync::mpsc::channel();
+        let (release, resume) = std::sync::mpsc::channel();
+        let writer = std::thread::spawn(move || {
+            writer_store.update(|cfg| {
+                cfg.language = "en".into();
+                let _ = entered.send(());
+                let _ = resume.recv();
+            })
+        });
+        waiting.recv_timeout(std::time::Duration::from_secs(2))?;
+        let geometry_store = store.clone();
+        let (sent, received) = std::sync::mpsc::channel();
+        let geometry = std::thread::spawn(move || {
+            geometry_store.update_in_memory(|cfg| cfg.window_width = 1500);
+            let _ = sent.send(());
+        });
+        let responsive = received
+            .recv_timeout(std::time::Duration::from_millis(200))
+            .is_ok();
+        release.send(())?;
+        writer.join().map_err(|_| "Writer panicked")??;
+        geometry.join().map_err(|_| "Geometry worker panicked")?;
+        assert!(
+            responsive,
+            "Geometry must not wait for settings persistence"
+        );
+        assert_eq!(store.snapshot().window_width, 1500);
+        assert_eq!(store.snapshot().language, "en");
+        Ok(())
+    }
+
+    #[test]
+    fn failed_update_preserves_previous_snapshot() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let paths: Arc<dyn AppPaths> = Arc::new(crate::PortablePaths::from_base_dir(dir.path()));
+        let store = SettingsStore::load(&paths);
+        let previous = store.snapshot();
+        if store.file_path.is_file() {
+            fs::remove_file(&store.file_path)?;
+        }
+        fs::create_dir(&store.file_path)?;
+        assert!(store.update(|cfg| cfg.language = "en".into()).is_err());
+        assert_eq!(store.snapshot().language, previous.language);
+        Ok(())
+    }
 
     #[test]
     fn migrate_and_sanitize_normalizes_language_with_ru_fallback() {

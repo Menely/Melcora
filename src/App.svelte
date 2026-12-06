@@ -36,7 +36,7 @@
   let bootstrap = $state<BootstrapState | null>(null);
   let bootError = $state<string | null>(null);
   let actionError = $state<string | null>(null);
-  let logs = $state<LogEntry[]>([]);
+  let logs = $state.raw<LogEntry[]>([]);
   let sidebarExpanded = $state(false);
   let appThemeId = $state<AppThemeId>(initialAppTheme);
   let accentColor = $state<string>(initialAccentColor);

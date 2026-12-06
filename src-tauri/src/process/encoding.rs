@@ -41,3 +41,34 @@ pub fn decode_output(bytes: &[u8], encoding: OutputEncoding) -> String {
         }
     }
 }
+
+/// Borrows valid UTF-8 output instead of allocating for every progress line.
+pub(crate) fn decode_output_borrowed(
+    bytes: &[u8],
+    encoding: OutputEncoding,
+) -> std::borrow::Cow<'_, str> {
+    match encoding {
+        OutputEncoding::Utf8 => String::from_utf8_lossy(bytes),
+        OutputEncoding::Windows1251 if bytes.is_ascii() => String::from_utf8_lossy(bytes),
+        OutputEncoding::Windows1251 => std::borrow::Cow::Owned(decode_output(bytes, encoding)),
+    }
+}
+
+#[cfg(test)]
+mod allocation_tests {
+    use super::*;
+    #[test]
+    fn valid_utf8_progress_borrows_the_input_buffer() {
+        let bytes = b"frame=200 time=00:00:08.00";
+        let decoded = decode_output_borrowed(bytes, OutputEncoding::Utf8);
+        assert!(matches!(decoded, std::borrow::Cow::Borrowed(_)));
+        assert_eq!(decoded, "frame=200 time=00:00:08.00");
+    }
+    #[test]
+    fn invalid_utf8_progress_keeps_lossy_decoding() {
+        assert_eq!(
+            decode_output_borrowed(b"ok\xff", OutputEncoding::Utf8),
+            "ok\u{fffd}"
+        );
+    }
+}

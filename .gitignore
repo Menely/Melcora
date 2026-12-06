@@ -51,12 +51,9 @@ statistics.json
 auth_data.json
 auth_data.key
 /backdrop.*
-/tests/
 
 # Локальная конфигурация агентных навыков и тестовая папка сборки
 .agents/
 SKILL.md
 skills-lock.json
-AGENTS.md
-PROJECT_STATE.md
 /Portable-Melcora/
