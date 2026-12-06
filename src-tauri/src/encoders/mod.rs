@@ -12,8 +12,8 @@ use crate::error::Result;
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::path::PathBuf;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
@@ -229,4 +229,55 @@ pub trait MediaEncoder: Send + Sync {
         on_progress: ProgressCallback<ConversionProgress>,
         cancellation_token: CancellationToken,
     ) -> Result<ConversionResult>;
+}
+
+/// Thread-safe batch progress aggregator shared across multi-job services.
+pub(crate) struct BatchProgressTracker {
+    state: Mutex<BatchProgressState>,
+}
+
+struct BatchProgressState {
+    values: Vec<f64>,
+    sum: f64,
+    completed: usize,
+}
+
+impl BatchProgressTracker {
+    pub fn new(total_jobs: usize) -> Self {
+        Self {
+            state: Mutex::new(BatchProgressState {
+                values: vec![0.0; total_jobs],
+                sum: 0.0,
+                completed: 0,
+            }),
+        }
+    }
+
+    pub fn report(
+        &self,
+        index: usize,
+        mut event: ConversionProgress,
+        path: &Path,
+        completed: bool,
+        callback: &ProgressCallback<ConversionProgress>,
+    ) {
+        let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        let state = &mut *guard;
+        let percent = event.percent_complete.clamp(0.0, 100.0);
+        if let Some(previous) = state.values.get_mut(index) {
+            let delta = percent - *previous;
+            *previous = percent;
+            state.sum += delta;
+        }
+        if completed {
+            state.completed += 1;
+        }
+        let total = state.values.len().max(1);
+        event.completed_jobs = state.completed;
+        event.total_jobs = state.values.len();
+        event.input_file_path = Some(path.to_path_buf());
+        event.overall_percent = Some((state.sum / total as f64).clamp(0.0, 100.0));
+        drop(guard);
+        callback(event);
+    }
 }

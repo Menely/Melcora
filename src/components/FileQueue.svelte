@@ -23,6 +23,7 @@
     fileStatuses = {},
     fileOutputDirs = {},
     fileBadges = {},
+    customOverrideKeys,
     selectedPaths = $bindable<string[]>([]),
     osFamily = "windows",
     disabled = false,
@@ -36,6 +37,8 @@
     onConvertSelected,
     onSetFilesOutputDir,
     onClearFilesOutputDir,
+    onApplySettingsToSelected,
+    onResetSelectedSettings,
     onPickFiles = () => {},
     onPickFolder = () => {},
     onClearQueue = () => {},
@@ -45,6 +48,7 @@
     fileStatuses?: Record<string, FileQueueStatus>;
     fileOutputDirs?: Record<string, string>;
     fileBadges?: Record<string, string>;
+    customOverrideKeys?: ReadonlySet<string>;
     selectedPaths?: string[];
     osFamily?: string;
     disabled?: boolean;
@@ -58,6 +62,8 @@
     onConvertSelected?: (items: ScannedFileEntry[]) => void;
     onSetFilesOutputDir?: (paths: string[]) => void;
     onClearFilesOutputDir?: (paths: string[]) => void;
+    onApplySettingsToSelected?: (paths: string[]) => void;
+    onResetSelectedSettings?: (paths: string[]) => void;
     onPickFiles?: () => void;
     onPickFolder?: () => void;
     onClearQueue?: () => void;
@@ -524,6 +530,10 @@
   {@const hasCustomDirInTarget = targetItems.some(
     (i) => Boolean(fileOutputDirs[normalizePathKey(i.path, osFamily)]),
   )}
+  {@const hasCustomOverrideInTarget = Boolean(
+    customOverrideKeys &&
+      targetItems.some((i) => customOverrideKeys.has(normalizePathKey(i.path, osFamily))),
+  )}
   <div
     bind:this={menuEl}
     use:portal
@@ -611,6 +621,43 @@
         >
           <span class="ctx-ico"><SvgIcon name="Reset" size={15} strokeWidth={2} /></span>
           <span class="ctx-label">{t("queue.resetOutDir")}</span>
+        </button>
+      {/if}
+
+      {#if onApplySettingsToSelected}
+        <button
+          type="button"
+          class="ctx-item"
+          role="menuitem"
+          {disabled}
+          onclick={() => {
+            const paths = [...targetPaths];
+            closeMenu();
+            onApplySettingsToSelected(paths);
+          }}
+        >
+          <span class="ctx-ico"><SvgIcon name="Sliders" size={15} strokeWidth={2} /></span>
+          <span class="ctx-label">
+            {targetItems.length > 1
+              ? t("queue.applyCustomCount", { count: targetItems.length })
+              : t("queue.applyCustom")}
+          </span>
+        </button>
+      {/if}
+
+      {#if hasCustomOverrideInTarget && onResetSelectedSettings}
+        <button
+          type="button"
+          class="ctx-item"
+          role="menuitem"
+          {disabled}
+          onclick={() => {
+            onResetSelectedSettings(targetPaths);
+            closeMenu();
+          }}
+        >
+          <span class="ctx-ico"><SvgIcon name="Reset" size={15} strokeWidth={2} /></span>
+          <span class="ctx-label">{t("queue.resetCustom")}</span>
         </button>
       {/if}
 

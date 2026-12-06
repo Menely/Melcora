@@ -5,6 +5,7 @@ pub mod converter;
 pub mod downloader;
 pub mod extractor;
 pub mod mediainfo;
+pub mod photo_master;
 pub mod shell;
 pub mod tool_packages;
 pub mod transcoder;

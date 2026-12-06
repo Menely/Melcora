@@ -266,14 +266,15 @@ fn auth_store_decrypts_csharp_fixture_and_roundtrips_netrc_flags() {
 }
 
 #[test]
-fn registry_contains_transcoder_and_eight_stubs() {
+fn registry_contains_transcoder_photomaster_and_six_stubs() {
     let tools = all_tools();
     let active_count = tools.iter().filter(|tool| tool.is_available).count();
     let stub_count = tools.iter().filter(|tool| !tool.is_available).count();
 
-    assert_eq!(active_count, 8);
-    assert_eq!(stub_count, 8);
+    assert_eq!(active_count, 9);
+    assert_eq!(stub_count, 6);
     assert!(find_tool_by_tag("Transcoder").is_some_and(|tool| tool.is_available));
+    assert!(find_tool_by_tag("PhotoMaster").is_some_and(|tool| tool.is_available));
     assert!(find_tool_by_tag("converter").is_some());
     assert!(find_tool_by_tag("Analytics").is_some());
     assert!(find_tool_by_tag("PdfMaster").is_some());

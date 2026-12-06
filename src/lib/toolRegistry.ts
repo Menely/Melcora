@@ -96,6 +96,21 @@ const LAZY_TOOL_LOADERS = new Map<string, LazyToolDescriptor<Record<string, unkn
     ),
   ],
   [
+    "photomaster",
+    lazyTool(
+      () => import("../views/PhotoMasterView.svelte"),
+      (ctx) => ({
+        settings: ctx.bootstrap.settings,
+        osFamily: ctx.bootstrap.osFamily,
+        logs: ctx.logs,
+        incomingPaths: ctx.incomingPaths,
+        isActive: ctx.isActive,
+        onConsumeIncoming: ctx.onConsumeIncoming,
+        onSettingsChanged: (updated: AppSettings) => ctx.onSettingsChanged(updated),
+      }),
+    ),
+  ],
+  [
     "converter",
     lazyTool(
       () => import("../views/ConverterView.svelte"),

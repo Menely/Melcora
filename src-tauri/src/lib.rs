@@ -13,6 +13,7 @@ pub mod logging;
 pub mod media_info;
 pub mod mediainfo_native;
 pub mod operations;
+pub mod photo_master;
 pub mod portable;
 pub mod process;
 pub mod settings;
@@ -148,6 +149,7 @@ pub fn run() {
             commands::downloader::format_download_summary_cmd,
             commands::mediainfo::analyze_media_info_cmd,
             commands::transcoder::start_transcoding_cmd,
+            commands::photo_master::start_photo_master_cmd,
             commands::mediainfo::analyze_native_media_info_cmd,
         ]);
 

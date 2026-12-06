@@ -1,6 +1,7 @@
 //! User settings storage (`settings.json`) with v0->v3 schema migration,
 //! range sanitization, corrupted file backup, and atomic writes.
 
+use crate::photo_master::PhotoMasterOptions;
 use crate::transcoder::TranscodeOptions;
 use crate::write_atomic;
 use crate::{AppPaths, Result};
@@ -188,6 +189,13 @@ pub struct AppSettings {
     /// Active left pane in Transcoder (`"files"`, `"logs"`, `"guide"`).
     pub transcoder_left_pane: String,
 
+    /// Persisted Photo Master options and tab state.
+    pub photo_master_options: PhotoMasterOptions,
+    /// Active settings tab in Photo Master (`"geometry"`, `"compression"`, `"output"`).
+    pub photo_master_settings_tab: String,
+    /// Active left pane in Photo Master (`"files"`, `"logs"`, `"guide"`).
+    pub photo_master_left_pane: String,
+
     /// Saved window width.
     pub window_width: i32,
     /// Saved window height.
@@ -277,6 +285,9 @@ impl Default for AppSettings {
             transcoder_options: default_persisted_transcode_options(),
             transcoder_settings_tab: "encoding".to_owned(),
             transcoder_left_pane: "files".to_owned(),
+            photo_master_options: PhotoMasterOptions::default(),
+            photo_master_settings_tab: "geometry".to_owned(),
+            photo_master_left_pane: "files".to_owned(),
             window_width: 0,
             window_height: 0,
             window_x: -1,
@@ -383,6 +394,14 @@ impl AppSettings {
             self.transcoder_left_pane = "files".to_owned();
         }
         self.transcoder_options.max_concurrent = self.transcoder_options.max_concurrent.clamp(1, 4);
+        if !["geometry", "compression", "output"].contains(&self.photo_master_settings_tab.as_str())
+        {
+            self.photo_master_settings_tab = "geometry".to_owned();
+        }
+        if !["files", "logs", "guide"].contains(&self.photo_master_left_pane.as_str()) {
+            self.photo_master_left_pane = "files".to_owned();
+        }
+        self.photo_master_options.sanitize();
         self.selected_browser_index = self.selected_browser_index.clamp(0, 6);
     }
 }
@@ -621,6 +640,11 @@ mod tests {
             cfg.transcoder_options.crop_black_bars = true;
             cfg.transcoder_options.audio_normalize_mode = "ebu".into();
             cfg.transcoder_options.accelerator = "nvenc".into();
+            cfg.photo_master_settings_tab = "compression".into();
+            cfg.photo_master_left_pane = "guide".into();
+            cfg.photo_master_options.compression_mode = "targetSize".into();
+            cfg.photo_master_options.target_size_kb = 420;
+            cfg.photo_master_options.crop_black_bars = true;
         })?;
 
         let reloaded = SettingsStore::load(&paths).snapshot();
@@ -632,6 +656,11 @@ mod tests {
         assert!(reloaded.transcoder_options.crop_black_bars);
         assert_eq!(reloaded.transcoder_options.audio_normalize_mode, "ebu");
         assert_eq!(reloaded.transcoder_options.accelerator, "nvenc");
+        assert_eq!(reloaded.photo_master_settings_tab, "compression");
+        assert_eq!(reloaded.photo_master_left_pane, "guide");
+        assert_eq!(reloaded.photo_master_options.compression_mode, "targetSize");
+        assert_eq!(reloaded.photo_master_options.target_size_kb, 420);
+        assert!(reloaded.photo_master_options.crop_black_bars);
         Ok(())
     }
 }

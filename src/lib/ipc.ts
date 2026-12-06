@@ -21,6 +21,9 @@ import type {
   LogEntry,
   MediaInfoDetails,
   NativeFileDropPayload,
+  PhotoMasterJobInput,
+  PhotoMasterOptions,
+  PhotoMasterProgress,
   ProbedExtractorFile,
   ScannedFileEntry,
   StatisticsData,
@@ -108,6 +111,8 @@ export function acceptSettingsSnapshot(settings: AppSettings): void {
 export const api = {
   startTranscoding: (files: string[], options: TranscoderOptions, operationId: string) =>
     runOperation<ConversionResult[]>("transcoder", "start_transcoding_cmd", { files, options }, operationId),
+  startPhotoMaster: (items: PhotoMasterJobInput[], options: PhotoMasterOptions, operationId: string) =>
+    runOperation<ConversionResult[]>("photomaster", "start_photo_master_cmd", { items, options }, operationId),
   analyzeNativeMediaInfo: (filePath: string): Promise<string> => invoke("analyze_native_media_info_cmd", { filePath }),
   getToolPackages: (): Promise<ToolPackagesCatalog> => invoke("get_tool_packages_cmd"),
   installToolPackage,
@@ -252,6 +257,8 @@ export const api = {
 export const events = {
   onTranscodingProgress: (cb: (progress: TranscoderProgress) => void): Promise<UnlistenFn> =>
     listen<TranscoderProgress>("melcora://transcoding-progress", (event) => cb(event.payload)),
+  onPhotoMasterProgress: (cb: (progress: PhotoMasterProgress) => void): Promise<UnlistenFn> =>
+    listen<PhotoMasterProgress>("melcora://photomaster-progress", (event) => cb(event.payload)),
   onSettingsChanged: (cb: (settings: AppSettings) => void): Promise<UnlistenFn> =>
     listen<AppSettings>("melcora://settings-changed", (event) => cb(event.payload)),
   onLogEntry: (cb: (entry: LogEntry) => void): Promise<UnlistenFn> =>

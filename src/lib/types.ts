@@ -73,6 +73,9 @@ export interface AppSettings {
   TranscoderOptions?: TranscoderOptions;
   TranscoderSettingsTab?: "encoding" | "filters" | "streams" | "output";
   TranscoderLeftPane?: "files" | "logs" | "guide";
+  PhotoMasterOptions?: PhotoMasterOptions;
+  PhotoMasterSettingsTab?: "geometry" | "compression" | "output";
+  PhotoMasterLeftPane?: "files" | "logs" | "guide";
   WindowWidth: number;
   WindowHeight: number;
   WindowX: number;
@@ -90,6 +93,7 @@ export interface DailyActivityPoint {
 
 export interface StatisticsData {
   TotalTranscodes?: number;
+  TotalPhotoMasters?: number;
   TotalToolLaunches: number;
   TotalProcessedFiles: number;
   TotalTimeInAppTicks: number;
@@ -264,6 +268,44 @@ export interface TranscoderOptions {
 }
 
 export interface TranscoderProgress {
+  operationId: string;
+  progress: ConversionProgress;
+}
+
+export type PhotoMasterFormat = "original" | "webp" | "jpeg" | "png" | "avif";
+export type PhotoMasterCompressionMode = "none" | "quality" | "targetSize";
+export type PhotoMasterResizeMode = "none" | "width" | "height" | "fit" | "cover" | "percent";
+export type PhotoMasterResizeFilter = "auto" | "lanczos" | "mitchell" | "point";
+
+export interface PhotoMasterOptions {
+  format: PhotoMasterFormat;
+  compressionMode: PhotoMasterCompressionMode;
+  quality: number;
+  pngCompression: number;
+  targetSizeKb: number;
+  minQuality: number;
+  cropBlackBars: boolean;
+  resizeMode: PhotoMasterResizeMode;
+  width: number;
+  height: number;
+  scalePercent: number;
+  withoutEnlargement: boolean;
+  resizeFilter: PhotoMasterResizeFilter;
+  stripMetadata: boolean;
+  preserveIcc: boolean;
+  outputDirectory: string;
+  saveAlongsideOriginal: boolean;
+  suffix: string;
+  overwrite: boolean;
+  maxConcurrent: number;
+}
+
+export interface PhotoMasterJobInput {
+  path: string;
+  options: PhotoMasterOptions | null;
+}
+
+export interface PhotoMasterProgress {
   operationId: string;
   progress: ConversionProgress;
 }

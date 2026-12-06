@@ -33,6 +33,8 @@ pub enum StatsOperationKind {
     Extraction,
     /// Media download in the Downloader module.
     Download,
+    /// Batch image processing in the Photo Master module.
+    PhotoMaster,
 }
 
 /// Aggregated application activity for a single calendar day.
@@ -75,6 +77,8 @@ pub struct StatisticsData {
     pub total_extractions: i32,
     /// Number of successful downloads in Downloader.
     pub total_downloads: i32,
+    /// Number of images successfully processed by Photo Master.
+    pub total_photo_masters: i32,
     /// Total number of succeeded jobs.
     pub total_success_jobs: i32,
     /// Total number of failed jobs.
@@ -253,6 +257,10 @@ impl StatisticsStore {
                     }
                     StatsOperationKind::Download => {
                         data.total_downloads = data.total_downloads.saturating_add(success_count);
+                    }
+                    StatsOperationKind::PhotoMaster => {
+                        data.total_photo_masters =
+                            data.total_photo_masters.saturating_add(success_count);
                     }
                 }
             }

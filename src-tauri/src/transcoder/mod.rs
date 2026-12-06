@@ -4,6 +4,7 @@ mod options;
 pub use crop::{CropRect, compute_sample_offsets, parse_cropdetect_output};
 pub use options::{TranscodeOptions, build_arguments, build_arguments_with_crop};
 
+use crate::encoders::BatchProgressTracker;
 use crate::ffmpeg::runner_base::run_ffmpeg_job;
 use crate::portable::output_path::build_output_path_with_suffix;
 use crate::process::{current_pause_controller, with_pause_controller};
@@ -14,7 +15,7 @@ use crate::{
 use std::{
     collections::{BTreeMap, HashSet},
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::Arc,
     time::Duration,
 };
 use tokio::task::JoinSet;
@@ -25,11 +26,6 @@ pub struct Transcoder {
     locator: Arc<dyn ToolLocator>,
     runner: Arc<dyn ProcessRunner>,
     statistics: Option<Arc<StatisticsStore>>,
-}
-struct BatchProgress {
-    values: Vec<f64>,
-    sum: f64,
-    completed: usize,
 }
 impl Transcoder {
     /// Constructs a service using injectable process and tool dependencies.
@@ -100,11 +96,7 @@ impl Transcoder {
             ));
         }
         let total = jobs.len();
-        let progress = Arc::new(Mutex::new(BatchProgress {
-            values: vec![0.0; total],
-            sum: 0.0,
-            completed: 0,
-        }));
+        let progress = Arc::new(BatchProgressTracker::new(total));
         let pause = current_pause_controller();
         let mut running = JoinSet::new();
         let mut results = Vec::with_capacity(total);
@@ -138,8 +130,7 @@ impl Transcoder {
                             .unwrap_or_default()
                             .to_string_lossy()
                             .into_owned();
-                        report(
-                            &progress,
+                        progress.report(
                             index,
                             ConversionProgress::new(id, &name, 0.0, 0, total),
                             &path,
@@ -150,7 +141,7 @@ impl Transcoder {
                         let cb = callback.clone();
                         let input = path.clone();
                         let inner: ProgressCallback<ConversionProgress> =
-                            Arc::new(move |event| report(&p, index, event, &input, false, &cb));
+                            Arc::new(move |event| p.report(index, event, &input, false, &cb));
                         let suffix = config.suffix.clone();
                         let extension = options::resolve_output_container(&config.container, &path);
                         let overwrite = config.overwrite;
@@ -202,8 +193,7 @@ impl Transcoder {
                             Ok(result) => result,
                         }
                         .with_input_path(&path);
-                        report(
-                            &progress,
+                        progress.report(
                             index,
                             ConversionProgress::new(id, name, 100.0, 0, total),
                             &path,
@@ -270,27 +260,4 @@ impl Transcoder {
         results.sort_by_key(|(index, _)| *index);
         Ok(results.into_iter().map(|(_, result)| result).collect())
     }
-}
-fn report(
-    state: &Mutex<BatchProgress>,
-    index: usize,
-    mut event: ConversionProgress,
-    path: &std::path::Path,
-    completed: bool,
-    callback: &ProgressCallback<ConversionProgress>,
-) {
-    let mut state = state.lock().unwrap_or_else(|p| p.into_inner());
-    let percent = event.percent_complete.clamp(0.0, 100.0);
-    let previous = state.values[index];
-    state.sum += percent - previous;
-    state.values[index] = percent;
-    if completed {
-        state.completed += 1;
-    }
-    event.completed_jobs = state.completed;
-    event.total_jobs = state.values.len();
-    event.input_file_path = Some(path.to_path_buf());
-    event.overall_percent = Some((state.sum / state.values.len() as f64).clamp(0.0, 100.0));
-    drop(state);
-    callback(event);
 }
