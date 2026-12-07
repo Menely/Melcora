@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import BrandMark from "../components/BrandMark.svelte";
   import CustomSelect, { type SelectOption } from "../components/CustomSelect.svelte";
   import SvgIcon from "../components/SvgIcon.svelte";
@@ -13,8 +13,9 @@
     t,
     type AppLocale,
   } from "../lib/i18n/index.svelte";
+  import { createSettingsWriteQueue, mergeSettingsEditor, settingsEditorPatch } from "../lib/settingsEditor";
   import { api, pickFilesDialog } from "../lib/ipc";
-  import { animateList, prefersReducedMotion } from "../lib/motion";
+  import { animateList } from "../lib/motion";
   import { slidingPill } from "../lib/slidingPill";
   import { buildThemeSurfaceRoles, normalizeHex, onColor } from "../lib/theme/colorMath";
   import {
@@ -75,31 +76,60 @@
     t("settings.atmBoth"),
   ]);
 
-  let draftAppName = $state("");
-  let language = $state<AppLocale>("ru");
-  let themeIndex = $state(2);
-  let backdropIndex = $state(2);
-  let backdropIntensity = $state(50);
-  let backdropAtmosphere = $state(0);
-  let backdropImagePath = $state("");
-  let backdropImageBlur = $state(18);
-  let backdropImageOpacity = $state(35);
+  let draftAppName = $state(untrack(() => settings.AppName));
+  let language = $state<AppLocale>(untrack(() => normalizeLocale(settings.Language)));
+  let themeIndex = $state(untrack(() => settings.SelectedThemeIndex));
+  let backdropIndex = $state(untrack(() => settings.SelectedBackdropIndex));
+  let backdropIntensity = $state(untrack(() => settings.BackdropIntensity ?? 50));
+  let backdropAtmosphere = $state(untrack(() => settings.BackdropAtmosphere ?? 0));
+  let backdropImagePath = $state(untrack(() => settings.BackdropImagePath ?? ""));
+  let backdropImageBlur = $state(untrack(() => settings.BackdropImageBlur ?? 18));
+  let backdropImageOpacity = $state(untrack(() => settings.BackdropImageOpacity ?? 35));
   let isApplyingBackdropImage = $state(false);
-  let rememberWindowSize = $state(false);
+  let rememberWindowSize = $state(untrack(() => settings.RememberWindowSize));
   let statusMsg = $state("");
+  let statusError = $state(false);
+  function setStatus(message: string, error = false) { if (!disposed) { statusMsg = message; statusError = error; } }
+  let savingSettings = $state(false);
+  let disposed = false;
+  let previousSettings: AppSettings | null = untrack(() => ({ ...settings }));
+  let latestServerSettings: AppSettings | null = null;
+  let previousSubmission: AppSettings | null = null;
+  let pendingSaves = 0;
+  let saveRevision = 0;
+  let authRevision = 0;
+  const settingsWrites = createSettingsWriteQueue();
+  const authWrites = createSettingsWriteQueue();
+
+  function editorSnapshot(base: AppSettings = previousSettings ?? settings): AppSettings {
+    return { ...base, AppName: draftAppName, Language: language, SelectedThemeIndex: themeIndex,
+      SelectedBackdropIndex: backdropIndex, BackdropIntensity: backdropIntensity,
+      BackdropAtmosphere: backdropAtmosphere, BackdropImagePath: backdropImagePath,
+      BackdropImageBlur: backdropImageBlur, BackdropImageOpacity: backdropImageOpacity,
+      RememberWindowSize: rememberWindowSize };
+  }
+  function acceptEditorSnapshot(incoming: AppSettings, baseline: AppSettings | null = previousSettings) {
+    const merged = mergeSettingsEditor(baseline, incoming, editorSnapshot());
+    draftAppName = merged.AppName;
+    language = normalizeLocale(merged.Language);
+    themeIndex = merged.SelectedThemeIndex;
+    backdropIndex = merged.SelectedBackdropIndex;
+    backdropIntensity = merged.BackdropIntensity ?? 50;
+    backdropAtmosphere = merged.BackdropAtmosphere ?? 0;
+    backdropImagePath = merged.BackdropImagePath ?? "";
+    backdropImageBlur = merged.BackdropImageBlur ?? 18;
+    backdropImageOpacity = merged.BackdropImageOpacity ?? 35;
+    rememberWindowSize = merged.RememberWindowSize;
+    previousSettings = incoming;
+  }
 
   let customColors = $state<string[]>(loadCustomColors());
   let showCustomPicker = $state(false);
   let pickerHex = $state(DEFAULT_ACCENT_COLOR);
 
   let activeThemeConfig = $derived(APP_THEMES[appThemeId] ?? APP_THEMES[DEFAULT_APP_THEME]);
-  let isLightMode = $derived.by(() => {
-    const prefersDark =
-      typeof window !== "undefined"
-        ? (window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? true)
-        : true;
-    return themeIndex === 0 || (themeIndex === 2 && !prefersDark);
-  });
+  let systemDark = $state(true);
+  let isLightMode = $derived(themeIndex === 0 || (themeIndex === 2 && !systemDark));
 
   function isRecommendedAccent(hex: string): boolean {
     const norm = hex.toLowerCase();
@@ -113,7 +143,7 @@
   function addCustomColor() {
     const norm = normalizeHex(pickerHex);
     if (!norm) {
-      statusMsg = t("settings.invalidHex");
+      setStatus(t("settings.invalidHex"), true);
       return;
     }
     if (!customColors.includes(norm) && customColors.length < MAX_CUSTOM_COLORS) {
@@ -132,6 +162,9 @@
   }
 
   let authPresets = $state<AuthPreset[]>([]);
+  let authLoaded = $state(false);
+  let authLoading = $state(false);
+  let authLoadError = $state("");
   let selectedPresetIdx = $state(-1);
   let newName = $state("");
   let newUrl = $state("");
@@ -144,48 +177,60 @@
   } | null>(null);
 
   $effect(() => {
-    draftAppName = settings.AppName;
-    language = normalizeLocale(settings.Language);
-    themeIndex = settings.SelectedThemeIndex;
-    backdropIndex = settings.SelectedBackdropIndex;
-    backdropIntensity = settings.BackdropIntensity ?? 50;
-    backdropAtmosphere = settings.BackdropAtmosphere ?? 0;
-    backdropImagePath = settings.BackdropImagePath ?? "";
-    backdropImageBlur = settings.BackdropImageBlur ?? 18;
-    backdropImageOpacity = settings.BackdropImageOpacity ?? 35;
-    rememberWindowSize = settings.RememberWindowSize;
+    const incoming = settings;
+    untrack(() => {
+      latestServerSettings = incoming;
+      if (!disposed && pendingSaves === 0) acceptEditorSnapshot(incoming);
+    });
   });
 
-  onMount(async () => {
+  onMount(() => {
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    systemDark = media.matches;
+    const syncSystemTheme = (event: MediaQueryListEvent) => { if (!disposed) systemDark = event.matches; };
+    media.addEventListener("change", syncSystemTheme);
+    void loadAuth();
+    return () => { disposed = true; media.removeEventListener("change", syncSystemTheme); };
+  });
+
+  async function loadAuth() {
+    if (disposed || authLoading || authLoaded) return;
+    authLoading = true;
+    authLoadError = "";
     try {
       const auth = await api.getAuthState();
+      if (disposed) return;
       authPresets = auth.presets;
       selectedPresetIdx = auth.selectedIndex;
-    } catch {
-      authPresets = [];
-    }
-  });
+      authLoaded = true;
+    } catch (error) {
+      if (!disposed) authLoadError = t("settings.designAuthLoadError", { error: String(error) });
+    } finally { if (!disposed) authLoading = false; }
+  }
 
-  async function saveAppearanceAndName(nextLang: AppLocale = language) {
-    const next: AppSettings = {
-      ...settings,
-      AppName: draftAppName.trim() || "Melcora",
-      Language: nextLang,
-      SelectedThemeIndex: themeIndex,
-      SelectedBackdropIndex: backdropIndex,
-      BackdropIntensity: backdropIntensity,
-      BackdropAtmosphere: backdropAtmosphere,
-      BackdropImagePath: backdropImagePath,
-      BackdropImageBlur: backdropImageBlur,
-      BackdropImageOpacity: backdropImageOpacity,
-      RememberWindowSize: rememberWindowSize,
-    };
+  async function saveAppearanceAndName(nextLang: AppLocale = language, preview = false) {
+    const base = previousSettings ?? settings;
+    const next = { ...editorSnapshot(base), AppName: draftAppName.trim() || "Melcora", Language: nextLang };
+    const patch = settingsEditorPatch(base, next, previousSubmission);
+    previousSubmission = next;
+    const revision = ++saveRevision;
+    pendingSaves += 1;
+    savingSettings = true;
     try {
-      const [saved, active] = await api.saveSettings(next);
+      const [saved, active] = await settingsWrites.run(async () => {
+        if (preview) await api.applyAppearance(next.SelectedThemeIndex, next.SelectedBackdropIndex, next.BackdropIntensity);
+        return api.saveSettings({ ...(latestServerSettings ?? settings), ...patch });
+      });
+      if (disposed) return;
+      latestServerSettings = saved;
+      acceptEditorSnapshot(saved, next);
       onSettingsSaved(saved, active);
-      statusMsg = t("settings.saved");
+      if (revision === saveRevision) setStatus(t("settings.saved"));
     } catch (err) {
-      statusMsg = t("settings.saveFailed", { error: String(err) });
+      if (!disposed && revision === saveRevision) setStatus(t("settings.saveFailed", { error: String(err) }), true);
+    } finally {
+      pendingSaves -= 1;
+      if (!disposed) savingSettings = pendingSaves > 0;
     }
   }
 
@@ -227,42 +272,37 @@
   }
 
   async function handleChooseBackdropImage() {
-    if (isApplyingBackdropImage) return;
-    const picked = await pickFilesDialog(
-      [
-        {
-          name: t("settings.wallpaperPickerName"),
-          extensions: ["png", "jpg", "jpeg", "webp", "avif", "gif", "bmp"],
-        },
-      ],
-      false,
-    );
-    if (picked.length === 0) return;
+    if (disposed || isApplyingBackdropImage) return;
     isApplyingBackdropImage = true;
     try {
-      const [saved] = await api.setBackdropImage(picked[0]);
-      backdropImagePath = saved.BackdropImagePath ?? "";
+      const picked = await pickFilesDialog([{ name: t("settings.wallpaperPickerName"),
+        extensions: ["png", "jpg", "jpeg", "webp", "avif", "gif", "bmp"] }], false);
+      if (disposed || picked.length === 0) return;
+      const [saved] = await settingsWrites.run(() => api.setBackdropImage(picked[0]));
+      if (disposed) return;
+      latestServerSettings = saved;
+      acceptEditorSnapshot(saved);
       onSettingsSaved(saved, backdropActive);
-      statusMsg = t("settings.wallpaperApplied");
+      setStatus(t("settings.wallpaperApplied"));
     } catch (err) {
-      statusMsg = t("settings.wallpaperError", { error: String(err) });
-    } finally {
-      isApplyingBackdropImage = false;
-    }
+      setStatus(t("settings.wallpaperError", { error: String(err) }), true);
+    } finally { if (!disposed) isApplyingBackdropImage = false; }
   }
 
   async function handleClearBackdropImage() {
     if (isApplyingBackdropImage) return;
     isApplyingBackdropImage = true;
     try {
-      const saved = await api.clearBackdropImage();
-      backdropImagePath = "";
+      const saved = await settingsWrites.run(() => api.clearBackdropImage());
+      if (disposed) return;
+      latestServerSettings = saved;
+      acceptEditorSnapshot(saved);
       onSettingsSaved(saved, backdropActive);
-      statusMsg = t("settings.wallpaperCleared");
+      setStatus(t("settings.wallpaperCleared"));
     } catch (err) {
-      statusMsg = t("settings.wallpaperClearError", { error: String(err) });
+      setStatus(t("settings.wallpaperClearError", { error: String(err) }), true);
     } finally {
-      isApplyingBackdropImage = false;
+      if (!disposed) isApplyingBackdropImage = false;
     }
   }
 
@@ -276,20 +316,20 @@
     backdropIndex = nextBackdrop;
     backdropIntensity = nextIntensity;
     backdropAtmosphere = nextAtmosphere;
-    await api.applyAppearance(themeIndex, backdropIndex, backdropIntensity);
-    await saveAppearanceAndName();
+    await saveAppearanceAndName(language, true);
   }
 
   async function handleClearTemp() {
     try {
       const count = await api.clearTempDirectory();
-      statusMsg = t("settings.tempCleared", { count });
+      setStatus(t("settings.tempCleared", { count }));
     } catch (err) {
-      statusMsg = t("settings.tempClearError", { error: String(err) });
+      setStatus(t("settings.tempClearError", { error: String(err) }), true);
     }
   }
 
   async function addPreset() {
+    if (disposed || !authLoaded || authLoading) return;
     if (!newName.trim() || !newUrl.trim()) return;
     const nextList = [
       ...authPresets,
@@ -310,6 +350,7 @@
   }
 
   async function removePreset(idx: number) {
+    if (disposed || !authLoaded || authLoading) return;
     const target = authPresets[idx];
     if (!target) return;
     deletedBackup = {
@@ -325,6 +366,7 @@
   }
 
   async function undoRemovePreset() {
+    if (disposed || !authLoaded || authLoading) return;
     if (!deletedBackup) return;
     const { preset, index, prevSelected } = deletedBackup;
     const next = [...authPresets];
@@ -345,65 +387,29 @@
     | "about";
 
   let activeCategory = $state<SettingsCategoryId>("general");
-  let openSections = $state<Record<SettingsCategoryId, boolean>>({
-    general: true,
-    appearance: true,
-    themes: true,
-    tools: false,
-    storage: false,
-    auth: false,
-    about: true,
-  });
+  let searchQuery = $state("");
+  let advancedAppearance = $state(false);
   let toolsSummary = $state<{ installed: number; total: number } | null>(null);
-  let sectionRefs: Partial<Record<SettingsCategoryId, HTMLElement>> = {};
-
+  let sectionVersion = $state(0);
+  const sectionRefs: Partial<Record<SettingsCategoryId, HTMLElement>> = {};
   function bindSectionRef(node: HTMLElement, id: SettingsCategoryId) {
     sectionRefs[id] = node;
-    return {
-      destroy() {
-        if (sectionRefs[id] === node) {
-          delete sectionRefs[id];
-        }
-      },
-    };
+    queueMicrotask(() => { if (!disposed) sectionVersion += 1; });
+    return { destroy() { delete sectionRefs[id]; } };
   }
-
-  function toggleSection(id: SettingsCategoryId) {
-    const nextOpen = !openSections[id];
-    openSections = { ...openSections, [id]: nextOpen };
-    if (nextOpen) activeCategory = id;
-  }
-
-  function jumpToCategory(id: SettingsCategoryId) {
-    activeCategory = id;
-    if (!openSections[id]) {
-      openSections = { ...openSections, [id]: true };
-    }
-    const target = sectionRefs[id];
-    if (target) {
-      target.scrollIntoView({
-        behavior: prefersReducedMotion() ? "auto" : "smooth",
-        block: "nearest",
-      });
-    }
-  }
-
-  let allCollapsed = $derived(
-    Object.values(openSections).every((isOpen) => !isOpen),
-  );
-
-  function toggleAllSections() {
-    const nextState = allCollapsed;
-    openSections = {
-      general: nextState,
-      appearance: nextState,
-      themes: nextState,
-      tools: nextState,
-      storage: nextState,
-      auth: nextState,
-      about: nextState,
-    };
-  }
+  function jumpToCategory(id: SettingsCategoryId) { activeCategory = id; }
+  let matchingCategories = $derived.by(() => {
+    void sectionVersion;
+    void language;
+    const query = searchQuery.trim().toLocaleLowerCase();
+    return categoriesNav.filter(cat => !query ||
+      `${cat.title} ${sectionRefs[cat.id]?.textContent ?? ""}`.toLocaleLowerCase().includes(query));
+  });
+  let visibleCategory = $derived(matchingCategories.some(cat => cat.id === activeCategory)
+    ? activeCategory : matchingCategories[0]?.id);
+  $effect(() => {
+    if (searchQuery.trim() && visibleCategory === "appearance") advancedAppearance = true;
+  });
 
   let appearanceBadge = $derived.by(() => {
     const mode =
@@ -428,8 +434,8 @@
     }[]
   >([
     { id: "general", icon: "Settings", title: t("settings.catGeneral"), badge: language.toUpperCase() },
-    { id: "appearance", icon: "Layers", title: t("settings.catAppearance") },
     { id: "themes", icon: "Palette", title: t("settings.catThemes") },
+    { id: "appearance", icon: "Layers", title: t("settings.catAppearance") },
     {
       id: "tools",
       icon: "Wrench",
@@ -447,14 +453,14 @@
   ]);
 
   async function persistAuth() {
+    if (disposed || !authLoaded || authLoading) return;
+    const revision = ++authRevision;
+    const snapshot = { presets: authPresets.map(preset => ({ ...preset })), selectedIndex: selectedPresetIdx };
     try {
-      await api.saveAuthState({
-        presets: authPresets,
-        selectedIndex: selectedPresetIdx,
-      });
-      statusMsg = t("settings.authSaved");
+      await authWrites.run(() => api.saveAuthState(snapshot));
+      if (!disposed && revision === authRevision) setStatus(t("settings.authSaved"));
     } catch (err) {
-      statusMsg = t("settings.authError", { error: String(err) });
+      if (!disposed && revision === authRevision) setStatus(t("settings.authError", { error: String(err) }), true);
     }
   }
 </script>
@@ -464,24 +470,19 @@
     <header class="page-head">
       <div class="head-left">
         <h2>{t("settings.title")}</h2>
-        {#if statusMsg}
-          <span class="status-badge" role="status">{statusMsg}</span>
-        {/if}
+        <span class="status-badge" class:error={statusError} class:idle={!statusMsg} role="status">{savingSettings ? t("settings.designSaving") : statusMsg || t("settings.designAutoSave")}</span>
       </div>
-      <button type="button" class="btn collapse-all-btn" onclick={toggleAllSections}>
-        <SvgIcon name={allCollapsed ? "ArrowDown" : "ArrowUp"} size={14} strokeWidth={2.1} />
-        <span>{allCollapsed ? t("settings.expandAll") : t("settings.collapseAll")}</span>
-      </button>
+      <input class="field settings-search" type="search" bind:value={searchQuery}
+        placeholder={t("settings.designSearch")} aria-label={t("settings.designSearch")} />
     </header>
 
     <div class="settings-layout">
       <nav class="cat-nav module-card" aria-label={t("settings.categoriesAria")}>
-        {#each categoriesNav as cat (cat.id)}
+        {#each matchingCategories as cat (cat.id)}
           <button
             type="button"
             class="cat-nav-btn"
-            class:active={activeCategory === cat.id}
-            class:is-open={openSections[cat.id]}
+            class:active={visibleCategory === cat.id}
             onclick={() => jumpToCategory(cat.id)}
           >
             <span class="cat-nav-icon">
@@ -496,6 +497,7 @@
       </nav>
 
       <div class="settings-stack">
+        {#if matchingCategories.length === 0}<p class="search-empty">{t("settings.designNoResults")}</p>{/if}
         {#snippet sectionCard(
           id: SettingsCategoryId,
           icon: string,
@@ -504,20 +506,14 @@
           badge: string | undefined,
           body: import("svelte").Snippet,
         )}
-          {@const isOpen = openSections[id]}
+          {@const isOpen = true}
           <section
             use:bindSectionRef={id}
             class="acc-card module-card"
             class:is-open={isOpen}
-            class:is-focused={activeCategory === id}
+            style:display={visibleCategory === id ? undefined : "none"}
           >
-            <button
-              type="button"
-              class="acc-header"
-              aria-expanded={isOpen}
-              aria-controls={`settings-sec-${id}`}
-              onclick={() => toggleSection(id)}
-            >
+            <div class="acc-header">
               <span class="acc-head-left">
                 <span class="acc-icon">
                   <SvgIcon name={icon} size={16} strokeWidth={2} />
@@ -531,11 +527,8 @@
                 {#if badge}
                   <span class="acc-badge tabular">{badge}</span>
                 {/if}
-                <span class="acc-chevron" class:open={isOpen}>
-                  <SvgIcon name="ChevronRight" size={16} strokeWidth={2.2} />
-                </span>
               </span>
-            </button>
+            </div>
 
             <div
               id={`settings-sec-${id}`}
@@ -589,14 +582,13 @@
                 id="settings-app-name"
                 class="field name-input"
                 bind:value={draftAppName}
+                onblur={() => { if ((draftAppName.trim() || "Melcora") !== (pendingSaves > 0 ? previousSubmission?.AppName ?? settings.AppName : settings.AppName)) void saveAppearanceAndName(); }}
                 placeholder="Melcora"
                 onkeydown={(e) => {
                   if (e.key === "Enter") void saveAppearanceAndName();
                 }}
               />
-              <button type="button" class="btn btn-primary" onclick={() => saveAppearanceAndName()}>
-                {t("common.apply")}
-              </button>
+
             </div>
           </div>
 
@@ -618,6 +610,11 @@
         {/snippet}
 
         {#snippet appearanceBody()}
+          <div class="appearance-sample" aria-label={t("settings.designPreview")}>
+            <span class="row-sub">{t("settings.designPreview")}</span>
+            <strong>Melcora</strong><span class="sample-line"></span>
+            <span class="sample-chip">{localizeThemeName(activeThemeConfig.id, activeThemeConfig.name)}</span>
+          </div>
           <div class="row-control">
             <div>
               <div class="row-title">{t("settings.themeModeTitle")}</div>
@@ -637,6 +634,8 @@
             </div>
           </div>
 
+          <details class="advanced-appearance" bind:open={advancedAppearance}>
+            <summary>{t("settings.designAdvanced")}</summary>
           <div class="row-control">
             <div>
               <div class="row-title">{t("settings.backdropTitle")}</div>
@@ -753,6 +752,7 @@
             </div>
           </div>
 
+          </details>
           <div class="row-control">
             <div class="min-w-0">
               <div class="row-title">{t("settings.wallpaperTitle")}</div>
@@ -1068,6 +1068,13 @@
         {/snippet}
 
         {#snippet authBody()}
+          {#if authLoading}
+            <p role="status">{t("settings.designAuthLoading")}</p>
+          {:else if authLoadError}
+            <p class="auth-load-error" role="alert">{authLoadError}</p>
+            <button type="button" class="btn" onclick={() => void loadAuth()}>{t("common.retry")}</button>
+          {/if}
+          <fieldset class="auth-editor" disabled={!authLoaded || authLoading}>
           {#if authPresets.length > 0}
             <div class="presets-list" use:animateList={{ duration: 230 }}>
               {#each authPresets as preset, idx (`${preset.Name}-${idx}`)}
@@ -1078,6 +1085,7 @@
                       name="auth-preset"
                       checked={selectedPresetIdx === idx}
                       onchange={() => {
+                        if (!authLoaded || authLoading) return;
                         selectedPresetIdx = idx;
                         persistAuth();
                       }}
@@ -1137,12 +1145,13 @@
             <button
               type="button"
               class="btn btn-primary"
-              disabled={!newName.trim() || !newUrl.trim()}
+              disabled={!authLoaded || authLoading || !newName.trim() || !newUrl.trim()}
               onclick={addPreset}
             >
               {t("common.add")}
             </button>
           </div>
+          </fieldset>
         {/snippet}
 
         {#snippet aboutBody()}
@@ -1222,6 +1231,19 @@
 </div>
 
 <style>
+  .auth-editor { padding: 0; margin: 0; border: 0; min-width: 0; }
+  .auth-load-error { color: var(--danger-ink); overflow-wrap: anywhere; }
+  .settings-search { width: min(320px, 42%); }
+  .appearance-sample { display: grid; grid-template-columns: 1fr auto; gap: 6px; padding: 16px; margin-bottom: 12px; border: 1px solid var(--border-subtle); border-radius: 12px; background: var(--surface-input); }
+  .appearance-sample strong { font-size: 22px; grid-column: 1; }
+  .sample-line { height: 6px; width: 70%; background: var(--surface-hover); border-radius: 3px; }
+  .sample-chip { color: var(--accent-ink); grid-column: 2; grid-row: 2; align-self: center; }
+  .advanced-appearance { margin: 12px 0; }
+  .advanced-appearance summary { cursor: pointer; padding: 10px 0; font-size: 13px; }
+  .search-empty { padding: 16px; color: var(--text-secondary); }
+  .settings-stack { gap: 12px; }
+  .row-control, .inline-form, .theme-head-actions { gap: 6px; }
+
   .settings-scroll {
     height: 100%;
     padding: var(--layout-top) var(--layout-inset) var(--layout-inset);
@@ -1260,20 +1282,19 @@
     letter-spacing: -0.02em;
   }
 
+  .status-badge.error { color: var(--danger-ink); background: var(--danger-soft); border-color: var(--danger-border); }
+  .status-badge.idle { color: var(--text-muted); background: transparent; border-color: transparent; }
   .status-badge {
     padding: 4px 10px;
     border-radius: 999px;
-    font-size: 11.5px;
+    font-size: 12px;
     background: var(--success-soft);
     border: 1px solid var(--success-border);
     color: var(--success-ink);
-    white-space: nowrap;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 
-  .collapse-all-btn {
-    gap: 6px;
-    flex-shrink: 0;
-  }
 
   .settings-layout {
     display: grid;
@@ -1343,7 +1364,7 @@
   }
 
   .cat-nav-badge {
-    font-size: 10.5px;
+    font-size: 12px;
     font-weight: 600;
     color: var(--text-muted);
     background: var(--surface-input);
@@ -1368,9 +1389,6 @@
     transition: border-color 180ms var(--ease-standard);
   }
 
-  .acc-card.is-focused {
-    border-color: color-mix(in srgb, var(--accent-border) 55%, var(--border-subtle));
-  }
 
   .acc-header {
     width: 100%;
@@ -1435,7 +1453,7 @@
   }
 
   .acc-sub {
-    font-size: 11.5px;
+    font-size: 12px;
     color: var(--text-secondary);
     line-height: 1.25;
     white-space: nowrap;
@@ -1451,7 +1469,7 @@
   }
 
   .acc-badge {
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 600;
     color: var(--text-secondary);
     background: var(--surface-input);
@@ -1464,18 +1482,7 @@
     white-space: nowrap;
   }
 
-  .acc-chevron {
-    display: inline-flex;
-    color: var(--text-muted);
-    transition:
-      transform 200ms var(--ease-standard),
-      color 200ms var(--ease-standard);
-  }
 
-  .acc-chevron.open {
-    transform: rotate(90deg);
-    color: var(--accent-ink);
-  }
 
   .acc-collapse {
     display: grid;
@@ -1549,7 +1556,6 @@
 
   @media (prefers-reduced-motion: reduce) {
     .acc-collapse,
-    .acc-chevron,
     .cat-nav-btn {
       transition: none;
     }
@@ -1581,7 +1587,7 @@
 
   .row-sub {
     margin-top: 2px;
-    font-size: 11.5px;
+    font-size: 12px;
     color: var(--text-secondary);
     word-break: break-all;
   }
@@ -1589,7 +1595,7 @@
   .backdrop-note {
     padding: 8px 11px;
     border-radius: var(--radius-sm);
-    font-size: 11.5px;
+    font-size: 12px;
     line-height: 1.4;
     background: var(--surface-input);
     border: 1px solid var(--border-subtle);
@@ -1637,7 +1643,7 @@
   }
 
   .active-theme-tag {
-    font-size: 11.5px;
+    font-size: 12px;
     font-weight: 600;
     color: var(--accent-ink);
     background: var(--accent-soft);
@@ -1741,13 +1747,13 @@
   }
 
   .accent-col-title {
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 600;
     color: var(--text-secondary);
   }
 
   .accent-col-count {
-    font-size: 10.5px;
+    font-size: 12px;
     font-weight: 600;
     color: var(--accent-ink);
     background: var(--accent-soft);
@@ -1918,7 +1924,7 @@
 
   .preset-meta {
     color: var(--text-secondary);
-    font-size: 11.5px;
+    font-size: 12px;
   }
 
   .new-preset-grid {
@@ -1979,7 +1985,7 @@
   }
 
   .license-pill {
-    font-size: 11.5px;
+    font-size: 12px;
     color: var(--text-secondary);
     padding: 3px 9px;
     border-radius: var(--radius-sm);

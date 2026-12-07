@@ -1038,7 +1038,7 @@
   .row-badge {
     padding: 2px 7px;
     border-radius: var(--radius-pill);
-    font-size: 10.5px;
+    font-size: 12px;
     font-weight: 600;
     flex-shrink: 0;
     background: var(--surface-card-muted);
@@ -1077,7 +1077,7 @@
     display: inline-flex;
     align-items: center;
     border-radius: var(--radius-xs);
-    font-size: 10.5px;
+    font-size: 12px;
     font-weight: 700;
     letter-spacing: 0.03em;
     background: var(--surface-card-muted);
@@ -1094,7 +1094,7 @@
     border-radius: var(--radius-xs);
     background: var(--accent-soft);
     color: var(--accent-ink);
-    font-size: 10.5px;
+    font-size: 12px;
     font-weight: 600;
     flex-shrink: 0;
   }
@@ -1106,7 +1106,7 @@
   }
 
   .file-error-note {
-    font-size: 11px;
+    font-size: 12px;
     line-height: 1.2;
     color: var(--danger-ink);
     white-space: nowrap;

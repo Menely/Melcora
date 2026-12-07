@@ -118,6 +118,22 @@
       activeFilterCount > 0 ? ` · +${activeFilterCount}` : ""
     }`,
   );
+  let acceleratorLabel = $derived({
+    cpu: t("transcoder.accelCpu"), nvenc: t("transcoder.accelNvenc"),
+    amf: t("transcoder.accelAmf"), qsv: t("transcoder.accelQsv"),
+    vaapi: t("transcoder.accelVaapi"), videotoolbox: t("transcoder.accelVideotoolbox"),
+  }[options.accelerator]);
+  let encodingInfo = $derived([
+    { label: t("transcoder.codec"), value: `${options.codec.toUpperCase()} · ${containerShort}` },
+    { label: t("transcoder.rateControl"), value: options.rateControl === "lossless"
+      ? t("transcoder.rateLossless") : options.rateControl === "bitrate"
+        ? `${options.videoBitrateKbps} kbps` : `CRF ${options.quality}` },
+    { label: t("transcoder.accelerator"), value: acceleratorLabel },
+    { label: t("transcoder.resolution"), value: `${options.resolution === "original"
+      ? t("transcoder.containerOriginal") : options.resolution}${options.fps === "original"
+        ? "" : ` · ${options.fps} fps`}${options.fpsMode === "cfr" ? " · CFR" : ""}` },
+  ]);
+
   let fileBadges = $derived.by(() => {
     const map: Record<string, string> = {};
     for (const file of files) {
@@ -857,6 +873,12 @@
         </div>
       </div>
 
+      <dl class="tool-info">
+        {#each encodingInfo as item (item.label)}
+          <div><dt>{item.label}</dt><dd title={item.value}>{item.value}</dd></div>
+        {/each}
+      </dl>
+
       {#if errorMessages.length > 0}
         <div class="sum-errors">
           <div class="sum-err-head">
@@ -882,3 +904,11 @@
     </div>
   </aside>
 </div>
+
+<style>
+  .tool-info { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 12px; margin: 0; }
+  .tool-info > div { min-width: 0; }
+  .tool-info dt { color: var(--text-muted); font-size: 12px; }
+  .tool-info dd { margin: 2px 0 0; color: var(--text-primary); font-size: 12px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+</style>

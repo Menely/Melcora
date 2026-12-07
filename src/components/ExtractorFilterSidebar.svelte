@@ -354,7 +354,7 @@
   .reset-filters-pill {
     height: 26px;
     padding: 0 9px;
-    font-size: 11.5px;
+    font-size: 12px;
     gap: 5px;
     color: var(--accent-ink);
     background: var(--accent-soft);
@@ -418,7 +418,7 @@
     gap: 5px;
     height: 26px;
     padding: 0 8px;
-    font-size: 11.5px;
+    font-size: 12px;
     background: var(--surface-elevated);
     border: none;
     color: var(--text-secondary);
@@ -447,7 +447,7 @@
     border-radius: 999px;
     background: var(--accent-text);
     color: var(--accent);
-    font-size: 10px;
+    font-size: 12px;
     font-weight: 700;
     display: inline-flex;
     align-items: center;

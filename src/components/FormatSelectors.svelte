@@ -318,7 +318,7 @@
   }
 
   .sec-cnt {
-    font-size: 11px;
+    font-size: 12px;
     color: var(--text-muted);
     background: var(--surface-input);
     padding: 0 6px;
@@ -346,7 +346,7 @@
   }
 
   .tbl-head {
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 600;
     color: var(--text-muted);
     border-bottom: 1px solid var(--border-subtle);
@@ -359,7 +359,7 @@
   }
 
   .tbl-sep {
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 600;
     color: var(--text-muted);
     padding: 6px 8px 2px;
@@ -452,7 +452,7 @@
     width: 100%;
     height: 24px;
     padding: 0 4px;
-    font-size: 11.5px;
+    font-size: 12px;
     border-radius: var(--radius-xs);
     background: var(--surface-input);
     border: 1px solid var(--border-subtle);

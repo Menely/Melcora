@@ -338,7 +338,7 @@
     gap: 6px;
     padding: 1px 4px 1px 2px;
     min-width: 0;
-    font-size: 11px;
+    font-size: 12px;
     line-height: 1.25;
     color: var(--text-muted);
   }
@@ -363,7 +363,7 @@
     flex-shrink: 0;
     padding: 0 5px;
     border-radius: var(--radius-pill);
-    font-size: 10px;
+    font-size: 12px;
     font-weight: 600;
     background: var(--surface-elevated);
     color: var(--text-secondary);

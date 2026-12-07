@@ -17,6 +17,8 @@
     estimateRemainingSeconds,
     formatDurationClock,
     formatPhotoMasterBadge,
+    resolvePhotoMasterExtension,
+    formatTargetSizeCompact,
     mergeImageQueue,
     photoMasterProgressBelongsToRun,
   } from "../lib/photoMaster";
@@ -154,9 +156,45 @@
     customMark: "★",
   });
 
-  let pipelineSummaryBadge = $derived(
-    formatPhotoMasterBadge(activeOptions, "image.png", badgeLabels, false),
-  );
+  // Summarize the real per-file pipeline, including overrides in either scope.
+  let photoInfo = $derived.by(() => {
+    const targets = effectiveScope === "selected"
+      ? files.filter((file) => selected.includes(file.path)) : files;
+    const pipelines = targets.length > 0
+      ? targets.map((file) => ({ options: fileOverrides[key(file.path)] ?? options, name: file.name }))
+      : [{ options: activeOptions, name: "" }];
+    const summarize = (label: string, value: (opts: PhotoMasterOptions, name: string) => string) => {
+      const variants = [...new Set(pipelines.map((pipeline) => value(pipeline.options, pipeline.name)))];
+      return { label, value: variants.length === 1 ? variants[0] : t("toolInfo.mixed"), title: variants.join("; ") };
+    };
+    return [
+      summarize(t("photoMaster.format"), (opts, name) => opts.format === "original" && !name
+        ? t("photoMaster.formatOriginal") : resolvePhotoMasterExtension(opts.format, name)),
+      summarize(t("photoMaster.resizeMode"), (opts) => {
+        if (opts.resizeMode === "none") return t("photoMaster.resizeNone");
+        if (opts.resizeMode === "percent") return `${opts.scalePercent}%`;
+        if (opts.resizeMode === "width") return `${t("photoMaster.resizeWidth")} · ${opts.width} px`;
+        if (opts.resizeMode === "height") return `${t("photoMaster.resizeHeight")} · ${opts.height} px`;
+        return `${opts.width}×${opts.height} · ${t(opts.resizeMode === "cover"
+          ? "photoMaster.resizeCover" : "photoMaster.resizeFit")}`;
+      }),
+      summarize(t("photoMaster.compressionMode"), (opts, name) => {
+        if (opts.compressionMode === "none") return t("photoMaster.compNone");
+        if (opts.compressionMode === "targetSize") return `≤${formatTargetSizeCompact(opts.targetSizeKb,
+          t("photoMaster.kbShort"), t("photoMaster.mbShort"))}`;
+        if (!name && opts.format === "original") return `${opts.quality}% · PNG ${opts.pngCompression} / 9`;
+        return resolvePhotoMasterExtension(opts.format, name) === "PNG"
+          ? `PNG · ${opts.pngCompression} / 9` : `${opts.quality}%`;
+      }),
+      summarize(t("toolInfo.effects"), (opts) => [
+        opts.cropBlackBars ? t("photoMaster.cropShort") : "",
+        opts.stripMetadata ? t("photoMaster.stripMetadata") : "",
+        opts.preserveIcc ? t("photoMaster.preserveIcc") : "",
+      ].filter(Boolean).join(" · ") || t("common.none")),
+    ];
+  });
+
+  let pipelineSummaryBadge = $derived(photoInfo.slice(0, 3).map((item) => item.value).join(" · "));
 
   let fileBadges = $derived.by(() => {
     const map: Record<string, string> = {};
@@ -1081,6 +1119,14 @@
         </div>
       </div>
 
+      <div class="tool-info-scope">{effectiveScope === "selected"
+        ? t("photoMaster.scopeSelected", { count: selected.length }) : t("toolInfo.queueSettings")}</div>
+      <dl class="tool-info">
+        {#each photoInfo as item (item.label)}
+          <div><dt>{item.label}</dt><dd title={item.title}>{item.value}</dd></div>
+        {/each}
+      </dl>
+
       {#if errorMessages.length > 0}
         <div class="sum-errors">
           <div class="sum-err-head">
@@ -1108,6 +1154,12 @@
 </div>
 
 <style>
+  .tool-info { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 12px; margin: 0; }
+  .tool-info > div { min-width: 0; }
+  .tool-info dt { color: var(--text-muted); font-size: 12px; }
+  .tool-info dd { margin: 2px 0 0; color: var(--text-primary); font-size: 12px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tool-info-scope { color: var(--text-muted); font-size: 12px; }
+
   .scope-bar {
     display: flex;
     align-items: center;
@@ -1124,7 +1176,7 @@
 
   .scope-segmented .seg-btn {
     flex: 1 1 0;
-    font-size: 11.5px;
+    font-size: 12px;
     padding: 0 8px;
     white-space: nowrap;
     overflow: hidden;
@@ -1138,7 +1190,7 @@
     border: 1px solid var(--border-subtle);
     background: var(--surface-input);
     color: var(--text-secondary);
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 600;
     cursor: pointer;
     flex-shrink: 0;

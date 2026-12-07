@@ -1,0 +1,13 @@
+import assert from "node:assert/strict";
+import { thumbGeometry, offsetFromPointer } from "./geometry.ts";
+assert.deepEqual(thumbGeometry(120, 600, 0), { size: 24, position: 0, travel: 96, maxOffset: 480 });
+assert.equal(thumbGeometry(120, 600, 480).position, 96);
+assert.equal(thumbGeometry(120, 600, -40).position, 0);
+assert.equal(thumbGeometry(120, 600, 900).position, 96);
+assert.equal(thumbGeometry(10, 100, 50).size, 10);
+assert.equal(offsetFromPointer(60, 12, 120, 600), 240);
+assert.equal(offsetFromPointer(-100, 12, 120, 600), 0);
+assert.equal(offsetFromPointer(900, 12, 120, 600), 480);
+assert.equal(offsetFromPointer(20, 0, 0, 0), 0);
+assert.equal(thumbGeometry(100, 100, 25).position, 0);
+console.log("Scrollbar geometry: clamping, short tracks, jumps and boundaries passed.");

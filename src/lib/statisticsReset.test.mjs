@@ -1,0 +1,18 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+const source = readFileSync(new URL('../App.svelte', import.meta.url), 'utf8');
+const start = source.indexOf('async function resetAllStatistics()');
+const end = source.indexOf('const bootstrapReady', start);
+assert.ok(start >= 0 && end > start);
+const make = new Function('api', 't', 'bootstrap', `let actionError = ''; ${source.slice(start, end)}; return { reset: resetAllStatistics, state: () => ({ bootstrap, actionError }) };`);
+const original = new Error('storage unavailable');
+const previous = { statistics: { total: 3 } };
+const failure = make({ resetStatistics: async () => { throw original; } }, key => key, previous);
+await assert.rejects(failure.reset(), error => error === original);
+assert.equal(failure.state().bootstrap, previous);
+assert.equal(failure.state().actionError, 'app.statsResetFailed');
+const statistics = { total: 0 };
+const success = make({ resetStatistics: async () => statistics }, key => key, previous);
+await success.reset();
+assert.equal(success.state().bootstrap.statistics, statistics);
+console.log('Statistics reset: failure propagates, previous data retained, success updates state.');

@@ -57,7 +57,6 @@
   let tabsStripEl = $state<HTMLDivElement | null>(null);
   let draggedTabId = $state<string | null>(null);
   let suppressTabClick = false;
-  let dragCleanup: (() => void) | null = null;
   let tabReorderCleanup: (() => void) | null = null;
 
   function isInteractiveHeaderTarget(target: HTMLElement | null): boolean {
@@ -68,11 +67,6 @@
     );
   }
 
-  function clearPendingDrag() {
-    dragCleanup?.();
-    dragCleanup = null;
-  }
-
   function stopTabReorder() {
     tabReorderCleanup?.();
     tabReorderCleanup = null;
@@ -80,7 +74,6 @@
   }
 
   onDestroy(() => {
-    clearPendingDrag();
     stopTabReorder();
   });
 
@@ -163,41 +156,16 @@
   });
 
   function handleHeaderMouseDown(event: MouseEvent) {
-    if (event.button !== 0 || event.buttons !== 1) return;
+    if (event.button !== 0 || event.buttons !== 1 || event.detail === 2) return;
     if (isInteractiveHeaderTarget(event.target as HTMLElement | null)) return;
 
-    clearPendingDrag();
-    const startX = event.screenX;
-    const startY = event.screenY;
-
-    const onMove = (moveEvent: MouseEvent) => {
-      if ((moveEvent.buttons & 1) === 0) {
-        clearPendingDrag();
-        return;
-      }
-      if (Math.abs(moveEvent.screenX - startX) > 4 || Math.abs(moveEvent.screenY - startY) > 4) {
-        clearPendingDrag();
-        getCurrentWindow()
-          .startDragging()
-          .catch(() => {});
-      }
-    };
-
-    const onEnd = () => clearPendingDrag();
-
-    window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onEnd);
-    window.addEventListener("blur", onEnd);
-    dragCleanup = () => {
-      window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onEnd);
-      window.removeEventListener("blur", onEnd);
-    };
+    // Start the native move loop from the original press, while the button is held.
+    event.preventDefault();
+    void getCurrentWindow().startDragging().catch(() => {});
   }
 
   function handleHeaderDoubleClick(event: MouseEvent) {
     if (isInteractiveHeaderTarget(event.target as HTMLElement | null)) return;
-    clearPendingDrag();
     onToggleMaximize();
   }
 
@@ -254,6 +222,7 @@
     <div
       bind:this={tabsStripEl}
       class="tabs-strip"
+      data-overlay-scrollbar="off"
       role="tablist"
       use:slidingPill={{
         key: `${activeTabId}:${tabs.map((t) => t.id).join(",")}`,

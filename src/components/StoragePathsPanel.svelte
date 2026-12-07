@@ -161,16 +161,16 @@
   .intro, .notice, .error { margin: 0 0 10px; font-size: 12px; line-height: 1.5; }
   .intro { color: var(--text-secondary); margin-top: 10px; }
   .notice { padding: 10px 12px; background: var(--surface-input); border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); }
-  .sub-group-title { font-size: 11.5px; font-weight: 600; color: var(--text-muted); margin: 12px 0 4px; }
+  .sub-group-title { font-size: 12px; font-weight: 600; color: var(--text-muted); margin: 12px 0 4px; }
   .storage-list { margin: 0; }
   .storage-row, .cleanup-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 11px 0; border-top: 1px solid var(--border-subtle); }
   .cleanup-top { border-top: none; padding-top: 0; }
   .storage-content { min-width: 0; }
   dt, .cleanup-title { font-size: 13px; font-weight: 550; }
   dd { margin: 4px 0 0; }
-  .control { display: block; font-size: 11px; color: var(--text-muted); margin-bottom: 5px; }
-  code { display: block; font-size: 11.5px; overflow-wrap: anywhere; color: var(--text-primary); user-select: text; }
-  dd p, .cleanup-row p { margin: 5px 0 0; color: var(--text-secondary); font-size: 11.5px; line-height: 1.5; }
+  .control { display: block; font-size: 12px; color: var(--text-muted); margin-bottom: 5px; }
+  code { display: block; font-size: 12px; overflow-wrap: anywhere; color: var(--text-primary); user-select: text; }
+  dd p, .cleanup-row p { margin: 5px 0 0; color: var(--text-secondary); font-size: 12px; line-height: 1.5; }
   button { flex-shrink: 0; }
   .sub-accordion { margin-top: 10px; border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); background: var(--surface-input); overflow: hidden; }
   .sub-acc-btn { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 12px; background: transparent; border: none; color: var(--text-primary); font-size: 12.5px; font-weight: 550; text-align: left; }

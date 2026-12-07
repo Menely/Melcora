@@ -292,7 +292,7 @@
   }
 
   .opt-note {
-    font-size: 11px;
+    font-size: 12px;
     opacity: 0.72;
   }
 </style>

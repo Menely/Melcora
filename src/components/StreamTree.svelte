@@ -842,7 +842,7 @@
   }
 
   .toolbar-hint {
-    font-size: 11px;
+    font-size: 12px;
     color: var(--text-muted);
   }
 
@@ -858,7 +858,7 @@
     border-radius: var(--radius-sm);
     background: var(--surface-elevated);
     color: var(--text-secondary);
-    font-size: 11.5px;
+    font-size: 12px;
     font-weight: 500;
     display: inline-flex;
     align-items: center;
@@ -1015,13 +1015,13 @@
     border-radius: var(--radius-xs);
     background: var(--surface-elevated);
     color: var(--text-secondary);
-    font-size: 10px;
+    font-size: 12px;
     font-weight: 600;
     letter-spacing: 0.03em;
   }
 
   .track-count {
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 600;
     color: var(--text-muted);
     padding: 2px 7px;
@@ -1080,7 +1080,7 @@
   }
 
   .no-tracks {
-    font-size: 11.5px;
+    font-size: 12px;
     color: var(--text-muted);
     padding: 6px 4px;
   }
@@ -1135,7 +1135,7 @@
 
   .track-idx {
     font-family: var(--font-mono);
-    font-size: 11px;
+    font-size: 12px;
     color: var(--text-muted);
     min-width: 24px;
     flex-shrink: 0;
@@ -1160,7 +1160,7 @@
   .chip {
     padding: 1px 6px;
     border-radius: var(--radius-xs);
-    font-size: 10.5px;
+    font-size: 12px;
     font-weight: 600;
     line-height: 1.35;
   }
@@ -1184,7 +1184,7 @@
     background: var(--surface-elevated);
     color: var(--text-secondary);
     font-family: var(--font-mono);
-    font-size: 10px;
+    font-size: 12px;
   }
 
   .ctx-head {
@@ -1214,7 +1214,7 @@
   }
 
   .ctx-head-meta {
-    font-size: 11px;
+    font-size: 12px;
     color: var(--text-muted);
     flex-shrink: 0;
   }

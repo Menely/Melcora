@@ -812,7 +812,7 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    font-size: 11.5px;
+    font-size: 12px;
     color: var(--text-secondary);
     cursor: pointer;
     user-select: none;
@@ -829,7 +829,7 @@
     grid-template-columns: minmax(96px, 1fr) minmax(84px, 118px) 44px;
     align-items: center;
     gap: 8px;
-    font-size: 11px;
+    font-size: 12px;
     color: var(--text-muted);
   }
 
@@ -914,7 +914,7 @@
   .info-note {
     padding: 7px 9px;
     border-radius: var(--radius-sm);
-    font-size: 11.5px;
+    font-size: 12px;
     line-height: 1.35;
     background: var(--surface-input);
     border: 1px solid var(--border-subtle);

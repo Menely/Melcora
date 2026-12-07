@@ -392,7 +392,7 @@
   .muted {
     color: var(--text-muted);
     font-weight: 600;
-    font-size: 11.5px;
+    font-size: 12px;
   }
 
   /* Hover popover menu for grouped tools (vertically centered on the icon) */
@@ -499,7 +499,7 @@
 
   .popover-soon {
     margin-left: auto;
-    font-size: 10.5px;
+    font-size: 12px;
     color: var(--text-muted);
     padding: 1px 6px;
     border-radius: 999px;

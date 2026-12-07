@@ -1,0 +1,15 @@
+import assert from 'node:assert/strict';
+import { mergeSettingsEditor, settingsEditorPatch, createSettingsWriteQueue } from './settingsEditor.ts';
+const baseline={AppName:'Melcora',Language:'ru',SelectedThemeIndex:2,OtherTool:'old'};
+const external={...baseline,OtherTool:'new',SelectedThemeIndex:1};
+assert.deepEqual(mergeSettingsEditor(baseline,external,{...baseline,AppName:'My studio'}),{...external,AppName:'My studio'});
+const sent={...baseline,AppName:'First name'};
+assert.equal(mergeSettingsEditor(sent,sent,{...baseline,AppName:'Melcora'}).AppName,'Melcora');
+assert.equal(settingsEditorPatch(baseline,baseline,sent).AppName,'Melcora');
+assert.equal(settingsEditorPatch(baseline,{...baseline,AppName:'Second name'},sent).AppName,'Second name');
+assert.equal(settingsEditorPatch(baseline,baseline,null).AppName,undefined);
+const queue=createSettingsWriteQueue();let release;const barrier=new Promise(r=>release=r);const calls=[];
+const first=queue.run(async()=>{calls.push('first');await barrier;throw Error('disk failed');});
+const second=queue.run(async()=>{calls.push('second');return 2;});
+await Promise.resolve();assert.deepEqual(calls,['first']);release();await assert.rejects(first,/disk failed/);assert.equal(await second,2);assert.deepEqual(calls,['first','second']);
+process.stdout.write('Settings editor: external snapshots preserve drafts, save replies preserve subsequent reverts, writes serialize and recover after errors.\n');

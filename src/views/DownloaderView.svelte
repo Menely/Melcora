@@ -685,9 +685,14 @@
           {#if infoTab === "info"}
             <div class="info-grid">
               <div class="info-col">
+                <div class="info-kv"><span>{t("downloader.modeTitle")}</span><strong>{downloadTypeIndex === 1 ? t("downloader.modeAudioOnly") : downloadTypeIndex === 2 ? t("downloader.modeVideoSubs") : t("downloader.modeVideo")}</strong></div>
+                {#if downloadTypeIndex !== 1}
                 <div class="info-kv"><span>{t("downloader.kvVideo")}</span><strong>{selectedVideoSummary}</strong></div>
-                <div class="info-kv"><span>{t("downloader.kvAudio")}</span><strong>{selectedAudioSummary}</strong></div>
-                <div class="info-kv"><span>{t("downloader.kvSubs")}</span><strong>{selectedSubSummary}</strong></div>
+                {/if}
+                <div class="info-kv"><span>{t("downloader.kvAudio")}</span><strong title={selectedAudioSummary}>{downloadTypeIndex === 1 ? `${AUDIO_TARGETS[audioFormatIndex] ?? "MP3"} · ${selectedAudioSummary}` : selectedAudioSummary}</strong></div>
+                {#if downloadTypeIndex === 2}
+                <div class="info-kv"><span>{t("downloader.kvSubs")}</span><strong>{selectedSubSummary}{packSubsIntoMkv ? " · MKV" : ""}</strong></div>
+                {/if}
               </div>
               <div class="info-col">
                 <div class="info-kv"><span>{t("downloader.kvSpeed")}</span><strong class="tabular">{speedText}</strong></div>
@@ -811,7 +816,7 @@
   .preview-meta {
     display: flex;
     gap: 6px;
-    font-size: 11.5px;
+    font-size: 12px;
     color: var(--text-muted);
   }
 
@@ -863,7 +868,7 @@
   }
 
   .sub-caption {
-    font-size: 11.5px;
+    font-size: 12px;
     color: var(--text-secondary);
     margin-top: 2px;
   }
@@ -883,7 +888,7 @@
   .mini-seg .seg-btn {
     height: 22px;
     padding: 0 8px;
-    font-size: 11px;
+    font-size: 12px;
   }
 
   .bottom-card {
@@ -937,7 +942,7 @@
     display: flex;
     justify-content: space-between;
     gap: 6px;
-    font-size: 11.5px;
+    font-size: 12px;
     color: var(--text-secondary);
   }
 

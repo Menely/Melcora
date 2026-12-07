@@ -1,0 +1,15 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import ts from 'typescript';
+const source=readFileSync(new URL('../components/TitleBar.svelte',import.meta.url),'utf8');
+const from=source.indexOf('  function handleHeaderMouseDown('), to=source.indexOf('  function handleTabContext(',from);
+const js=ts.transpileModule(source.slice(from,to),{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
+let drags=0,maximizes=0,prevented=0;
+const factory=new Function('getCurrentWindow','isInteractiveHeaderTarget','onToggleMaximize','clearPendingDrag','window',js+';return {down:handleHeaderMouseDown,double:handleHeaderDoubleClick};');
+const header=factory(()=>({startDragging:()=>{drags++;return Promise.resolve()}}),target=>target?.interactive,()=>maximizes++,()=>{}, {addEventListener(){},removeEventListener(){}});
+const event={button:0,buttons:1,detail:1,target:{},preventDefault(){prevented++}};
+header.down(event);assert.equal(drags,1,'Native drag starts during original mouse press, without waiting for mousemove');
+header.down({...event,target:{interactive:true}});header.down({...event,button:2,buttons:2});header.down({...event,detail:2});assert.equal(drags,1,'Controls, right click and second click do not start a drag');
+header.double(event);assert.equal(maximizes,1);header.double({...event,target:{interactive:true}});assert.equal(maximizes,1);
+assert.equal(prevented,1,'Drag press prevents text selection');
+console.log('Titlebar: immediate native drag, interactive exclusions and double-click maximize passed.');

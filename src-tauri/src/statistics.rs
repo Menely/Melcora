@@ -317,15 +317,16 @@ impl StatisticsStore {
     pub fn reset(&self) -> Result<StatisticsData> {
         let today = current_utc_date_iso();
         let _persistence = self.persistence.lock().unwrap_or_else(|p| p.into_inner());
-        let snapshot = self.update_and_clone(|data| {
-            *data = StatisticsData {
-                session_count: 1,
-                first_seen_date: Some(today.clone()),
-                ..StatisticsData::default()
-            };
-            let _ = data.ensure_today_entry(&today);
-        });
+        let mut snapshot = StatisticsData {
+            session_count: 1,
+            first_seen_date: Some(today.clone()),
+            ..StatisticsData::default()
+        };
+        let _ = snapshot.ensure_today_entry(&today);
+        // Publish the reset only after durable storage succeeds. Other writers
+        // share the persistence lock, so a failed reset keeps the live counters.
         save_statistics(&self.file_path, &snapshot)?;
+        *self.data.lock().unwrap_or_else(|p| p.into_inner()) = snapshot.clone();
         Ok(snapshot)
     }
 
@@ -400,5 +401,44 @@ mod tests {
         assert_eq!(days_to_iso_date(0), "1970-01-01");
         assert_eq!(days_to_iso_date(19_723), "2024-01-01");
         assert_eq!(days_to_iso_date(19_782), "2024-02-29");
+    }
+
+    #[test]
+    fn failed_reset_preserves_current_statistics() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let blocked_parent = directory.path().join("not-a-directory");
+        fs::write(&blocked_parent, b"blocked")?;
+        let initial = StatisticsData {
+            total_processed_files: 7,
+            session_count: 3,
+            ..StatisticsData::default()
+        };
+        let store = StatisticsStore {
+            file_path: blocked_parent.join(STATISTICS_FILE_NAME),
+            data: Mutex::new(initial.clone()),
+            persistence: Mutex::new(()),
+        };
+        assert!(store.reset().is_err());
+        assert_eq!(store.snapshot(), initial);
+        Ok(())
+    }
+
+    #[test]
+    fn successful_reset_publishes_persisted_snapshot() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let store = StatisticsStore {
+            file_path: directory.path().join(STATISTICS_FILE_NAME),
+            data: Mutex::new(StatisticsData {
+                total_processed_files: 7,
+                ..StatisticsData::default()
+            }),
+            persistence: Mutex::new(()),
+        };
+        let saved = store.reset()?;
+        assert_eq!(saved.total_processed_files, 0);
+        assert_eq!(saved.session_count, 1);
+        assert_eq!(store.snapshot(), saved);
+        assert_eq!(load_statistics(&store.file_path), saved);
+        Ok(())
     }
 }

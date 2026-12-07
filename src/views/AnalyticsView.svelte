@@ -1,7 +1,8 @@
 <script lang="ts">
+  import { onMount } from "svelte";
   import SvgIcon from "../components/SvgIcon.svelte";
-  import { donutSegments } from "../lib/donutGeometry";
   import {
+    getLocale,
     formatBytesLocalized,
     formatSecondsLocalized,
     localizeToolTitle,
@@ -25,10 +26,23 @@
     onReset?: () => Promise<void> | void;
   } = $props();
 
-  let chartMetric = $state<MetricMode>("files");
+  let selectedMetric = $state<MetricMode | null>(null);
+  let todayUtc = $state(toUtcIsoDate(new Date()));
+  let disposed = false;
+  onMount(() => {
+    const timer = setInterval(() => { todayUtc = toUtcIsoDate(new Date()); }, 60_000);
+    return () => { disposed = true; clearInterval(timer); };
+  });
+
+  function defaultMetric(days: DailyActivityPoint[]): MetricMode {
+    if (days.some((day) => day.Files > 0)) return "files";
+    if (days.some((day) => day.Bytes > 0)) return "bytes";
+    if (days.some((day) => day.Launches > 0)) return "launches";
+    if (days.some((day) => day.Seconds > 0)) return "minutes";
+    return "files";
+  }
   let rangeDays = $state<RangeDays>(14);
   let hoveredDayIndex = $state<number | null>(null);
-  let hoveredCategoryKey = $state<string | null>(null);
   let confirmReset = $state(false);
   let resetting = $state(false);
   let resetError = $state("");
@@ -54,17 +68,17 @@
     return `${y}-${m}-${d}`;
   }
 
-  function formatShortDate(iso: string): string {
-    const parts = iso.split("-");
-    if (parts.length !== 3) return iso;
-    return `${parts[2]}.${parts[1]}`;
+  function formatDate(iso: string, full: boolean): string {
+    const date = new Date(`${iso.slice(0, 10)}T00:00:00Z`);
+    if (!Number.isFinite(date.getTime())) return iso;
+    return new Intl.DateTimeFormat(getLocale(), {
+      day: "2-digit", month: "2-digit", ...(full ? { year: "numeric" } as const : {}), timeZone: "UTC",
+    }).format(date);
   }
 
+  function formatShortDate(iso: string): string { return formatDate(iso, false); }
   function formatHumanDate(iso: string | null): string {
-    if (!iso) return t("analytics.currentSession");
-    const parts = iso.split("-");
-    if (parts.length !== 3) return iso;
-    return `${parts[2]}.${parts[1]}.${parts[0]}`;
+    return iso ? formatDate(iso, true) : t("analytics.currentSession");
   }
 
   function formatBytes(bytes: number): string {
@@ -80,10 +94,10 @@
       ? Math.floor(statistics.TotalTimeInAppTicks / 10_000_000)
       : 0,
   );
-  let sessionsCount = $derived(Math.max(1, statistics.SessionCount || 0));
-  let avgSessionSeconds = $derived(Math.floor(totalSeconds / sessionsCount));
+  let sessionsCount = $derived(Math.max(0, statistics.SessionCount || 0));
+  let avgSessionSeconds = $derived(sessionsCount > 0 ? Math.floor(totalSeconds / sessionsCount) : 0);
   let avgLaunchesPerSession = $derived(
-    (statistics.TotalToolLaunches / sessionsCount).toFixed(1),
+    (sessionsCount > 0 ? statistics.TotalToolLaunches / sessionsCount : 0).toFixed(1),
   );
 
   let totalTrackedJobs = $derived(
@@ -101,7 +115,7 @@
     for (const item of statistics.DailyActivity ?? []) {
       byDate.set(item.Date, item);
     }
-    const today = new Date();
+    const today = new Date(`${todayUtc}T00:00:00Z`);
     const out: DailyActivityPoint[] = [];
     for (let offset = 29; offset >= 0; offset -= 1) {
       const dt = new Date(
@@ -122,20 +136,21 @@
   });
 
   let timelineDays = $derived(rangeDays === 30 ? timeline30 : timeline30.slice(-14));
+  let chartMetric = $derived(selectedMetric ?? defaultMetric(timelineDays));
 
   function metricValue(day: DailyActivityPoint, mode: MetricMode): number {
     if (mode === "files") return day.Files;
     if (mode === "launches") return day.Launches;
-    if (mode === "bytes") return Math.round((day.Bytes / (1024 * 1024)) * 10) / 10;
-    return Math.round((day.Seconds / 60) * 10) / 10;
+    if (mode === "bytes") return day.Bytes / (1024 * 1024);
+    return day.Seconds / 60;
   }
 
   function formatAxisTick(value: number, mode: MetricMode): string {
     if (value <= 0) return "0";
     if (mode === "bytes") {
-      return value >= 1024 ? `${(value / 1024).toFixed(1)}G` : `${Math.round(value)}M`;
+      return value >= 1024 ? `${(value / 1024).toFixed(1)}G` : `${Number(value.toFixed(1))}M`;
     }
-    return String(Math.round(value));
+    return new Intl.NumberFormat(getLocale(), { maximumFractionDigits: 1 }).format(value);
   }
 
   let metricSeries = $derived(timelineDays.map((d) => metricValue(d, chartMetric)));
@@ -172,11 +187,11 @@
   // Derived activity insights from the 30-day history.
   let todayActivity = $derived(timeline30[timeline30.length - 1]);
   let activeDaysCount = $derived(
-    timeline30.filter((d) => d.Files > 0 || d.Launches > 0 || d.Seconds > 0).length,
+    timeline30.filter((d) => d.Files > 0 || d.Launches > 0 || d.Seconds > 0 || d.Bytes > 0).length,
   );
   let activeStreak = $derived.by(() => {
     const hasActivity = (d: DailyActivityPoint) =>
-      d.Files > 0 || d.Launches > 0 || d.Seconds > 0;
+      d.Files > 0 || d.Launches > 0 || d.Seconds > 0 || d.Bytes > 0;
     let idx = timeline30.length - 1;
     if (idx >= 0 && !hasActivity(timeline30[idx])) {
       idx -= 1;
@@ -191,7 +206,7 @@
   let peakDay = $derived.by(() => {
     let best: DailyActivityPoint | null = null;
     for (const day of statistics.DailyActivity ?? []) {
-      if (day.Files <= 0 && day.Launches <= 0) continue;
+      if (day.Files <= 0) continue;
       if (
         !best ||
         day.Files > best.Files ||
@@ -237,7 +252,7 @@
     hoveredDayIndex !== null ? barGeometry[hoveredDayIndex] ?? null : null,
   );
 
-  // Media category breakdown for the donut chart.
+  // Media category counts from recorded completed jobs.
   let categoryItems = $derived.by(() => {
     const entries = Object.entries(statistics.FilesByCategory ?? {}).filter(([, count]) => count > 0);
     const total = entries.reduce((sum, [, count]) => sum + count, 0);
@@ -250,8 +265,7 @@
       if (ib !== -1) return 1;
       return b[1] - a[1];
     });
-    const arcs = donutSegments(entries.map(([, count]) => count));
-    return entries.map(([key, count], index) => {
+    return entries.map(([key, count]) => {
       const color = CATEGORY_COLORS[key] ?? "var(--accent)";
       const ratio = total > 0 ? count / total : 0;
       const item = {
@@ -260,21 +274,10 @@
         color,
         count,
         percent: Math.round(ratio * 100),
-        path: arcs[index].path,
       };
       return item;
     });
   });
-
-  let totalCategoryFiles = $derived(
-    categoryItems.reduce((sum, item) => sum + item.count, 0),
-  );
-
-  let activeCategoryItem = $derived(
-    hoveredCategoryKey
-      ? categoryItems.find((item) => item.key === hoveredCategoryKey) ?? null
-      : null,
-  );
 
   // Top modules ranked by ToolLaunchesByTag.
   let toolUsageItems = $derived.by(() => {
@@ -293,24 +296,28 @@
       })
       .sort((a, b) => b.count - a.count)
       .slice(0, 7);
-    const maxCount = Math.max(1, ...rows.map((r) => r.count));
-    const total = rows.reduce((s, r) => s + r.count, 0);
+    const total = Object.values(map).reduce((sum, count) => sum + Math.max(0, count), 0);
     return rows.map((r) => ({
       ...r,
-      widthPct: Math.max(6, Math.round((r.count / maxCount) * 100)),
       sharePct: total > 0 ? Math.round((r.count / total) * 100) : 0,
     }));
   });
 
-  // Breakdown across primary engines (Converter / Extractor / Downloader).
+  // Recorded file counts across all processing engines.
   let moduleBreakdown = $derived.by(() => {
     const conv = statistics.TotalConversions || 0;
     const ext = statistics.TotalExtractions || 0;
     const dl = statistics.TotalDownloads || 0;
-    const total = conv + ext + dl;
+    const transcoder = statistics.TotalTranscodes ?? 0;
+    const photoMaster = statistics.TotalPhotoMasters ?? 0;
+    const total = conv + ext + dl + transcoder + photoMaster;
     return {
       total,
       items: [
+        { id: "transcoder", label: localizeToolTitle("Transcoder"), count: transcoder,
+          pct: total > 0 ? Math.round((transcoder / total) * 100) : 0 },
+        { id: "photomaster", label: localizeToolTitle("PhotoMaster"), count: photoMaster,
+          pct: total > 0 ? Math.round((photoMaster / total) * 100) : 0 },
         {
           id: "converter",
           label: localizeToolTitle("Converter"),
@@ -342,114 +349,31 @@
     resetError = "";
     try {
       await onReset();
-      confirmReset = false;
+      if (!disposed) confirmReset = false;
     } catch (error) {
+      if (disposed) return;
       resetError = t("analytics.resetFailed", { error: String(error) });
     } finally {
-      resetting = false;
+      if (!disposed) resetting = false;
     }
   }
 </script>
 
 <div class="analytics-shell">
   <div class="analytics-container">
-  <header class="analytics-header">
-    <h1>{t("nav.analytics")}</h1>
-  </header>
-
-  <!-- Key performance indicators (KPI) -->
-  <section class="kpi-grid tabular" aria-label={t("analytics.kpiAria")}>
-    <article class="kpi-card panel">
-      <span class="kpi-label">{t("analytics.kpiFiles")}</span>
-      <strong class="kpi-value">{statistics.TotalProcessedFiles}</strong>
-      <span class="kpi-meta">
-        {t("analytics.kpiBreakdown", { conv: statistics.TotalConversions, ext: statistics.TotalExtractions, dl: statistics.TotalDownloads })}
-      </span>
-    </article>
-
-    <article class="kpi-card panel">
-      <span class="kpi-label">{t("analytics.kpiLaunches")}</span>
-      <strong class="kpi-value">{statistics.TotalToolLaunches}</strong>
-      <span class="kpi-meta">
-        {t("analytics.kpiLaunchesSub", { avg: avgLaunchesPerSession, sessions: statistics.SessionCount })}
-      </span>
-    </article>
-
-    <article class="kpi-card panel">
-      <span class="kpi-label">{t("analytics.kpiVolume")}</span>
-      <div class="kpi-split">
-        <strong class="kpi-value">{formatBytes(statistics.TotalProcessedBytes)}</strong>
-        {#if successRatePercent !== null}
-          <span class="kpi-pill" class:good={successRatePercent >= 90}>
-            {t("analytics.kpiSuccessPct", { pct: successRatePercent })}
-          </span>
-        {/if}
-      </div>
-      <span class="kpi-meta">
-        {#if totalTrackedJobs > 0}
-          {t("analytics.kpiSuccessOf", { ok: statistics.TotalSuccessJobs, total: totalTrackedJobs })}
-        {:else}
-          {t("analytics.kpiVolumeEmpty")}
-        {/if}
-      </span>
-    </article>
-
-    <article class="kpi-card panel">
-      <span class="kpi-label">{t("analytics.kpiTime")}</span>
-      <strong class="kpi-value">{formatTicksAsDuration(statistics.TotalTimeInAppTicks)}</strong>
-      <span class="kpi-meta">
-        {t("analytics.kpiAvgSession", { duration: formatSecondsCompact(avgSessionSeconds) })}
-      </span>
-    </article>
-  </section>
-
-  <!-- Activity insights strip -->
-  <section class="insights-strip tabular" aria-label={t("analytics.insightsAria")}>
-    <div class="insight-tile panel">
-      <span class="insight-label">{t("analytics.todayLabel")}</span>
-      <strong class="insight-value">
-        {todayActivity && todayActivity.Bytes > 0 ? formatBytes(todayActivity.Bytes) : `${todayActivity?.Files ?? 0} ${t("analytics.filesShort")}`}
-      </strong>
-      <span class="insight-meta">
-        {t("analytics.todayMeta", {
-          files: todayActivity?.Files ?? 0,
-          time: formatSecondsCompact(todayActivity?.Seconds ?? 0),
-        })}
-      </span>
-    </div>
-
-    <div class="insight-tile panel">
-      <span class="insight-label">{t("analytics.activeDaysLabel")}</span>
-      <strong class="insight-value">{activeDaysCount} / 30</strong>
-      <span class="insight-meta">{t("analytics.streakMeta", { days: activeStreak })}</span>
-    </div>
-
-    <div class="insight-tile panel">
-      <span class="insight-label">{t("analytics.peakDayLabel")}</span>
-      <strong class="insight-value">
-        {peakDay ? `${peakDay.Files} ${t("analytics.filesShort")}` : "—"}
-      </strong>
-      <span class="insight-meta">
-        {#if peakDay}
-          {t("analytics.peakDayMeta", {
-            date: formatShortDate(peakDay.Date),
-            bytes: formatBytes(peakDay.Bytes),
-          })}
-        {:else}
-          {t("analytics.peakDayEmpty")}
-        {/if}
-      </span>
-    </div>
-
-    <div class="insight-tile panel">
-      <span class="insight-label">{t("analytics.avgFileLabel")}</span>
-      <strong class="insight-value">{avgFileSizeText}</strong>
-      <span class="insight-meta">{t("analytics.avgFileMeta", { avg: avgFilesPerActiveDay })}</span>
-    </div>
-  </section>
-
-  <!-- Main chart row: 14/30-day activity and media category breakdown -->
-  <section class="charts-main-grid">
+    <header class="analytics-header"><h1>{t("nav.analytics")}</h1><p>{t("analytics.designLifetime")}</p></header>
+    <section class="kpi-grid tabular" aria-label={t("analytics.kpiAria")}>
+      <article class="kpi-card panel"><span class="kpi-label">{t("analytics.kpiFiles")}</span><strong class="kpi-value">{statistics.TotalProcessedFiles}</strong><span class="kpi-meta">{t("analytics.designFilesDefinition")}</span></article>
+      <article class="kpi-card panel"><span class="kpi-label">{t("analytics.designVolume")}</span><strong class="kpi-value">{formatBytes(statistics.TotalProcessedBytes)}</strong><span class="kpi-meta">{t("analytics.designVolumeDefinition")}</span></article>
+      <article class="kpi-card panel"><span class="kpi-label">{t("analytics.reliabilityTitle")}</span><strong class="kpi-value">{successRatePercent === null ? "—" : `${successRatePercent}%`}</strong><span class="kpi-meta">{totalTrackedJobs > 0 ? t("analytics.kpiSuccessOf", { ok: statistics.TotalSuccessJobs, total: totalTrackedJobs }) : t("analytics.reliabilityEmpty")}</span></article>
+    </section>
+    {#if statistics.TotalProcessedFiles === 0 && totalTrackedJobs === 0}
+      <section class="first-use panel" aria-label={t("analytics.designEmptyTitle")}>
+        <SvgIcon name="Analytics" size={24} /><div><h2>{t("analytics.designEmptyTitle")}</h2><p>{t("analytics.designEmptyDescription")}</p></div>
+      </section>
+    {/if}
+    {#if statistics.TotalProcessedFiles > 0 || totalTrackedJobs > 0 || timeline30.some((day) => day.Launches > 0 || day.Files > 0 || day.Bytes > 0 || day.Seconds > 0)}
+      <section class="charts-main-grid">
     <article class="chart-card panel timeline-card">
       <div class="card-head">
         <div>
@@ -496,7 +420,7 @@
               type="button"
               class="seg-btn accent-active"
               class:active={chartMetric === "files"}
-              onclick={() => (chartMetric = "files")}
+              onclick={() => (selectedMetric = "files")}
             >
               {t("analytics.metricFiles")}
             </button>
@@ -504,7 +428,7 @@
               type="button"
               class="seg-btn accent-active"
               class:active={chartMetric === "launches"}
-              onclick={() => (chartMetric = "launches")}
+              onclick={() => (selectedMetric = "launches")}
             >
               {t("analytics.metricLaunches")}
             </button>
@@ -512,7 +436,7 @@
               type="button"
               class="seg-btn accent-active"
               class:active={chartMetric === "minutes"}
-              onclick={() => (chartMetric = "minutes")}
+              onclick={() => (selectedMetric = "minutes")}
             >
               {t("analytics.metricMinutes")}
             </button>
@@ -520,7 +444,7 @@
               type="button"
               class="seg-btn accent-active"
               class:active={chartMetric === "bytes"}
-              onclick={() => (chartMetric = "bytes")}
+              onclick={() => (selectedMetric = "bytes")}
             >
               {t("analytics.metricVolume")}
             </button>
@@ -528,6 +452,7 @@
         </div>
       </div>
 
+      {#if !hasTimelineActivity}<p class="empty-block" role="status">{t("analytics.designNoActivityPeriod")}</p>{/if}
       <div class="svg-wrap">
         <svg
           class="timeline-svg"
@@ -543,7 +468,7 @@
           </defs>
 
           <!-- Horizontal grid and Y-axis ticks -->
-          {#each [0, 0.5, 1] as step (step)}
+          {#each chartMax < 2 && (chartMetric === "files" || chartMetric === "launches") ? [0, 1] : [0, 0.5, 1] as step (step)}
             {@const gridY = PAD_T + PLOT_H * (1 - step)}
             {@const labelVal = formatAxisTick(chartMax * step, chartMetric)}
             <line
@@ -630,191 +555,69 @@
       </div>
     </article>
 
-    <!-- Media category donut chart -->
-    <article class="chart-card panel donut-card">
-      <div class="card-head">
-        <div>
-          <h2>{t("analytics.typesTitle")}</h2>
-          <p class="card-sub">{t("analytics.typesSub")}</p>
-        </div>
-      </div>
 
-      {#if categoryItems.length > 0}
-        <div class="donut-layout">
-          <div class="donut-svg-box">
-            <svg viewBox="0 0 152 152" class="donut-svg" role="img" aria-label={t("analytics.donutAria")}>
-              {#each categoryItems as seg (seg.key)}
-                {@const isFocused = hoveredCategoryKey === seg.key}
-                <path
-                  d={seg.path}
-                  fill={seg.color}
-                  class:focused={isFocused}
-                  opacity={hoveredCategoryKey === null || isFocused ? 1 : 0.45}
-                  class="donut-segment"
-                  role="presentation"
-                  onmouseenter={() => (hoveredCategoryKey = seg.key)}
-                  onmouseleave={() => (hoveredCategoryKey = null)}
-                />
-              {/each}
-            </svg>
-            <div class="donut-center tabular">
-              <strong>{activeCategoryItem ? activeCategoryItem.count : totalCategoryFiles}</strong>
-              <span>{activeCategoryItem ? activeCategoryItem.label : t("analytics.totalWord")}</span>
-            </div>
-          </div>
+      </section>
+      <section class="charts-bottom-grid">
+        <article class="chart-card panel"><h2>{t("analytics.typesTitle")}</h2><p class="card-sub">{t("analytics.typesSub")}</p>
+          {#if categoryItems.length > 0}<ul class="breakdown-list tabular">{#each categoryItems as item (item.key)}<li><span>{item.label}</span><strong>{item.count}</strong><span>{item.percent}%</span></li>{/each}</ul>{:else}<p class="empty-block">{t("analytics.typesEmpty")}</p>{/if}
+        </article>
+        <article class="chart-card panel"><h2>{t("analytics.modulesTitle")}</h2><p class="card-sub">{t("analytics.modulesSub")}</p>
+          <ul class="breakdown-list tabular">{#each moduleBreakdown.items as item (item.id)}<li><span>{item.label}</span><strong>{item.count}</strong><span>{item.pct}%</span></li>{/each}</ul>
+        </article>
+      </section>
+    {/if}
+    <details class="activity-details panel"><summary>{t("analytics.designDetails")}</summary>
+      <p class="card-sub">{t("analytics.designHistoryPeriod")}</p>
+  <!-- Activity insights strip -->
+  <section class="insights-strip tabular" aria-label={t("analytics.insightsAria")}>
+    <div class="insight-tile panel">
+      <span class="insight-label">{t("analytics.todayLabel")}</span>
+      <strong class="insight-value">
+        {todayActivity && todayActivity.Bytes > 0 ? formatBytes(todayActivity.Bytes) : `${todayActivity?.Files ?? 0} ${t("analytics.filesShort")}`}
+      </strong>
+      <span class="insight-meta">
+        {t("analytics.todayMeta", {
+          files: todayActivity?.Files ?? 0,
+          time: formatSecondsCompact(todayActivity?.Seconds ?? 0),
+        })}
+      </span>
+    </div>
 
-          <ul class="donut-legend tabular">
-            {#each categoryItems as seg (seg.key)}
-              <li
-                class:focused={hoveredCategoryKey === seg.key}
-                onmouseenter={() => (hoveredCategoryKey = seg.key)}
-                onmouseleave={() => (hoveredCategoryKey = null)}
-              >
-                <span class="legend-dot" style="background: {seg.color};"></span>
-                <span class="legend-name">{seg.label}</span>
-                <span class="legend-val">{seg.count}</span>
-                <span class="legend-pct">{seg.percent}%</span>
-              </li>
-            {/each}
-          </ul>
-        </div>
-      {:else}
-        <div class="empty-chart-box">
-          <svg viewBox="0 0 100 100" class="empty-ring" aria-hidden="true">
-            <circle
-              cx="50"
-              cy="50"
-              r="34"
-              fill="none"
-              stroke="var(--border-subtle)"
-              stroke-width="12"
-              stroke-dasharray="6 6"
-            />
-          </svg>
-          <p>{t("analytics.typesEmpty")}</p>
-        </div>
-      {/if}
-    </article>
+    <div class="insight-tile panel">
+      <span class="insight-label">{t("analytics.activeDaysLabel")}</span>
+      <strong class="insight-value">{activeDaysCount} / 30</strong>
+      <span class="insight-meta">{t("analytics.streakMeta", { days: activeStreak })}</span>
+    </div>
+
+    <div class="insight-tile panel">
+      <span class="insight-label">{t("analytics.peakDayLabel")}</span>
+      <strong class="insight-value">
+        {peakDay ? `${peakDay.Files} ${t("analytics.filesShort")}` : "—"}
+      </strong>
+      <span class="insight-meta">
+        {#if peakDay}
+          {t("analytics.peakDayMeta", {
+            date: formatShortDate(peakDay.Date),
+            bytes: formatBytes(peakDay.Bytes),
+          })}
+        {:else}
+          {t("analytics.peakDayEmpty")}
+        {/if}
+      </span>
+    </div>
+
+    <div class="insight-tile panel">
+      <span class="insight-label">{t("analytics.avgFileLabel")}</span>
+      <strong class="insight-value">{avgFileSizeText}</strong>
+      <span class="insight-meta">{t("analytics.avgFileMeta", { avg: avgFilesPerActiveDay })}</span>
+    </div>
   </section>
 
-  <!-- Bottom row: top tools and reliability metrics -->
-  <section class="charts-bottom-grid">
-    <article class="chart-card panel">
-      <div class="card-head">
-        <div>
-          <h2>{t("analytics.topToolsTitle")}</h2>
-          <p class="card-sub">{t("analytics.topToolsSub")}</p>
-        </div>
-      </div>
 
-      {#if toolUsageItems.length > 0}
-        <div class="bars-list tabular">
-          {#each toolUsageItems as item (item.tag)}
-            <div class="bar-row">
-              <div class="bar-meta">
-                <span class="bar-icon" style="color: {item.color};">
-                  <SvgIcon name={item.tag} size={15} strokeWidth={2.1} />
-                </span>
-                <span class="bar-title">{item.title}</span>
-                <span class="bar-count">{item.count} <small>({item.sharePct}%)</small></span>
-              </div>
-              <div class="bar-track">
-                <div
-                  class="bar-fill"
-                  style="width: {item.widthPct}%; background: {item.color};"
-                ></div>
-              </div>
-            </div>
-          {/each}
-        </div>
-      {:else}
-        <div class="empty-block">
-          {t("analytics.topToolsEmpty")}
-        </div>
-      {/if}
-    </article>
-
-    <article class="chart-card panel">
-      <div class="card-head">
-        <div>
-          <h2>{t("analytics.modulesTitle")}</h2>
-          <p class="card-sub">{t("analytics.modulesSub")}</p>
-        </div>
-      </div>
-
-      <div class="quality-stack">
-        <div class="sub-section">
-          <div class="sub-head tabular">
-            <span>{t("analytics.modulesByEngine")}</span>
-            <span>{t("analytics.modulesTotal", { total: moduleBreakdown.total })}</span>
-          </div>
-          <div class="stacked-track" role="img" aria-label={t("analytics.modulesAria")}>
-            {#if moduleBreakdown.total > 0}
-              {#each moduleBreakdown.items as mod (mod.id)}
-                {#if mod.pct > 0}
-                  <div
-                    class="stacked-seg"
-                    style="width: {mod.pct}%; background: {mod.color};"
-                    title="{mod.label}: {mod.count} ({mod.pct}%)"
-                  ></div>
-                {/if}
-              {/each}
-            {:else}
-              <div class="stacked-empty"></div>
-            {/if}
-          </div>
-          <div class="mod-pills tabular">
-            {#each moduleBreakdown.items as mod (mod.id)}
-              <div class="mod-pill">
-                <span class="legend-dot" style="background: {mod.color};"></span>
-                <span>{mod.label}</span>
-                <strong>{mod.count}</strong>
-              </div>
-            {/each}
-          </div>
-        </div>
-
-        <div class="sub-section">
-          <div class="sub-head tabular">
-            <span>{t("analytics.reliabilityTitle")}</span>
-            <span>
-              {#if totalTrackedJobs > 0}
-                {t("analytics.reliabilityCounts", { ok: statistics.TotalSuccessJobs, err: statistics.TotalFailedJobs })}
-              {:else}
-                {t("analytics.reliabilityEmpty")}
-              {/if}
-            </span>
-          </div>
-          <div class="stacked-track">
-            {#if totalTrackedJobs > 0}
-              <div
-                class="stacked-seg"
-                style="width: {(statistics.TotalSuccessJobs / totalTrackedJobs) * 100}%; background: var(--success);"
-              ></div>
-              {#if statistics.TotalFailedJobs > 0}
-                <div
-                  class="stacked-seg"
-                  style="width: {(statistics.TotalFailedJobs / totalTrackedJobs) * 100}%; background: var(--danger);"
-                ></div>
-              {/if}
-            {:else}
-              <div class="stacked-empty"></div>
-            {/if}
-          </div>
-          <div class="reliability-note tabular">
-            <span>
-              {t("analytics.avgOutputSize")}
-              <strong>{avgFileSizeText}</strong>
-            </span>
-            <span>
-              {t("analytics.avgPerActiveDay")}
-              <strong>{avgFilesPerActiveDay} {t("analytics.filesShort")}</strong>
-            </span>
-          </div>
-        </div>
-      </div>
-    </article>
-  </section>
+      <div class="session-details tabular"><span>{t("analytics.kpiLaunches")}: <strong>{statistics.TotalToolLaunches}</strong></span><span>{t("analytics.kpiTime")}: <strong>{formatTicksAsDuration(statistics.TotalTimeInAppTicks)}</strong></span><span>{t("analytics.kpiAvgSession", { duration: formatSecondsCompact(avgSessionSeconds) })}</span><span>{t("analytics.kpiLaunchesSub", { avg: avgLaunchesPerSession, sessions: statistics.SessionCount })}</span></div>
+      <h2>{t("analytics.topToolsTitle")}</h2><p class="card-sub">{t("analytics.topToolsSub")}</p>
+      {#if toolUsageItems.length > 0}<ul class="breakdown-list tabular">{#each toolUsageItems as item (item.tag)}<li><span>{item.title}</span><strong>{item.count}</strong><span>{item.sharePct}%</span></li>{/each}</ul>{:else}<p class="empty-block">{t("analytics.topToolsEmpty")}</p>{/if}
+    </details>
   <footer class="analytics-footer">
     <div>
       <p class="history-meta tabular">{t("analytics.since", { date: formatHumanDate(statistics.FirstSeenDate), sessions: statistics.SessionCount })}</p>
@@ -832,543 +635,52 @@
       {/if}
     </div>
   </footer>
+
   </div>
 </div>
-
 <style>
-  .analytics-shell {
-    height: 100%;
-    overflow-y: auto;
-    container-type: inline-size;
-    container-name: analytics;
-    padding: clamp(12px, 1.8vw, 20px) clamp(14px, 2.2vw, 26px) 22px;
-  }
-
-  .analytics-container {
-    width: 100%;
-    max-width: 1280px;
-    margin: 0 auto;
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-  }
-
-  .analytics-header {
-    display: flex;
-    align-items: center;
-    min-height: var(--header-row-height);
-  }
-
-  h1 {
-    margin: 0;
-    font-size: 24px;
-    font-weight: 700;
-    color: var(--text-primary);
-  }
-
-  .reset-confirm-group {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-
-  .btn-sm {
-    padding: 6px 11px;
-    font-size: 12px;
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-  }
-
-  .btn-danger {
-    background: var(--danger-soft);
-    border-color: var(--danger-border);
-    color: var(--danger-ink);
-  }
-
-  .analytics-footer { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; padding: 14px 0 2px; border-top: 1px solid var(--border-subtle); }
-  .history-meta, .reset-description, .reset-error { margin: 0; font-size: 11.5px; line-height: 1.5; color: var(--text-muted); }
-  .reset-description { margin-top: 3px; }
-  .reset-error { color: var(--danger-ink); margin-top: 6px; }
-
-  .kpi-grid {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 10px;
-  }
-
-  .kpi-card {
-    padding: 14px 16px;
-    border-radius: var(--radius-md);
-    display: flex;
-    flex-direction: column;
-    gap: 5px;
-    background: var(--tool-ready-bg);
-    border: 1px solid transparent;
-  }
-
-  .insights-strip {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 10px;
-  }
-
-  .insight-tile {
-    padding: 11px 14px;
-    border-radius: var(--radius-md);
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-    background: var(--surface-card-muted);
-    border: 1px solid transparent;
-  }
-
-  .insight-label {
-    font-size: 11px;
-    font-weight: 500;
-    color: var(--text-muted);
-  }
-
-  .insight-value {
-    font-size: 16px;
-    line-height: 1.25;
-    font-weight: 700;
-    color: var(--text-primary);
-  }
-
-  .insight-meta {
-    font-size: 11px;
-    line-height: 1.3;
-    color: var(--text-secondary);
-  }
-
-  .kpi-label {
-    font-size: 11.5px;
-    font-weight: 500;
-    color: var(--text-muted);
-  }
-
-  .kpi-value {
-    font-size: 23px;
-    line-height: 1.15;
-    font-weight: 700;
-    color: var(--text-primary);
-  }
-
-  .kpi-split {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    flex-wrap: wrap;
-  }
-
-  .kpi-pill {
-    padding: 2px 8px;
-    border-radius: var(--radius-pill);
-    font-size: 11px;
-    font-weight: 600;
-    background: var(--warning-soft);
-    color: var(--warning-ink);
-  }
-
-  .kpi-pill.good {
-    background: var(--success-soft);
-    color: var(--success-ink);
-  }
-
-  .kpi-meta {
-    font-size: 11.5px;
-    line-height: 1.35;
-    color: var(--text-secondary);
-  }
-
-  .charts-main-grid {
-    display: grid;
-    grid-template-columns: minmax(0, 1.55fr) minmax(300px, 1fr);
-    gap: 10px;
-  }
-
-  .charts-bottom-grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 10px;
-  }
-
-  .chart-card {
-    padding: 15px 16px;
-    border-radius: var(--radius-lg);
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-  }
-
-  .card-head {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 12px;
-    flex-wrap: wrap;
-  }
-
-  h2 {
-    margin: 0;
-    font-size: 14px;
-    font-weight: 650;
-    color: var(--text-primary);
-  }
-
-  .card-sub {
-    margin: 2px 0 0;
-    font-size: 11.5px;
-    color: var(--text-muted);
-  }
-
-  .chart-controls {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    flex-wrap: wrap;
-  }
-
-  .range-segmented,
-  .metric-segmented {
-    padding: 3px;
-  }
-
-  .range-segmented :global(.seg-btn),
-  .metric-segmented :global(.seg-btn) {
-    height: 24px;
-    padding: 0 9px;
-    font-size: 11.5px;
-  }
-
-  .svg-wrap {
-    width: 100%;
-    min-height: 165px;
-  }
-
-  .timeline-svg {
-    width: 100%;
-    height: auto;
-    max-height: 235px;
-    display: block;
-    overflow: visible;
-  }
-
-  .axis-text {
-    font-size: 10.5px;
-    fill: var(--text-muted);
-  }
-
-  .axis-active {
-    fill: var(--text-primary);
-    font-weight: 650;
-  }
-
-  .donut-layout {
-    display: flex;
-    align-items: center;
-    gap: 18px;
-    flex-wrap: wrap;
-    flex: 1;
-  }
-
-  .donut-svg-box {
-    position: relative;
-    width: 212px;
-    height: 212px;
-    flex-shrink: 0;
-  }
-
-  .donut-svg {
-    width: 100%;
-    height: 100%;
-    display: block;
-  }
-
-  .donut-segment {
-    transition: opacity 180ms var(--ease-standard), filter 180ms var(--ease-standard);
-    cursor: pointer;
-  }
-
-  .donut-segment.focused { filter: brightness(1.12); }
-
-  .donut-center {
-    position: absolute;
-    inset: 0;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    pointer-events: none;
-    text-align: center;
-  }
-
-  .donut-center strong {
-    font-size: 25px;
-    line-height: 1.1;
-    color: var(--text-primary);
-  }
-
-  .donut-center span {
-    font-size: 11px;
-    color: var(--text-muted);
-    max-width: 78px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .donut-legend {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    flex: 1;
-    min-width: 150px;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-  }
-
-  .donut-legend li {
-    display: grid;
-    grid-template-columns: 10px 1fr auto auto;
-    align-items: center;
-    gap: 8px;
-    padding: 5px 8px;
-    border-radius: var(--radius-xs);
-    font-size: 12px;
-    cursor: pointer;
-    transition: background-color 200ms var(--ease-standard);
-  }
-
-  .donut-legend li:hover,
-  .donut-legend li.focused {
-    background: var(--surface-hover);
-  }
-
-  .legend-dot {
-    width: 9px;
-    height: 9px;
-    border-radius: 50%;
-    flex-shrink: 0;
-  }
-
-  .legend-name {
-    color: var(--text-primary);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .legend-val {
-    font-weight: 650;
-    color: var(--text-primary);
-  }
-
-  .legend-pct {
-    color: var(--text-muted);
-    min-width: 32px;
-    text-align: right;
-  }
-
-  .empty-chart-box,
-  .empty-block {
-    flex: 1;
-    min-height: 145px;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    text-align: center;
-    gap: 10px;
-    padding: 16px;
-    font-size: 12.5px;
-    line-height: 1.45;
-    color: var(--text-muted);
-    background: var(--surface-card-muted);
-    border-radius: var(--radius-md);
-    border: 1px dashed var(--border-subtle);
-  }
-
-  .empty-ring {
-    width: 68px;
-    height: 68px;
-    opacity: 0.7;
-  }
-
-  .empty-chart-box p {
-    margin: 0;
-    max-width: 260px;
-  }
-
-  .bars-list {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-  }
-
-  .bar-row {
-    display: flex;
-    flex-direction: column;
-    gap: 5px;
-  }
-
-  .bar-meta {
-    display: flex;
-    align-items: center;
-    gap: 7px;
-    font-size: 12.5px;
-  }
-
-  .bar-icon {
-    display: inline-flex;
-    align-items: center;
-  }
-
-  .bar-title {
-    color: var(--text-primary);
-    font-weight: 550;
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .bar-count {
-    font-weight: 650;
-    color: var(--text-primary);
-  }
-
-  .bar-count small {
-    font-weight: 400;
-    color: var(--text-muted);
-  }
-
-  .bar-track {
-    height: 7px;
-    border-radius: var(--radius-pill);
-    background: color-mix(in srgb, var(--surface-elevated) 68%, transparent);
-    overflow: hidden;
-  }
-
-  .bar-fill {
-    height: 100%;
-    border-radius: var(--radius-pill);
-    transition: width 340ms var(--ease-standard);
-  }
-
-  .quality-stack {
-    display: flex;
-    flex-direction: column;
-    gap: 16px;
-  }
-
-  .sub-section {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-  }
-
-  .sub-head {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    font-size: 12px;
-    color: var(--text-secondary);
-  }
-
-  .stacked-track {
-    height: 11px;
-    border-radius: var(--radius-pill);
-    background: color-mix(in srgb, var(--surface-elevated) 68%, transparent);
-    overflow: hidden;
-    display: flex;
-    gap: 2px;
-  }
-
-  .stacked-seg {
-    height: 100%;
-    transition: width 320ms var(--ease-standard);
-  }
-
-  .stacked-empty {
-    width: 100%;
-    height: 100%;
-    background: var(--border-subtle);
-    opacity: 0.45;
-  }
-
-  .mod-pills {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 8px;
-  }
-
-  .mod-pill {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    padding: 6px 10px;
-    border-radius: var(--radius-sm);
-    background: var(--surface-elevated);
-    border: 1px solid transparent;
-    font-size: 11.5px;
-    color: var(--text-secondary);
-  }
-
-  .mod-pill strong {
-    margin-left: auto;
-    color: var(--text-primary);
-  }
-
-  .reliability-note {
-    display: flex;
-    justify-content: space-between;
-    gap: 10px;
-    flex-wrap: wrap;
-    font-size: 11.5px;
-    color: var(--text-muted);
-    padding-top: 2px;
-  }
-
-  .reliability-note strong {
-    color: var(--text-primary);
-  }
-
-  @container analytics (max-width: 980px) {
-    .kpi-grid,
-    .insights-strip {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-
-    .charts-main-grid,
-    .charts-bottom-grid {
-      grid-template-columns: 1fr;
-    }
-  }
-
-  @container analytics (max-width: 600px) {
-    .kpi-grid,
-    .insights-strip {
-      grid-template-columns: 1fr;
-    }
-
-    .donut-layout {
-      flex-direction: column;
-      align-items: center;
-    }
-
-    .donut-legend {
-      width: 100%;
-    }
-
-    .mod-pills {
-      grid-template-columns: 1fr;
-    }
-
-  }
-
-  @media (prefers-reduced-motion: reduce) { .donut-segment { transition: none; } }
+.analytics-shell { height:100%; overflow-y:auto; container-type:inline-size; container-name:analytics; padding:12px 16px; }
+.analytics-container { max-width:1280px; margin:0 auto; display:flex; flex-direction:column; gap:12px; }
+.analytics-header { display:flex; align-items:baseline; gap:12px; flex-wrap:wrap; }
+h1 { margin:0; font-size:24px; font-weight:650; }
+h2 { margin:0; font-size:14px; font-weight:600; }
+p { margin:0; font-size:13px; }
+.analytics-header p,.card-sub,.kpi-meta,.history-meta,.reset-description { color:var(--text-muted); font-size:12px; line-height:1.5; }
+.kpi-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; }
+.kpi-card { display:flex; flex-direction:column; gap:6px; padding:16px; background:var(--tool-ready-bg); border-radius:var(--radius-md); }
+.kpi-label { font-size:13px; color:var(--text-secondary); }
+.kpi-value { font-size:24px; line-height:1.2; }
+.first-use { display:flex; align-items:center; gap:12px; padding:20px; border-radius:var(--radius-lg); }
+.first-use div { display:flex; flex-direction:column; gap:6px; }
+.first-use p { color:var(--text-secondary); }
+.charts-main-grid { display:grid; grid-template-columns:minmax(0,1fr); }
+.charts-bottom-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+.chart-card { padding:16px; display:flex; flex-direction:column; gap:6px; border-radius:var(--radius-lg); }
+.card-head { display:flex; flex-wrap:wrap; align-items:start; justify-content:space-between; gap:12px; }
+.card-sub { margin-top:6px; }
+.chart-controls { display:flex; gap:6px; flex-wrap:wrap; }
+.range-segmented,.metric-segmented { padding:3px; }
+.range-segmented :global(.seg-btn),.metric-segmented :global(.seg-btn) { height:28px; padding:0 10px; font-size:12px; }
+.svg-wrap { width:100%; margin-top:10px; }
+.timeline-svg { width:100%; height:auto; max-height:320px; display:block; overflow:visible; }
+.axis-text { font-size:12px; fill:var(--text-muted); }
+.axis-active { fill:var(--text-primary); font-weight:600; }
+.breakdown-list { margin:6px 0 0; padding:0; list-style:none; display:flex; flex-direction:column; gap:6px; }
+.breakdown-list li { display:grid; grid-template-columns:minmax(0,1fr) auto 48px; align-items:center; gap:6px; padding:6px 0; border-bottom:1px solid var(--border-subtle); font-size:13px; }
+.breakdown-list li span:last-child { text-align:right; color:var(--text-secondary); font-size:12px; }
+.activity-details { padding:16px; border-radius:var(--radius-lg); }
+.activity-details summary { font-size:14px; font-weight:600; cursor:pointer; }
+.insights-strip { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; margin:12px 0; }
+.insight-tile { display:flex; flex-direction:column; gap:6px; background:transparent; }
+.insight-label,.insight-meta { font-size:12px; color:var(--text-secondary); }
+.insight-value { font-size:16px; }
+.session-details { display:flex; gap:12px; flex-wrap:wrap; margin:12px 0; font-size:12px; color:var(--text-secondary); }
+.analytics-footer { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px; border-top:1px solid var(--border-subtle); padding-top:12px; }
+.reset-confirm-group { display:flex; align-items:center; gap:6px; }
+.btn-sm { padding:6px 10px; font-size:12px; }
+.btn-danger { background:var(--danger-soft); color:var(--danger-ink); }
+.reset-error { margin-top:6px; color:var(--danger-ink); font-size:12px; }
+.empty-block { color:var(--text-muted); font-size:12px; padding:10px 0; }
+@container analytics (max-width:760px) { .charts-bottom-grid,.insights-strip { grid-template-columns:1fr 1fr; } .kpi-grid { grid-template-columns:1fr; } }
+@container analytics (max-width:480px) { .charts-bottom-grid,.insights-strip { grid-template-columns:1fr; } }
 </style>

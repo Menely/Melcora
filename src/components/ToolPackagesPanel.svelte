@@ -267,16 +267,16 @@
   .panel-head, .package-row, .progress-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
   .head-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   h3 { margin: 0; font-size: 13px; font-weight: 600; }
-  .description, .versions, .license, .catalog-info, .message, .error, .notice { font-size: 11.5px; line-height: 1.5; }
+  .description, .versions, .license, .catalog-info, .message, .error, .notice { font-size: 12px; line-height: 1.5; }
   .description, .versions, .license, .catalog-info { color: var(--text-secondary); }
   p { margin: 4px 0 0; }
-  code { display: block; overflow-wrap: anywhere; font-size: 11px; user-select: text; color: var(--text-primary); }
+  code { display: block; overflow-wrap: anywhere; font-size: 12px; user-select: text; color: var(--text-primary); }
   .catalog-info { display: grid; gap: 4px; padding: 12px 0; }
   .package-list { list-style: none; padding: 0; margin: 0; }
   .package-row { padding: 12px 0; border-top: 1px solid var(--border-subtle); }
   .package-info { min-width: 0; }
   .package-title { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 13px; font-weight: 550; }
-  .badge { font-size: 10px; font-weight: 400; color: var(--text-muted); }
+  .badge { font-size: 12px; font-weight: 400; color: var(--text-muted); }
   .installed { color: var(--success-ink); }
   .versions { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-bottom: 4px; }
   .license { display: inline-block; margin-top: 4px; }

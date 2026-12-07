@@ -217,6 +217,11 @@
     }).filter((entry) => entry.visible > 0);
   });
 
+  let selectedStreamsSummary = $derived(
+    planCategories.filter(item => item.selected > 0)
+      .map(item => `${item.label} × ${item.selected} → ${item.targetLabel}`).join(" · "),
+  );
+
   let openableBottomFolder = $derived.by(() => {
     if (saveAlongsideOriginal) {
       const first = nodes[0]?.FilePath;
@@ -1154,6 +1159,17 @@
         </span>
       </div>
 
+      <div class="sum-context">
+        <div class="sum-context-row">
+          <span class="sum-k">{t("toolInfo.selectedStreams")}</span>
+          <span class="sum-context-value">{selectedStreamsSummary || t("extractor.selectTracks")}</span>
+        </div>
+        <div class="sum-context-row">
+          <span class="sum-k">{t("toolInfo.processingMode")}</span>
+          <span class="sum-context-value">{t("toolInfo.streamCopy")} · {packToContainers ? t("extractor.modePackedShort") : t("extractor.modeRawShort")}</span>
+        </div>
+      </div>
+
       <div class="sum-metrics">
         <div class="sum-metric">
           <span class="sum-k">{t("common.files")}</span>
@@ -1337,7 +1353,7 @@
   }
 
   .plan-sub {
-    font-size: 11.5px;
+    font-size: 12px;
     font-weight: 600;
     color: var(--accent-ink);
   }
@@ -1382,7 +1398,7 @@
   }
 
   .plan-count {
-    font-size: 11px;
+    font-size: 12px;
     padding: 1px 6px;
     border-radius: 999px;
     background: var(--surface-elevated);
@@ -1396,11 +1412,11 @@
 
   .plan-arrow {
     color: var(--text-muted);
-    font-size: 11px;
+    font-size: 12px;
   }
 
   .plan-target {
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 600;
     color: var(--text-secondary);
     min-width: 34px;
@@ -1458,7 +1474,7 @@
   .sum-badge {
     padding: 2px 7px;
     border-radius: var(--radius-pill);
-    font-size: 10.5px;
+    font-size: 12px;
     font-weight: 600;
     letter-spacing: 0.01em;
     flex-shrink: 0;
@@ -1502,6 +1518,22 @@
     flex-shrink: 0;
   }
 
+  .sum-context,
+  .sum-context-row {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .sum-context-value {
+    font-size: 12px;
+    line-height: 1.4;
+    color: var(--text-secondary);
+    overflow-wrap: anywhere;
+    user-select: text;
+  }
+
   .sum-metrics {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1520,7 +1552,7 @@
   }
 
   .sum-k {
-    font-size: 11px;
+    font-size: 12px;
     color: var(--text-muted);
     white-space: nowrap;
   }
@@ -1568,7 +1600,7 @@
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    font-size: 11.5px;
+    font-size: 12px;
     font-weight: 600;
   }
 
@@ -1584,7 +1616,7 @@
     gap: 4px;
     padding: 2px 6px;
     border-radius: var(--radius-xs);
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 500;
     color: var(--danger-ink);
     border: none;
@@ -1599,7 +1631,7 @@
     display: flex;
     flex-direction: column;
     gap: 3px;
-    font-size: 11.5px;
+    font-size: 12px;
     user-select: text;
   }
 

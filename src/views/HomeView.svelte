@@ -248,7 +248,7 @@
   }
 
   .stat-label {
-    font-size: 11px;
+    font-size: 12px;
     color: var(--text-muted);
     line-height: 1.25;
     white-space: nowrap;
@@ -319,7 +319,7 @@
 
   .cat-counter {
     margin-left: auto;
-    font-size: 11.5px;
+    font-size: 12px;
     color: var(--text-muted);
   }
 
@@ -452,7 +452,7 @@
   }
 
   .card-desc {
-    font-size: 11.5px;
+    font-size: 12px;
     color: var(--text-secondary);
     line-height: 1.32;
     display: -webkit-box;

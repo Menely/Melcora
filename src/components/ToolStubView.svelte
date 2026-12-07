@@ -85,7 +85,7 @@
   .stub-status {
     padding: 4px 10px;
     border-radius: 999px;
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 600;
     background: var(--surface-input);
     color: var(--text-secondary);
@@ -124,7 +124,7 @@
   }
 
   .meta-key {
-    font-size: 11px;
+    font-size: 12px;
     color: var(--text-muted);
   }
 
@@ -138,7 +138,7 @@
     display: flex;
     align-items: center;
     gap: 7px;
-    font-size: 11.5px;
+    font-size: 12px;
     color: var(--text-muted);
     opacity: 0.85;
   }

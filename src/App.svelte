@@ -1,5 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
+  import { installOverlayScrollbars } from "./lib/overlayScrollbars";
+  onMount(installOverlayScrollbars);
   import BrandMark from "./components/BrandMark.svelte";
   import Sidebar from "./components/Sidebar.svelte";
   import TitleBar, { type OpenTab } from "./components/TitleBar.svelte";
@@ -51,6 +53,7 @@
   let backdropImageUrl = $state<string | null>(null);
   let backdropObjectUrl: string | null = null;
   let backdropLoadToken = 0;
+  let appDisposed = false;
   let tabs = $state<OpenTab[]>([
     { id: "Home", tag: "Home", title: "Home", isClosable: false },
   ]);
@@ -142,16 +145,17 @@
   }
 
   async function refreshBackdropImage() {
+    if (appDisposed) return;
     const token = ++backdropLoadToken;
     try {
       const dataUrl = await api.getBackdropImageData();
-      if (token !== backdropLoadToken) return;
+      if (appDisposed || token !== backdropLoadToken) return;
       setBackdropDataUrl(dataUrl);
       if (bootstrap) {
         applyDomAppearance(bootstrap.settings, bootstrap.backdropActive);
       }
     } catch {
-      if (token !== backdropLoadToken) return;
+      if (appDisposed || token !== backdropLoadToken) return;
       setBackdropDataUrl(null);
     }
   }
@@ -161,6 +165,7 @@
     api
       .getBootstrapState()
       .then((state) => {
+        if (appDisposed) return;
         setLocale(state.settings.Language);
         bootstrap = state;
         applyDomAppearance(state.settings, state.backdropActive);
@@ -174,6 +179,7 @@
         });
       })
       .catch((err) => {
+        if (appDisposed) return;
         bootError = err instanceof Error ? err.message : String(err);
         void revealWindowOnce();
       });
@@ -364,6 +370,8 @@
     });
 
     return () => {
+      appDisposed = true;
+      backdropLoadToken += 1;
       mediaQuery?.removeEventListener("change", onSchemeChange);
       window.removeEventListener("storage", onStorageChange);
       if (logsFlushTimer !== null) {
@@ -400,6 +408,7 @@
       if (bootstrap) bootstrap = { ...bootstrap, statistics: stats };
     } catch (err) {
       actionError = t("app.statsResetFailed", { error: String(err) });
+      throw err;
     }
   }
 

@@ -242,7 +242,7 @@
     padding: 3px 8px;
     border: none;
     border-radius: 4px;
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 500;
     color: var(--text-muted);
   }
@@ -258,7 +258,7 @@
   }
 
   .logs-count {
-    font-size: 11px;
+    font-size: 12px;
     color: var(--text-muted);
   }
 
@@ -275,7 +275,7 @@
     gap: 4px;
     padding: 3px 7px;
     border-radius: var(--radius-xs);
-    font-size: 11px;
+    font-size: 12px;
     color: var(--text-secondary);
     background: var(--surface-card-muted);
   }
@@ -338,7 +338,7 @@
 
   .ts {
     color: var(--text-muted);
-    font-size: 11px;
+    font-size: 12px;
     padding-top: 2px;
   }
 
@@ -348,7 +348,7 @@
     justify-content: center;
     padding: 1px 5px;
     border-radius: 4px;
-    font-size: 10.5px;
+    font-size: 12px;
     font-weight: 700;
     letter-spacing: 0.02em;
     color: var(--text-muted);
@@ -377,7 +377,7 @@
     align-items: center;
     padding: 1px 7px;
     border-radius: 999px;
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 600;
     color: var(--src-color);
     background: color-mix(in srgb, var(--src-color) 14%, transparent);
@@ -404,7 +404,7 @@
     background: var(--danger-soft);
     border-radius: 0 5px 5px 0;
     color: var(--danger-ink);
-    font-size: 11.5px;
+    font-size: 12px;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
   }

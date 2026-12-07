@@ -378,7 +378,7 @@
     background: var(--surface-input);
     border: 1px solid var(--border-subtle);
     font-family: var(--font-mono);
-    font-size: 11.5px;
+    font-size: 12px;
     color: var(--accent-ink);
   }
 

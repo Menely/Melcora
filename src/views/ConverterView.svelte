@@ -525,6 +525,11 @@
   });
 
   let queueSummary = $derived(planOutputState.items);
+  let summaryTargets = $derived(
+    queueSummary.length > 0
+      ? queueSummary.map(item => `${item.label} × ${item.count} → ${item.targetFormat}`).join(" · ")
+      : `${CATEGORIES[activeCategory]?.label ?? CATEGORIES[0].label} → ${summaryFormatLabel}`,
+  );
   let showPlanOutputPaths = $derived(planOutputState.showPaths);
 
   let canStartConversion = $derived(
@@ -1257,6 +1262,11 @@
         </span>
       </div>
 
+      <div class="sum-context">
+        <span class="sum-k">{t("toolInfo.outputFormats")}</span>
+        <span class="sum-context-value">{summaryTargets}</span>
+      </div>
+
       <div class="sum-metrics">
         <div class="sum-metric">
           <span class="sum-k">{t("common.files")}</span>
@@ -1479,7 +1489,7 @@
   .sum-badge {
     padding: 2px 7px;
     border-radius: var(--radius-pill);
-    font-size: 10.5px;
+    font-size: 12px;
     font-weight: 600;
     letter-spacing: 0.01em;
     flex-shrink: 0;
@@ -1523,6 +1533,21 @@
     flex-shrink: 0;
   }
 
+  .sum-context {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .sum-context-value {
+    font-size: 12px;
+    line-height: 1.4;
+    color: var(--text-secondary);
+    overflow-wrap: anywhere;
+    user-select: text;
+  }
+
   .sum-metrics {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1541,7 +1566,7 @@
   }
 
   .sum-k {
-    font-size: 11px;
+    font-size: 12px;
     color: var(--text-muted);
     white-space: nowrap;
   }
@@ -1589,7 +1614,7 @@
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    font-size: 11.5px;
+    font-size: 12px;
     font-weight: 600;
   }
 
@@ -1605,7 +1630,7 @@
     gap: 4px;
     padding: 2px 6px;
     border-radius: var(--radius-xs);
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 500;
     color: var(--danger-ink);
     border: none;
@@ -1620,7 +1645,7 @@
     display: flex;
     flex-direction: column;
     gap: 3px;
-    font-size: 11.5px;
+    font-size: 12px;
     user-select: text;
   }
 

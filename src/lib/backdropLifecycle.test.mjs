@@ -1,0 +1,17 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+const source = readFileSync(new URL('../App.svelte', import.meta.url), 'utf8');
+const start = source.indexOf('async function refreshBackdropImage()');
+const end = source.indexOf('function loadBootstrap()', start);
+assert.ok(start >= 0 && end > start);
+const make = new Function('api', `let backdropLoadToken=0,appDisposed=false,bootstrap=null; const applied=[]; function setBackdropDataUrl(value) { applied.push(value); } function applyDomAppearance() {} ${source.slice(start,end)}; return {refresh:refreshBackdropImage,dispose:()=>{appDisposed=true},applied};`);
+let resolve, calls=0;
+const model = make({getBackdropImageData:()=>{calls++;return new Promise(done=>resolve=done)}});
+const pending = model.refresh(); model.dispose(); resolve('data:image/png;base64,abc'); await pending;
+assert.deepEqual(model.applied, [], 'Late data must not allocate a new object URL after disposal');
+await model.refresh(); assert.equal(calls, 1, 'No new request after disposal');
+let resolves=[];
+const active = make({getBackdropImageData:()=>new Promise(done=>resolves.push(done))});
+const first=active.refresh(), second=active.refresh(); resolves[1]('new'); await second; resolves[0]('old'); await first;
+assert.deepEqual(active.applied,['new'], 'Only the latest wallpaper request may replace its URL');
+console.log('Backdrop lifetime: disposed replies ignored, no requests after disposal, newest request wins.');
