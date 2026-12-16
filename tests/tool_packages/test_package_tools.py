@@ -222,15 +222,17 @@ class Discovery(unittest.TestCase):
                 [('rembg', '2.0.93', 'https://pypi.org/pypi/rembg/json', 'MIT', '@build-rembg')],
             )
 
-    def test_rembg_rejects_prerelease_and_pins_intel_macos_onnxruntime(self):
+    def test_rembg_rejects_prerelease_and_pins_intel_macos_wheels(self):
         prerelease = json.dumps({'info': {'version': '2.1.0rc1', 'license': 'MIT'}})
         with patch.object(m, 'text', return_value=prerelease):
             with self.assertRaises(ValueError):
                 m.resolve_spec('rembg', 'linux-x64')
-        self.assertIn('onnxruntime==1.23.2', m.rembg_install_packages('macos-x64', '2.0.93'))
-        self.assertNotIn('onnxruntime==1.23.2', m.rembg_install_packages('macos-arm64', '2.0.93'))
-        self.assertNotIn('onnxruntime==1.23.2', m.rembg_install_packages('linux-x64', '2.0.93'))
-        self.assertNotIn('onnxruntime==1.23.2', m.rembg_install_packages('windows-x64', '2.0.93'))
+        intel_pins = ('onnxruntime==1.23.2', 'numba==0.62.1', 'llvmlite==0.45.1')
+        intel_packages = m.rembg_install_packages('macos-x64', '2.0.93')
+        for pin in intel_pins:
+            self.assertIn(pin, intel_packages)
+            for other_platform in ('macos-arm64', 'linux-x64', 'windows-x64'):
+                self.assertNotIn(pin, m.rembg_install_packages(other_platform, '2.0.93'))
 
     def test_build_mediainfo_library_uses_cmake_without_autotools(self):
         with tempfile.TemporaryDirectory(dir=Path(__file__).parents[2] / 'temp') as tmp:

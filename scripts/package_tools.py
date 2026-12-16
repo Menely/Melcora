@@ -592,10 +592,14 @@ def install_copy(source: Path, target: Path) -> None:
 def rembg_install_packages(platform: str, version: str) -> list[str]:
     """Return pip package requirements for building CPU-only `rembg` on the target platform."""
     packages = [f'rembg[cpu,cli]=={version}', 'pyinstaller']
-    # Microsoft stopped publishing macosx_x86_64 onnxruntime wheels after 1.23.2;
-    # rembg 2.x allows >=1.23.2,<2.0.0 so pinning keeps Intel macOS CI builds green.
+    # Upstream macosx_x86_64 wheels stopped at onnxruntime 1.23.2, numba 0.62.1, and
+    # llvmlite 0.45.1; numba 0.62.1 also constrains numpy below 2.4 for rembg.
     if platform == 'macos-x64':
-        packages.insert(0, 'onnxruntime==1.23.2')
+        packages[0:0] = [
+            'onnxruntime==1.23.2',
+            'numba==0.62.1',
+            'llvmlite==0.45.1',
+        ]
     return packages
 
 
@@ -627,10 +631,12 @@ def build_rembg_package(dest: Path, work: Path, platform: str, version: str) -> 
     subprocess.run([sys.executable, '-m', 'venv', str(venv_dir)], check=True)
     venv_python = venv_dir / ('Scripts/python.exe' if win else 'bin/python')
     subprocess.run([str(venv_python), '-m', 'pip', 'install', '--upgrade', 'pip'], check=True)
-    subprocess.run(
-        [str(venv_python), '-m', 'pip', 'install', '--no-cache-dir', *rembg_install_packages(platform, version)],
-        check=True,
-    )
+    pip_cmd = [str(venv_python), '-m', 'pip', 'install', '--no-cache-dir']
+    if platform == 'macos-x64':
+        # Fail fast instead of compiling LLVM/numba/onnxruntime from source on Intel macOS.
+        pip_cmd.append('--only-binary=onnxruntime,numba,llvmlite')
+    pip_cmd.extend(rembg_install_packages(platform, version))
+    subprocess.run(pip_cmd, check=True)
     entry_script = work / 'rembg_entry.py'
     entry_script.write_text(
         'from rembg.cli import main\n\nif __name__ == "__main__":\n    main()\n',
@@ -902,7 +908,7 @@ def build(args):
         '- **Trimmed packages:** unused helper binaries, SDK samples, GUI launchers, and tests are stripped before ZIP packaging.',
         '- **Unix FFmpeg:** statically built from upstream sources with x264, x265, SVT-AV1, LAME, and Opus.',
         '- **Unix toolset:** bundles FFmpeg, MediaInfoLib, Deno, yt-dlp, QPDF, ExifTool (requires system Perl), and rembg CLI (CPU); ImageMagick, MKVToolNix, and LibreOffice fall back to system PATH.',
-        '- **rembg (all platforms):** PyInstaller onedir CPU CLI without bundled ONNX weights or Gradio UI; pins `onnxruntime==1.23.2` on Intel macOS (`macos-x64`), models are downloaded separately in-app into `models/background-remover/`.',
+        '- **rembg (all platforms):** PyInstaller onedir CPU CLI without bundled ONNX weights or Gradio UI; pins `onnxruntime==1.23.2`, `numba==0.62.1`, and `llvmlite==0.45.1` on Intel macOS (`macos-x64`), models are downloaded separately in-app into `models/background-remover/`.',
     ])
     (out / 'report.md').write_text('\n'.join(report) + '\n', encoding='utf-8')
     if args.install and installed_updates:
