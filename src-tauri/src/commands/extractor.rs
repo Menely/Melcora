@@ -139,7 +139,11 @@ pub async fn start_extraction_cmd(
             TaskbarProgressState::Normal,
         );
 
-        info!("Starting stream extraction (queued files: {total_jobs})");
+        info!(
+            alongside,
+            output_dir = %out_dir.display(),
+            "Starting stream extraction (queued files: {total_jobs})"
+        );
 
         let app_for_progress = app.clone();
         let window_label = window.label().to_owned();

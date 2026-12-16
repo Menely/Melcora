@@ -12,6 +12,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use tracing::warn;
 
+struct VersionedSettings {
+    settings: AppSettings,
+    revision: u64,
+}
+
 /// Settings file name inside the data directory.
 const SETTINGS_FILE_NAME: &str = "settings.json";
 
@@ -417,7 +422,7 @@ fn default_persisted_transcode_options() -> TranscodeOptions {
 pub struct SettingsStore {
     file_path: PathBuf,
     temp_dir: PathBuf,
-    state: Mutex<AppSettings>,
+    state: Mutex<VersionedSettings>,
     persistence: Mutex<()>,
 }
 
@@ -440,7 +445,10 @@ impl SettingsStore {
         Self {
             file_path,
             temp_dir,
-            state: Mutex::new(initial),
+            state: Mutex::new(VersionedSettings {
+                settings: initial,
+                revision: 0,
+            }),
             persistence: Mutex::new(()),
         }
     }
@@ -454,10 +462,16 @@ impl SettingsStore {
     /// Returns a current snapshot of the settings.
     #[must_use]
     pub fn snapshot(&self) -> AppSettings {
+        self.snapshot_with_revision().0
+    }
+
+    /// Returns a current snapshot of the settings together with its monotonic revision.
+    #[must_use]
+    pub fn snapshot_with_revision(&self) -> (AppSettings, u64) {
         self.state
             .lock()
-            .map(|guard| guard.clone())
-            .unwrap_or_default()
+            .map(|guard| (guard.settings.clone(), guard.revision))
+            .unwrap_or_else(|_| (AppSettings::default(), 0))
     }
 
     /// Updates settings in memory without immediately writing to disk (for frequent window events).
@@ -466,12 +480,21 @@ impl SettingsStore {
         F: FnOnce(&mut AppSettings),
     {
         let mut guard = self.state.lock().unwrap_or_else(|p| p.into_inner());
-        mutator(&mut guard);
-        guard.migrate_and_sanitize();
+        mutator(&mut guard.settings);
+        guard.settings.migrate_and_sanitize();
     }
 
     /// Atomically applies a settings update, sanitizes values, and saves to disk.
     pub fn update<F>(&self, mutator: F) -> Result<AppSettings>
+    where
+        F: FnOnce(&mut AppSettings),
+    {
+        self.update_with_revision(mutator)
+            .map(|(updated, _)| updated)
+    }
+
+    /// Atomically applies a settings update, saves to disk, and returns the new revision.
+    pub fn update_with_revision<F>(&self, mutator: F) -> Result<(AppSettings, u64)>
     where
         F: FnOnce(&mut AppSettings),
     {
@@ -490,6 +513,16 @@ impl SettingsStore {
         base: &AppSettings,
         incoming: &AppSettings,
     ) -> Result<AppSettings> {
+        self.merge_snapshot_with_revision(base, incoming)
+            .map(|(updated, _)| updated)
+    }
+
+    /// Merges client changes into the current state and returns the committed revision.
+    pub fn merge_snapshot_with_revision(
+        &self,
+        base: &AppSettings,
+        incoming: &AppSettings,
+    ) -> Result<(AppSettings, u64)> {
         let _persistence = self.persistence.lock().unwrap_or_else(|p| p.into_inner());
         let previous = self.snapshot();
         let encode = |settings: &AppSettings| {
@@ -529,22 +562,23 @@ impl SettingsStore {
         &self,
         previous: &AppSettings,
         mut updated: AppSettings,
-    ) -> AppSettings {
+    ) -> (AppSettings, u64) {
         let mut current = self.state.lock().unwrap_or_else(|p| p.into_inner());
-        if current.window_width != previous.window_width {
-            updated.window_width = current.window_width;
+        if current.settings.window_width != previous.window_width {
+            updated.window_width = current.settings.window_width;
         }
-        if current.window_height != previous.window_height {
-            updated.window_height = current.window_height;
+        if current.settings.window_height != previous.window_height {
+            updated.window_height = current.settings.window_height;
         }
-        if current.window_x != previous.window_x {
-            updated.window_x = current.window_x;
+        if current.settings.window_x != previous.window_x {
+            updated.window_x = current.settings.window_x;
         }
-        if current.window_y != previous.window_y {
-            updated.window_y = current.window_y;
+        if current.settings.window_y != previous.window_y {
+            updated.window_y = current.settings.window_y;
         }
-        *current = updated.clone();
-        updated
+        current.revision = current.revision.saturating_add(1);
+        current.settings = updated.clone();
+        (updated, current.revision)
     }
 
     /// Saves the current settings to `settings.json` via atomic rename.
@@ -734,6 +768,39 @@ mod tests {
         assert_eq!(reloaded.photo_master_options.compression_mode, "targetSize");
         assert_eq!(reloaded.photo_master_options.target_size_kb, 420);
         assert!(reloaded.photo_master_options.crop_black_bars);
+        Ok(())
+    }
+
+    #[test]
+    fn settings_revision_increments_monotonically_on_committed_writes() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let paths: Arc<dyn AppPaths> = Arc::new(crate::PortablePaths::from_base_dir(dir.path()));
+        let store = SettingsStore::load(&paths);
+        let (initial, rev0) = store.snapshot_with_revision();
+        assert_eq!(rev0, 0);
+
+        let (updated, rev1) =
+            store.update_with_revision(|cfg| cfg.extractor_output_directory = "out_a".into())?;
+        assert_eq!(rev1, 1);
+        assert_eq!(updated.extractor_output_directory, "out_a");
+
+        let mut next = updated.clone();
+        next.extractor_output_directory = "out_b".into();
+        let (merged, rev2) = store.merge_snapshot_with_revision(&updated, &next)?;
+        assert_eq!(rev2, 2);
+        assert_eq!(merged.extractor_output_directory, "out_b");
+
+        let mut conflicting = initial.clone();
+        conflicting.extractor_output_directory = "stale_out".into();
+        assert!(
+            store
+                .merge_snapshot_with_revision(&initial, &conflicting)
+                .is_err()
+        );
+
+        let (current, rev_after_err) = store.snapshot_with_revision();
+        assert_eq!(rev_after_err, 2);
+        assert_eq!(current.extractor_output_directory, "out_b");
         Ok(())
     }
 }

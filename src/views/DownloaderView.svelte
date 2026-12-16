@@ -659,7 +659,7 @@
     <!-- Bottom info card aligned in height with the left bottom card -->
     <div class="bottom-card panel">
       <div class="bottom-head">
-        <div class="info-status" title={statusText}>{statusText}</div>
+        <div class="info-status" role="status" aria-live="polite" title={statusText}>{statusText}</div>
         <div class="segmented mini-seg" use:slidingPill={infoTab}>
           <button
             class="seg-btn"
@@ -681,23 +681,35 @@
       </div>
 
       {#key infoTab}
-        <div class="sub-pane-enter">
+        <div class="sub-pane-enter dl-tab-pane">
           {#if infoTab === "info"}
-            <div class="info-grid">
-              <div class="info-col">
-                <div class="info-kv"><span>{t("downloader.modeTitle")}</span><strong>{downloadTypeIndex === 1 ? t("downloader.modeAudioOnly") : downloadTypeIndex === 2 ? t("downloader.modeVideoSubs") : t("downloader.modeVideo")}</strong></div>
-                {#if downloadTypeIndex !== 1}
-                <div class="info-kv"><span>{t("downloader.kvVideo")}</span><strong>{selectedVideoSummary}</strong></div>
-                {/if}
-                <div class="info-kv"><span>{t("downloader.kvAudio")}</span><strong title={selectedAudioSummary}>{downloadTypeIndex === 1 ? `${AUDIO_TARGETS[audioFormatIndex] ?? "MP3"} · ${selectedAudioSummary}` : selectedAudioSummary}</strong></div>
-                {#if downloadTypeIndex === 2}
-                <div class="info-kv"><span>{t("downloader.kvSubs")}</span><strong>{selectedSubSummary}{packSubsIntoMkv ? " · MKV" : ""}</strong></div>
-                {/if}
+            <div class="info-grid tabular">
+              <div
+                class="info-cell"
+                title={downloadTypeIndex === 1
+                  ? `${AUDIO_TARGETS[audioFormatIndex] ?? "MP3"} · ${selectedAudioSummary}`
+                  : `${selectedVideoSummary} · ${selectedAudioSummary}${downloadTypeIndex === 2 ? ` · ${selectedSubSummary}` : ""}`}
+              >
+                <span class="info-k">{t("downloader.kvStream")}</span>
+                <strong class="info-v">
+                  {downloadTypeIndex === 1
+                    ? `${AUDIO_TARGETS[audioFormatIndex] ?? "MP3"} · ${selectedAudioSummary}`
+                    : downloadTypeIndex === 2
+                      ? `${selectedVideoSummary} + ${selectedSubSummary}${packSubsIntoMkv ? " · MKV" : ""}`
+                      : selectedVideoSummary}
+                </strong>
               </div>
-              <div class="info-col">
-                <div class="info-kv"><span>{t("downloader.kvSpeed")}</span><strong class="tabular">{speedText}</strong></div>
-                <div class="info-kv"><span>{t("downloader.kvEta")}</span><strong class="tabular">{etaText}</strong></div>
-                <div class="info-kv"><span>{t("downloader.kvSize")}</span><strong class="tabular">{sizeSummary}</strong></div>
+              <div class="info-cell">
+                <span class="info-k">{t("downloader.kvSpeed")}</span>
+                <strong class="info-v">{speedText}</strong>
+              </div>
+              <div class="info-cell">
+                <span class="info-k">{t("downloader.kvSize")}</span>
+                <strong class="info-v">{sizeSummary}</strong>
+              </div>
+              <div class="info-cell">
+                <span class="info-k">{t("downloader.kvEta")}</span>
+                <strong class="info-v">{etaText}</strong>
               </div>
             </div>
           {:else}
@@ -893,13 +905,16 @@
 
   .bottom-card {
     height: var(--bottom-card-height);
+    min-height: var(--bottom-card-height);
+    max-height: var(--bottom-card-height);
     margin-top: auto;
-    padding: 11px 14px;
+    padding: 9px 14px;
     display: flex;
     flex-direction: column;
     justify-content: space-between;
-    gap: 8px;
+    gap: 6px;
     flex-shrink: 0;
+    overflow: hidden;
   }
 
   .input-line {
@@ -925,32 +940,50 @@
     text-overflow: ellipsis;
   }
 
-  .info-grid {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 10px;
-  }
-
-  .info-col {
+  .dl-tab-pane {
+    flex: 1;
+    min-height: 0;
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    justify-content: center;
+  }
+
+  .info-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
     min-width: 0;
   }
 
-  .info-kv {
+  .info-cell {
     display: flex;
+    align-items: baseline;
     justify-content: space-between;
     gap: 6px;
-    font-size: 12px;
-    color: var(--text-secondary);
+    padding: 4px 8px;
+    border-radius: var(--radius-xs);
+    background: color-mix(in srgb, var(--surface-input) 62%, transparent);
+    min-width: 0;
+    overflow: hidden;
   }
 
-  .info-kv strong {
+  .info-k {
+    font-size: 12px;
+    line-height: 1.2;
+    color: var(--text-muted);
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .info-v {
+    font-size: 12px;
+    line-height: 1.2;
+    font-weight: 600;
     color: var(--text-primary);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+    min-width: 0;
   }
 
   .downloader-logs-wrap {

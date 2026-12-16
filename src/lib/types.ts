@@ -146,6 +146,7 @@ export interface StorageReport {
 
 export interface BootstrapState {
   settings: AppSettings;
+  settingsRevision: number;
   statistics: StatisticsData;
   tools: ToolDefinition[];
   categories: ToolCategoryInfo[];
@@ -156,6 +157,11 @@ export interface BootstrapState {
   tempDir: string;
   logsDir: string;
   storage: StorageReport;
+}
+
+export interface SettingsChangedPayload {
+  settings: AppSettings;
+  revision: number;
 }
 
 export interface LogEntry {

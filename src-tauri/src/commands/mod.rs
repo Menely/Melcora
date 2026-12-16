@@ -33,6 +33,8 @@ use tracing::{info, warn};
 pub struct BootstrapState {
     /// Current application settings.
     pub settings: AppSettings,
+    /// Monotonic revision of `settings` for rejecting stale event snapshots.
+    pub settings_revision: u64,
     /// Launch and processed file statistics.
     pub statistics: StatisticsData,
     /// Full list of tools (active and placeholders).
@@ -55,10 +57,20 @@ pub struct BootstrapState {
     pub storage: StorageReport,
 }
 
+/// Versioned settings payload broadcast on `melcora://settings-changed`.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingsChangedPayload {
+    /// Committed application settings snapshot.
+    pub settings: AppSettings,
+    /// Monotonic revision assigned when the snapshot was committed.
+    pub revision: u64,
+}
+
 /// Returns the complete initial data bundle for initializing the UI shell.
 #[tauri::command]
 pub fn get_bootstrap_state_cmd(app: AppHandle, state: State<'_, AppState>) -> BootstrapState {
-    let settings = state.settings.snapshot();
+    let (settings, settings_revision) = state.settings.snapshot_with_revision();
     let backdrop_active = app.get_webview_window("main").is_some_and(|win| {
         apply_window_appearance(
             &win,
@@ -70,6 +82,7 @@ pub fn get_bootstrap_state_cmd(app: AppHandle, state: State<'_, AppState>) -> Bo
 
     BootstrapState {
         settings,
+        settings_revision,
         statistics: state.statistics.snapshot(),
         tools: all_tools().to_vec(),
         categories: home_categories(),
@@ -90,7 +103,7 @@ pub async fn save_settings_cmd(
     state: State<'_, AppState>,
     settings: AppSettings,
     base_settings: Option<AppSettings>,
-) -> Result<(AppSettings, bool), String> {
+) -> Result<(AppSettings, bool, u64), String> {
     let main_win = app.get_webview_window("main");
     let mut settings = settings;
     if settings.remember_window_size {
@@ -113,11 +126,11 @@ pub async fn save_settings_cmd(
         }
     }
     let store = Arc::clone(&state.settings);
-    let updated = tokio::task::spawn_blocking(move || {
+    let (updated, revision) = tokio::task::spawn_blocking(move || {
         if let Some(base) = base_settings {
-            store.merge_snapshot(&base, &settings)
+            store.merge_snapshot_with_revision(&base, &settings)
         } else {
-            store.update(|cfg| *cfg = settings)
+            store.update_with_revision(|cfg| *cfg = settings)
         }
     })
     .await
@@ -130,10 +143,14 @@ pub async fn save_settings_cmd(
         updated.selected_backdrop_index,
         updated.backdrop_intensity,
     );
-    if let Err(err) = app.emit("melcora://settings-changed", &updated) {
+    let payload = SettingsChangedPayload {
+        settings: updated.clone(),
+        revision,
+    };
+    if let Err(err) = app.emit("melcora://settings-changed", &payload) {
         warn!(error = %err, "Failed to synchronize window settings");
     }
-    Ok((updated, backdrop_active))
+    Ok((updated, backdrop_active, revision))
 }
 
 /// Immediately applies a theme and backdrop effect preview to all open windows.

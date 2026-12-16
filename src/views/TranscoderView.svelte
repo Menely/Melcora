@@ -3,6 +3,7 @@
   import type { UnlistenFn } from "@tauri-apps/api/event";
   import FileQueue, { type FileQueueStatus } from "../components/FileQueue.svelte";
   import ToolLogsPanel from "../components/ToolLogsPanel.svelte";
+  import ToolStatusCard from "../components/ToolStatusCard.svelte";
   import PathProgressField from "../components/PathProgressField.svelte";
   import TranscoderGuidePanel from "../components/transcoder/TranscoderGuidePanel.svelte";
   import TranscoderSettings from "../components/transcoder/TranscoderSettings.svelte";
@@ -11,7 +12,8 @@
   import { formatBytesLocalized, t } from "../lib/i18n/index.svelte";
   import { mergeSettingsDraft } from "../lib/settingsDraft";
   import { slidingPill } from "../lib/slidingPill";
-  import { computeWeightedBatchProgress, countActiveFilters, defaultTranscoderOptions, elapsedActiveSeconds, estimateRemainingSeconds, formatDurationClock, mergeVideoQueue, progressBelongsToRun } from "../lib/transcoder";
+  import { computeQueueStatusCounts } from "../lib/toolStatusSummary";
+  import { computeWeightedBatchProgress, defaultTranscoderOptions, elapsedActiveSeconds, estimateRemainingSeconds, formatDurationClock, mergeVideoQueue, progressBelongsToRun } from "../lib/transcoder";
   import type { AppSettings, LogEntry, ScannedFileEntry, TranscoderOptions, TranscoderProgress } from "../lib/types";
 
   let {
@@ -56,7 +58,6 @@
   let completed = $state(0);
   let total = $state(0);
   let etaText = $state("--");
-  let copiedErrors = $state(false);
   let disposed = false;
   let scanTail: Promise<void> = Promise.resolve();
   // Operation-local lookup cache; it is not rendered state.
@@ -78,8 +79,12 @@
   const key = (path: string) => normalizePathKey(path, osFamily);
 
   let totalBytes = $derived(files.reduce((sum, f) => sum + (f.sizeBytes || 0), 0));
-  let successCount = $derived(
-    Object.values(statuses).filter((s) => s.state === "success").length,
+  let queueCounts = $derived(
+    computeQueueStatusCounts(
+      files.map((file) => file.path),
+      statuses,
+      key,
+    ),
   );
   let errorMessages = $derived.by(() => {
     const list: string[] = [];
@@ -91,48 +96,19 @@
     }
     return list;
   });
-  let errorCount = $derived(
-    Object.values(statuses).filter((s) => s.state === "error").length,
-  );
 
   let accelPrefix = $derived(
     options.accelerator === "cpu" ? "" : `${options.accelerator.toUpperCase()} `,
   );
-  let activeFilterCount = $derived(countActiveFilters(options));
-  let containerShort = $derived(
-    options.container === "original" ? t("transcoder.containerOriginal") : options.container.toUpperCase(),
+  let statusCaption = $derived(
+    running && currentFile
+      ? currentFile
+      : message
+        ? message
+        : files.length > 0
+          ? t("statusCard.inQueue", { count: files.length })
+          : t("transcoder.addFiles"),
   );
-  let encodingBadge = $derived(
-    `${accelPrefix}${options.codec.toUpperCase()} · ${
-      options.rateControl === "lossless"
-        ? "Lossless"
-        : options.rateControl === "bitrate"
-          ? `${options.videoBitrateKbps}k`
-          : `CRF ${options.quality}`
-    }`,
-  );
-  let profileBadge = $derived(
-    `${containerShort}${options.resolution !== "original" ? ` · ${options.resolution}` : ""}${
-      options.fps !== "original" ? ` · ${options.fps}fps` : ""
-    }${options.fpsMode === "cfr" ? " · CFR" : ""}${
-      activeFilterCount > 0 ? ` · +${activeFilterCount}` : ""
-    }`,
-  );
-  let acceleratorLabel = $derived({
-    cpu: t("transcoder.accelCpu"), nvenc: t("transcoder.accelNvenc"),
-    amf: t("transcoder.accelAmf"), qsv: t("transcoder.accelQsv"),
-    vaapi: t("transcoder.accelVaapi"), videotoolbox: t("transcoder.accelVideotoolbox"),
-  }[options.accelerator]);
-  let encodingInfo = $derived([
-    { label: t("transcoder.codec"), value: `${options.codec.toUpperCase()} · ${containerShort}` },
-    { label: t("transcoder.rateControl"), value: options.rateControl === "lossless"
-      ? t("transcoder.rateLossless") : options.rateControl === "bitrate"
-        ? `${options.videoBitrateKbps} kbps` : `CRF ${options.quality}` },
-    { label: t("transcoder.accelerator"), value: acceleratorLabel },
-    { label: t("transcoder.resolution"), value: `${options.resolution === "original"
-      ? t("transcoder.containerOriginal") : options.resolution}${options.fps === "original"
-        ? "" : ` · ${options.fps} fps`}${options.fpsMode === "cfr" ? " · CFR" : ""}` },
-  ]);
 
   let fileBadges = $derived.by(() => {
     const map: Record<string, string> = {};
@@ -160,14 +136,14 @@
   });
 
   let summaryStatus = $derived.by(() => {
-    if (running && paused) return { kind: "paused", label: t("transcoder.statusPaused") };
-    if (running) return { kind: "running", label: t("transcoder.statusRunning") };
-    if (errorMessages.length > 0) return { kind: "error", label: t("transcoder.statusError") };
+    if (running && paused) return { kind: "paused" as const, label: t("transcoder.statusPaused") };
+    if (running) return { kind: "running" as const, label: t("transcoder.statusRunning") };
+    if (errorMessages.length > 0) return { kind: "error" as const, label: t("transcoder.statusError") };
     if (completed > 0 && total > 0 && completed >= total) {
-      return { kind: "success", label: t("transcoder.statusDone") };
+      return { kind: "success" as const, label: t("transcoder.statusDone") };
     }
-    if (files.length > 0) return { kind: "ready", label: t("transcoder.statusReady") };
-    return { kind: "idle", label: t("transcoder.statusIdle") };
+    if (files.length > 0) return { kind: "ready" as const, label: t("transcoder.statusReady") };
+    return { kind: "idle" as const, label: t("transcoder.statusIdle") };
   });
 
   function receiveProgress(event: TranscoderProgress) {
@@ -554,17 +530,6 @@
     }
   }
 
-  async function copyErrors() {
-    if (errorMessages.length === 0) return;
-    try {
-      await navigator.clipboard.writeText(errorMessages.join("\n"));
-      copiedErrors = true;
-      setTimeout(() => (copiedErrors = false), 1500);
-    } catch {
-      // Clipboard may be unavailable.
-    }
-  }
-
   function handleKey(event: KeyboardEvent) {
     if (
       !isActive ||
@@ -812,103 +777,17 @@
       />
     </div>
 
-    <div class="summary-card panel" class:has-errors={errorMessages.length > 0}>
-      <div class="sum-top">
-        <div class="sum-title-group">
-          <span class="sum-badge sum-badge-{summaryStatus.kind}">{summaryStatus.label}</span>
-          <span class="sum-file" title={currentFile || message || profileBadge}>
-            {#if running && currentFile}
-              {currentFile}
-            {:else if message}
-              {message}
-            {:else if files.length > 0}
-              {profileBadge}
-            {:else}
-              {t("transcoder.addFiles")}
-            {/if}
-          </span>
-        </div>
-        <span class="sum-pct tabular">
-          {#if running}
-            {Math.round(progress)}%
-          {:else if total > 0}
-            {completed}/{total}
-          {/if}
-        </span>
-      </div>
-
-      <div class="sum-metrics">
-        <div class="sum-metric">
-          <span class="sum-k">{t("common.files")}</span>
-          <strong class="sum-v tabular">
-            {running || total > 0 ? `${completed} / ${total}` : `0 / ${files.length}`}
-          </strong>
-        </div>
-        <div class="sum-metric">
-          <span class="sum-k">{t("common.size")}</span>
-          <strong class="sum-v tabular">{formatBytesLocalized(totalBytes)}</strong>
-        </div>
-        <div
-          class="sum-metric"
-          title={running ? t("common.remaining") : etaText !== "--" ? t("common.time") : profileBadge}
-        >
-          <span class="sum-k">
-            {running
-              ? t("common.remaining")
-              : etaText !== "--"
-                ? t("common.time")
-                : t("transcoder.encodingLabel")}
-          </span>
-          <strong class="sum-v tabular">
-            {running || etaText !== "--" ? etaText : encodingBadge}
-          </strong>
-        </div>
-        <div class="sum-metric">
-          <span class="sum-k">{t("common.result")}</span>
-          <strong class="sum-v sum-result tabular">
-            <span class="ok">{successCount}</span>
-            <span class="sep">/</span>
-            <span class:bad={errorCount > 0 || errorMessages.length > 0}>{errorCount}</span>
-          </strong>
-        </div>
-      </div>
-
-      <dl class="tool-info">
-        {#each encodingInfo as item (item.label)}
-          <div><dt>{item.label}</dt><dd title={item.value}>{item.value}</dd></div>
-        {/each}
-      </dl>
-
-      {#if errorMessages.length > 0}
-        <div class="sum-errors">
-          <div class="sum-err-head">
-            <span>{t("transcoder.errorsCount", { count: errorMessages.length })}</span>
-            <div class="sum-err-actions">
-              <button type="button" class="sum-err-btn" onclick={copyErrors}>
-                <SvgIcon name="Copy" size={11} />
-                <span>{copiedErrors ? t("common.copied") : t("common.copy")}</span>
-              </button>
-              <button type="button" class="sum-err-btn" onclick={() => (pane = "logs")}>
-                <SvgIcon name="Logs" size={11} />
-                <span>{t("common.logs")}</span>
-              </button>
-            </div>
-          </div>
-          <div class="sum-err-list scroll-area">
-            {#each errorMessages as msg, i (`${i}-${msg.slice(0, 20)}`)}
-              <div class="sum-err-row">{msg}</div>
-            {/each}
-          </div>
-        </div>
-      {/if}
-    </div>
+    <ToolStatusCard
+      statusKind={summaryStatus.kind}
+      statusLabel={summaryStatus.label}
+      caption={statusCaption}
+      progressPercent={progress}
+      isRunning={running}
+      counts={queueCounts}
+      sizeText={formatBytesLocalized(totalBytes)}
+      timeText={running || etaText !== "--" ? etaText : ""}
+      {errorMessages}
+      onOpenLogs={() => (pane = "logs")}
+    />
   </aside>
 </div>
-
-<style>
-  .tool-info { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 12px; margin: 0; }
-  .tool-info > div { min-width: 0; }
-  .tool-info dt { color: var(--text-muted); font-size: 12px; }
-  .tool-info dd { margin: 2px 0 0; color: var(--text-primary); font-size: 12px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
-</style>

@@ -7,6 +7,7 @@
   import SvgIcon from "../components/SvgIcon.svelte";
   import ToolGuidePanel from "../components/ToolGuidePanel.svelte";
   import ToolLogsPanel from "../components/ToolLogsPanel.svelte";
+  import ToolStatusCard from "../components/ToolStatusCard.svelte";
   import {
     api,
     events,
@@ -18,6 +19,7 @@
   import { mergeSettingsDraft } from "../lib/settingsDraft";
   import { formatBytesLocalized, t } from "../lib/i18n/index.svelte";
   import { slidingPill } from "../lib/slidingPill";
+  import { computeQueueStatusCounts } from "../lib/toolStatusSummary";
   import type {
     AppSettings,
     ExtractionFlags,
@@ -77,7 +79,6 @@
   let activeJobPathsById = new Map<string, string>();
   let activeBatchPaths: string[] = [];
   let completedJobs = $state(0);
-  let currentFilePercent = $state("");
   let currentFileKind = $state<
     "idle" | "scanning" | "paused" | "extracting" | "queue" | "addFiles" | "doneWithErrors" | "done" | "stopped" | "file"
   >("idle");
@@ -93,7 +94,7 @@
       case "extracting":
         return t("extractor.extracting");
       case "queue":
-        return t("converter.inQueueCount", { count: nodes.length });
+        return t("statusCard.inQueue", { count: nodes.length });
       case "addFiles":
         return t("extractor.addFilesPrompt");
       case "doneWithErrors":
@@ -109,7 +110,6 @@
   let progressPercent = $state(0);
   let statusText = $state("");
   let results = $state<ExtractionResult[]>([]);
-  let copiedErrors = $state(false);
   let scanCancelled = false;
 
   let PLAN_META = $derived([
@@ -179,10 +179,6 @@
     ),
   );
 
-  let selectedFilesCount = $derived(
-    nodes.filter((file) => file.Children.some((ch) => ch.IsVisible && ch.CheckState === true)).length,
-  );
-
   let totalQueueBytes = $derived(
     queueEntries.reduce((sum, item) => sum + (item.sizeBytes || 0), 0),
   );
@@ -217,11 +213,6 @@
     }).filter((entry) => entry.visible > 0);
   });
 
-  let selectedStreamsSummary = $derived(
-    planCategories.filter(item => item.selected > 0)
-      .map(item => `${item.label} × ${item.selected} → ${item.targetLabel}`).join(" · "),
-  );
-
   let openableBottomFolder = $derived.by(() => {
     if (saveAlongsideOriginal) {
       const first = nodes[0]?.FilePath;
@@ -230,11 +221,18 @@
     return outputDirectory.trim();
   });
 
+  let queueCounts = $derived(
+    computeQueueStatusCounts(
+      nodes.map((n) => n.FilePath),
+      fileStatuses,
+      (p) => normalizePathKey(p, osFamily),
+    ),
+  );
+
   let failedMessages = $derived(
     results.filter((r) => !r.IsSuccess).map((r) => r.ErrorMessage || t("extractor.extractError")),
   );
 
-  let successCount = $derived(results.filter((r) => r.IsSuccess).length);
   let errorCount = $derived(results.filter((r) => !r.IsSuccess).length);
 
   let summaryStatus = $derived.by(() => {
@@ -318,7 +316,8 @@
     void api
       .saveSettings(toSave)
       .then(([saved]) => onSettingsChanged(saved))
-      .catch(() => {
+      .catch((err) => {
+        console.warn("Failed to flush pending extractor settings:", err);
         lastSavedSig = "";
       });
   }
@@ -345,7 +344,6 @@
       );
       progressPercent = pct;
       completedJobs = Math.min(total, report.CompletedJobs);
-      currentFilePercent = `${jobPct}%`;
       if (isPaused) {
         currentFileKind = "paused";
         currentFileName = "";
@@ -423,13 +421,16 @@
       clearTimeout(autoSaveTimer);
       autoSaveTimer = null;
     }
+    pendingSettingsToSave = null;
     const updated = buildExtractorSettings();
     lastSavedSig = JSON.stringify(updated);
     try {
       const [saved] = await api.saveSettings(updated);
       onSettingsChanged(saved);
-    } catch {
-      // Do not block UI if flag persistence fails
+    } catch (err) {
+      console.warn("Failed to persist extractor settings:", err);
+      lastSavedSig = "";
+      statusText = t("converter.saveSettingsError", { error: String(err) });
     }
   }
 
@@ -688,7 +689,6 @@
     results = [];
     completedJobs = 0;
     progressPercent = 0;
-    currentFilePercent = "";
     currentFileKind = "addFiles";
     currentFileName = "";
     statusText = "";
@@ -724,7 +724,10 @@
   }
 
   async function runExtraction(targetNodes: ExtractorTreeNode[]) {
-    const hasOutDir = saveAlongsideOriginal || Boolean(outputDirectory.trim());
+    const targetOutputDirectory = outputDirectory.trim();
+    const targetFlags = currentFlags();
+    const targetAlongside = saveAlongsideOriginal;
+    const hasOutDir = targetAlongside || Boolean(targetOutputDirectory);
     const activeNodes = targetNodes.filter((file) =>
       file.Children.some((ch) => ch.IsVisible && ch.CheckState === true),
     );
@@ -736,7 +739,6 @@
     activeJobCount = activeNodes.length;
     completedJobs = 0;
     progressPercent = 0;
-    currentFilePercent = "0%";
     currentFileKind = "file";
     currentFileName = fileNameFromPath(activeNodes[0].FilePath);
     results = [];
@@ -755,14 +757,13 @@
     try {
       const list = await api.startExtraction(
         activeNodes,
-        outputDirectory.trim(),
-        currentFlags(),
-        saveAlongsideOriginal,
+        targetOutputDirectory,
+        targetFlags,
+        targetAlongside,
       );
       results = list;
       completedJobs = list.length;
       progressPercent = 100;
-      currentFilePercent = "";
       const errCount = list.filter((r) => !r.IsSuccess).length;
       currentFileKind = errCount > 0 ? "doneWithErrors" : "done";
       currentFileName = "";
@@ -787,21 +788,9 @@
       statusText = t("extractor.stoppedError", { error: String(err) });
       currentFileKind = "stopped";
       currentFileName = "";
-      currentFilePercent = "";
     } finally {
       isExtracting = false;
       isPaused = false;
-    }
-  }
-
-  async function copyErrors() {
-    if (failedMessages.length === 0) return;
-    try {
-      await navigator.clipboard.writeText(failedMessages.join("\n"));
-      copiedErrors = true;
-      setTimeout(() => (copiedErrors = false), 1500);
-    } catch {
-      // Clipboard may be unavailable.
     }
   }
 
@@ -1132,94 +1121,25 @@
       {/if}
     </div>
 
-    <div class="summary-card panel" class:has-errors={failedMessages.length > 0}>
-      <div class="sum-top">
-        <div class="sum-title-group">
-          <span class="sum-badge sum-badge-{summaryStatus.kind}">{summaryStatus.label}</span>
-          <span class="sum-file" title={currentFileTitle}>
-            {#if isExtracting || isScanning}
-              {currentFileTitle}
-            {:else if nodes.length > 0}
-              {selectedTrackCount > 0
-                ? t("extractor.toExtract", { count: selectedTrackCount })
-                : t("extractor.selectTracks")}
-            {:else}
-              {t("extractor.addFilesPrompt")}
-            {/if}
-          </span>
-        </div>
-        <span class="sum-pct tabular">
-          {#if isExtracting && currentFilePercent}
-            {currentFilePercent}
-          {:else if isExtracting || results.length > 0}
-            {completedJobs}/{activeJobCount}
-          {:else if nodes.length > 0}
-            {packToContainers ? t("extractor.modePackedShort") : t("extractor.modeRawShort")}
-          {/if}
-        </span>
-      </div>
-
-      <div class="sum-context">
-        <div class="sum-context-row">
-          <span class="sum-k">{t("toolInfo.selectedStreams")}</span>
-          <span class="sum-context-value">{selectedStreamsSummary || t("extractor.selectTracks")}</span>
-        </div>
-        <div class="sum-context-row">
-          <span class="sum-k">{t("toolInfo.processingMode")}</span>
-          <span class="sum-context-value">{t("toolInfo.streamCopy")} · {packToContainers ? t("extractor.modePackedShort") : t("extractor.modeRawShort")}</span>
-        </div>
-      </div>
-
-      <div class="sum-metrics">
-        <div class="sum-metric">
-          <span class="sum-k">{t("common.files")}</span>
-          <strong class="sum-v tabular">
-            {isExtracting || results.length > 0
-              ? `${completedJobs} / ${activeJobCount}`
-              : `${selectedFilesCount} / ${nodes.length}`}
-          </strong>
-        </div>
-        <div class="sum-metric">
-          <span class="sum-k">{t("extractor.tracksLabel")}</span>
-          <strong class="sum-v tabular">{selectedTrackCount} / {totalTrackCount}</strong>
-        </div>
-        <div class="sum-metric">
-          <span class="sum-k">{t("common.size")}</span>
-          <strong class="sum-v tabular">{formattedTotalSize}</strong>
-        </div>
-        <div class="sum-metric">
-          <span class="sum-k">{t("common.result")}</span>
-          <strong class="sum-v sum-result tabular">
-            <span class="ok">{successCount}</span>
-            <span class="sep">/</span>
-            <span class:bad={errorCount > 0 || failedMessages.length > 0}>{errorCount}</span>
-          </strong>
-        </div>
-      </div>
-
-      {#if failedMessages.length > 0}
-        <div class="sum-errors">
-          <div class="sum-err-head">
-            <span>{t("converter.errorsCount", { count: failedMessages.length })}</span>
-            <div class="sum-err-actions">
-              <button type="button" class="sum-err-btn" onclick={copyErrors}>
-                <SvgIcon name="Copy" size={11} />
-                <span>{copiedErrors ? t("common.copied") : t("common.copy")}</span>
-              </button>
-              <button type="button" class="sum-err-btn" onclick={() => (leftPane = "logs")}>
-                <SvgIcon name="Logs" size={11} />
-                <span>{t("common.logs")}</span>
-              </button>
-            </div>
-          </div>
-          <div class="sum-err-list scroll-area">
-            {#each failedMessages as msg, i (`${i}-${msg.slice(0, 20)}`)}
-              <div class="sum-err-row">{msg}</div>
-            {/each}
-          </div>
-        </div>
-      {/if}
-    </div>
+    <ToolStatusCard
+      statusKind={summaryStatus.kind}
+      statusLabel={summaryStatus.label}
+      caption={isExtracting || isScanning || results.length > 0
+        ? currentFileTitle
+        : nodes.length > 0
+          ? selectedTrackCount > 0
+            ? t("extractor.toExtract", { count: selectedTrackCount })
+            : t("extractor.selectTracks")
+          : t("extractor.addFilesPrompt")}
+      {progressPercent}
+      isRunning={isExtracting}
+      counts={queueCounts}
+      sizeText={formattedTotalSize}
+      extraLabel={t("extractor.tracksLabel")}
+      extraValue={`${selectedTrackCount} / ${totalTrackCount}`}
+      errorMessages={failedMessages}
+      onOpenLogs={() => (leftPane = "logs")}
+    />
   </aside>
 </div>
 
@@ -1438,206 +1358,6 @@
   .plan-clear:hover:not(:disabled) {
     background: var(--danger-soft);
     color: var(--danger-ink);
-  }
-
-  .summary-card {
-    margin-top: auto;
-    flex-shrink: 0;
-    padding: 12px 16px;
-    min-height: var(--bottom-card-height);
-    display: flex;
-    flex-direction: column;
-    justify-content: space-between;
-    gap: 8px;
-    transition: border-color 220ms var(--ease-standard);
-  }
-
-  .summary-card.has-errors {
-    border-color: var(--danger-border);
-  }
-
-  .sum-top {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 8px;
-  }
-
-  .sum-title-group {
-    display: flex;
-    align-items: center;
-    gap: 7px;
-    min-width: 0;
-    flex: 1;
-  }
-
-  .sum-badge {
-    padding: 2px 7px;
-    border-radius: var(--radius-pill);
-    font-size: 12px;
-    font-weight: 600;
-    letter-spacing: 0.01em;
-    flex-shrink: 0;
-    background: var(--surface-input);
-    color: var(--text-secondary);
-  }
-
-  .sum-badge-running {
-    background: var(--accent-soft);
-    color: var(--accent-ink);
-  }
-
-  .sum-badge-paused {
-    background: color-mix(in srgb, #f59e0b 18%, transparent);
-    color: #f59e0b;
-  }
-
-  .sum-badge-success {
-    background: color-mix(in srgb, var(--success) 16%, transparent);
-    color: var(--success);
-  }
-
-  .sum-badge-error {
-    background: var(--danger-soft);
-    color: var(--danger-ink);
-  }
-
-  .sum-file {
-    font-size: 12px;
-    font-weight: 500;
-    color: var(--text-secondary);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
-  .sum-pct {
-    font-size: 12.5px;
-    font-weight: 700;
-    color: var(--accent-ink);
-    flex-shrink: 0;
-  }
-
-  .sum-context,
-  .sum-context-row {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    min-width: 0;
-  }
-
-  .sum-context-value {
-    font-size: 12px;
-    line-height: 1.4;
-    color: var(--text-secondary);
-    overflow-wrap: anywhere;
-    user-select: text;
-  }
-
-  .sum-metrics {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 6px 12px;
-  }
-
-  .sum-metric {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 6px;
-    padding: 3px 6px;
-    border-radius: var(--radius-xs);
-    background: color-mix(in srgb, var(--surface-input) 62%, transparent);
-    min-width: 0;
-  }
-
-  .sum-k {
-    font-size: 12px;
-    color: var(--text-muted);
-    white-space: nowrap;
-  }
-
-  .sum-v {
-    font-size: 12px;
-    font-weight: 600;
-    color: var(--text-primary);
-    white-space: nowrap;
-  }
-
-  .sum-result {
-    display: inline-flex;
-    align-items: center;
-    gap: 3px;
-  }
-
-  .sum-result .ok {
-    color: var(--success);
-  }
-
-  .sum-result .sep {
-    color: var(--text-muted);
-    font-weight: 400;
-  }
-
-  .sum-result .bad {
-    color: var(--danger-ink);
-  }
-
-  .sum-errors {
-    margin-top: 2px;
-    padding: 7px 9px;
-    border-radius: var(--radius-sm);
-    background: var(--danger-soft);
-    border: 1px solid var(--danger-border);
-    color: var(--danger-ink);
-    display: flex;
-    flex-direction: column;
-    gap: 5px;
-  }
-
-  .sum-err-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    font-size: 12px;
-    font-weight: 600;
-  }
-
-  .sum-err-actions {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-  }
-
-  .sum-err-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    padding: 2px 6px;
-    border-radius: var(--radius-xs);
-    font-size: 12px;
-    font-weight: 500;
-    color: var(--danger-ink);
-    border: none;
-  }
-
-  .sum-err-btn:hover {
-    background: color-mix(in srgb, var(--danger) 20%, transparent);
-  }
-
-  .sum-err-list {
-    max-height: 76px;
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-    font-size: 12px;
-    user-select: text;
-  }
-
-  .sum-err-row {
-    line-height: 1.35;
-    word-break: break-word;
   }
 
   @media (max-width: 900px) {

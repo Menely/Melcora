@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { open } from "@tauri-apps/plugin-dialog";
+import { shouldAcceptSettingsRevision } from "./settingsRevision";
 import type {
   AnalyzedDownloadPayload,
   AppSettings,
@@ -26,6 +27,7 @@ import type {
   PhotoMasterProgress,
   ProbedExtractorFile,
   ScannedFileEntry,
+  SettingsChangedPayload,
   StatisticsData,
   VideoFormat,
   ToolPackagesCatalog,
@@ -72,6 +74,7 @@ function cloneSettings(settings: AppSettings): AppSettings {
 }
 
 let settingsBaseline: AppSettings | undefined;
+let settingsRevision = -1;
 let settingsSaveTail: Promise<unknown> = Promise.resolve();
 const activeOperations = new Map<string, Set<string>>();
 let activeToolInstallId: string | null = null;
@@ -103,9 +106,16 @@ async function controlOperation(command: string, key: string): Promise<boolean> 
   return results.some(Boolean);
 }
 
-/** Sync local settings baseline after an update event from another window. */
-export function acceptSettingsSnapshot(settings: AppSettings): void {
+/** Sync local settings baseline after a snapshot update, ignoring stale revisions. */
+export function acceptSettingsSnapshot(settings: AppSettings, revision?: number): boolean {
+  if (settingsBaseline && !shouldAcceptSettingsRevision(settingsRevision, revision)) {
+    return false;
+  }
+  if (revision !== undefined) {
+    settingsRevision = revision;
+  }
   settingsBaseline = cloneSettings(settings);
+  return true;
 }
 
 export const api = {
@@ -126,22 +136,22 @@ export const api = {
     listen("melcora://tool-packages-changed", cb),
   getBootstrapState: async () => {
     const state = await invoke<BootstrapState>("get_bootstrap_state_cmd");
-    settingsBaseline = cloneSettings(state.settings);
+    acceptSettingsSnapshot(state.settings, state.settingsRevision);
     return state;
   },
   saveSettings: (settings: AppSettings) => {
     const baseSettings = settingsBaseline ? cloneSettings(settingsBaseline) : undefined;
     const draft = cloneSettings(settings);
-    const task = settingsSaveTail.then(async () => {
+    const task = settingsSaveTail.then(async (): Promise<[AppSettings, boolean]> => {
       const next = { ...settingsBaseline } as AppSettings;
       for (const key of Object.keys(draft) as (keyof AppSettings)[]) {
         if (!baseSettings || JSON.stringify(draft[key]) !== JSON.stringify(baseSettings[key])) {
           Object.assign(next, { [key]: draft[key] });
         }
       }
-      const result = await invoke<[AppSettings, boolean]>("save_settings_cmd", { settings: next, baseSettings: settingsBaseline });
-      acceptSettingsSnapshot(result[0]);
-      return result;
+      const result = await invoke<[AppSettings, boolean, number]>("save_settings_cmd", { settings: next, baseSettings: settingsBaseline });
+      const accepted = acceptSettingsSnapshot(result[0], result[2]);
+      return [accepted ? result[0] : cloneSettings(settingsBaseline ?? result[0]), result[1]];
     });
     settingsSaveTail = task.catch(() => {});
     return task;
@@ -260,7 +270,11 @@ export const events = {
   onPhotoMasterProgress: (cb: (progress: PhotoMasterProgress) => void): Promise<UnlistenFn> =>
     listen<PhotoMasterProgress>("melcora://photomaster-progress", (event) => cb(event.payload)),
   onSettingsChanged: (cb: (settings: AppSettings) => void): Promise<UnlistenFn> =>
-    listen<AppSettings>("melcora://settings-changed", (event) => cb(event.payload)),
+    listen<SettingsChangedPayload>("melcora://settings-changed", (event) => {
+      if (acceptSettingsSnapshot(event.payload.settings, event.payload.revision)) {
+        cb(event.payload.settings);
+      }
+    }),
   onLogEntry: (cb: (entry: LogEntry) => void): Promise<UnlistenFn> =>
     listen<LogEntry>("melcora://log-entry", (e) => cb(e.payload)),
   onFileDrop: (cb: (payload: NativeFileDropPayload) => void): Promise<UnlistenFn> =>

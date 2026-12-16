@@ -6,7 +6,7 @@
   import Sidebar from "./components/Sidebar.svelte";
   import TitleBar, { type OpenTab } from "./components/TitleBar.svelte";
   import ToolStubView from "./components/ToolStubView.svelte";
-  import { api, acceptSettingsSnapshot, currentWindowLabel, events, subscribeSafe } from "./lib/ipc";
+  import { api, currentWindowLabel, events, subscribeSafe } from "./lib/ipc";
   import { LANGUAGE_STORAGE_KEY, localizeToolTitle, setLocale, t } from "./lib/i18n/index.svelte";
   import {
     ACCENT_COLOR_STORAGE_KEY,
@@ -360,7 +360,6 @@
     });
 
     const unSettings = subscribeSafe(events.onSettingsChanged, (settings) => {
-      acceptSettingsSnapshot(settings);
       syncUpdatedSettings(settings);
       if (bootstrap) applyDomAppearance(settings, bootstrap.backdropActive);
     });

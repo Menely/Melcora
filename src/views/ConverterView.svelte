@@ -11,10 +11,12 @@
   import SvgIcon from "../components/SvgIcon.svelte";
   import ToolGuidePanel from "../components/ToolGuidePanel.svelte";
   import ToolLogsPanel from "../components/ToolLogsPanel.svelte";
+  import ToolStatusCard from "../components/ToolStatusCard.svelte";
   import { api, events, normalizePathKey, pickDirectoryDialog, pickFilesDialog, subscribeSafe } from "../lib/ipc";
   import { formatQueueMbLocalized, t } from "../lib/i18n/index.svelte";
   import { moveArrayItem } from "../lib/motion";
   import { slidingPill } from "../lib/slidingPill";
+  import { computeQueueStatusCounts } from "../lib/toolStatusSummary";
   import type {
     AppSettings,
     ConversionOptions,
@@ -135,13 +137,11 @@
         return currentFileName || t("common.processing");
     }
   });
-  let currentFilePercent = $state("");
   let statusText = $state("");
   let etaText = $state("--");
   let scanError = $state("");
   let results = $state<ConversionResult[]>([]);
   let fileStatuses = $state<Record<string, FileQueueStatus>>({});
-  let copiedErrors = $state(false);
   let activeJobProgress = new Map<string, number>();
   let startedAtMs = 0;
   let pauseStartedAtMs = 0;
@@ -342,7 +342,6 @@
         currentFileKind = "processing";
         currentFileName = "";
       }
-      currentFilePercent = `${Math.round(nextJobPct)}%`;
       const filePart = report.FileName ? ` (${report.FileName})` : "";
       statusText = t("converter.jobProgress", {
         done: report.CompletedJobs,
@@ -382,20 +381,6 @@
   });
 
   let presentCategories = $derived(new Set(files.map((f) => f.category)));
-  let summaryFormatLabel = $derived.by(() => {
-    const active =
-      activeCategory === 0
-        ? (VIDEO_LABELS[videoFormatIndex] ?? "MKV")
-        : activeCategory === 1
-          ? (AUDIO_LABELS[audioFormatIndex] ?? "AAC")
-          : activeCategory === 2
-            ? (DOC_LABELS[documentFormatIndex] ?? "PDF")
-            : activeCategory === 3
-              ? (PHOTO_LABELS[photoFormatIndex] ?? "PNG")
-              : "—";
-    if (planOutputState.items.length === 0) return active;
-    return planOutputState.items.map((item) => item.targetFormat).join(" · ");
-  });
 
   function resolveEffectiveOutputDir(file: ScannedFileEntry): string {
     const fileKey = normalizePathKey(file.path, osFamily);
@@ -525,11 +510,6 @@
   });
 
   let queueSummary = $derived(planOutputState.items);
-  let summaryTargets = $derived(
-    queueSummary.length > 0
-      ? queueSummary.map(item => `${item.label} × ${item.count} → ${item.targetFormat}`).join(" · ")
-      : `${CATEGORIES[activeCategory]?.label ?? CATEGORIES[0].label} → ${summaryFormatLabel}`,
-  );
   let showPlanOutputPaths = $derived(planOutputState.showPaths);
 
   let canStartConversion = $derived(
@@ -544,17 +524,12 @@
   let totalBytes = $derived(files.reduce((sum, item) => sum + item.sizeBytes, 0));
   let formattedTotalSize = $derived(formatQueueMbLocalized(totalBytes));
 
-  let completedInQueue = $derived(
-    files.filter((f) => {
-      const st = fileStatuses[normalizePathKey(f.path, osFamily)]?.state;
-      return st === "success" || st === "error";
-    }).length,
-  );
-  let successCount = $derived(
-    files.filter((f) => fileStatuses[normalizePathKey(f.path, osFamily)]?.state === "success").length,
-  );
-  let errorCount = $derived(
-    files.filter((f) => fileStatuses[normalizePathKey(f.path, osFamily)]?.state === "error").length,
+  let queueCounts = $derived(
+    computeQueueStatusCounts(
+      files.map((f) => f.path),
+      fileStatuses,
+      (p) => normalizePathKey(p, osFamily),
+    ),
   );
   let failedMessages = $derived.by(() => {
     const msgs: string[] = [];
@@ -578,7 +553,7 @@
     if (isConverting && isPaused) return { label: t("common.pause"), kind: "paused" as const };
     if (isConverting) return { label: t("converter.inProgress"), kind: "running" as const };
     if (allErrors.length > 0) return { label: t("converter.withErrors"), kind: "error" as const };
-    if (results.length > 0 && errorCount === 0) return { label: t("common.ready"), kind: "success" as const };
+    if (results.length > 0 && queueCounts.failed === 0) return { label: t("common.ready"), kind: "success" as const };
     return { label: t("common.idle"), kind: "idle" as const };
   });
 
@@ -613,7 +588,7 @@
         const autoDir = parentDirectoryOf(files[0].path);
         if (autoDir) targetDirectory = autoDir;
       }
-      statusText = t("converter.inQueueCount", { count: files.length });
+      statusText = t("statusCard.inQueue", { count: files.length });
     } catch (err) {
       scanError = t("converter.scanError", { error: String(err) });
       statusText = scanError;
@@ -739,7 +714,6 @@
     progressPercent = 0;
     currentFileKind = "idle";
     currentFileName = "";
-    currentFilePercent = "";
     statusText = "";
     etaText = "--";
   }
@@ -813,7 +787,6 @@
     etaText = "--";
     currentFileKind = "preparing";
     currentFileName = "";
-    currentFilePercent = "0%";
     statusText = `0 / ${targetPaths.length}`;
     startedAtMs = Date.now();
 
@@ -913,7 +886,6 @@
       progressPercent = 100;
       currentFileKind = errCnt > 0 ? "doneWithErrors" : "done";
       currentFileName = "";
-      currentFilePercent = "100%";
       statusText =
         errCnt > 0
           ? t("converter.doneWithErrors", { total: list.length, errors: errCnt })
@@ -945,17 +917,6 @@
       isConverting = false;
       isPaused = false;
       pauseStartedAtMs = 0;
-    }
-  }
-
-  async function copyErrors() {
-    if (allErrors.length === 0) return;
-    try {
-      await navigator.clipboard.writeText(allErrors.join("\n"));
-      copiedErrors = true;
-      window.setTimeout(() => (copiedErrors = false), 1500);
-    } catch {
-      // Ignore clipboard access error
     }
   }
 
@@ -1245,82 +1206,22 @@
       {/if}
     </div>
 
-    <div class="summary-card panel" class:has-errors={allErrors.length > 0}>
-      <div class="sum-top">
-        <div class="sum-title-group">
-          <span class="sum-badge sum-badge-{summaryStatus.kind}">{summaryStatus.label}</span>
-          <span class="sum-file" title={currentFileTitle}>
-            {currentFileTitle === summaryStatus.label ? (files.length > 0 ? t("converter.inQueueCount", { count: files.length }) : t("converter.addFiles")) : currentFileTitle}
-          </span>
-        </div>
-        <span class="sum-pct tabular">
-          {#if currentFilePercent}
-            {currentFilePercent}
-          {:else if files.length > 0}
-            {completedInQueue}/{files.length}
-          {/if}
-        </span>
-      </div>
-
-      <div class="sum-context">
-        <span class="sum-k">{t("toolInfo.outputFormats")}</span>
-        <span class="sum-context-value">{summaryTargets}</span>
-      </div>
-
-      <div class="sum-metrics">
-        <div class="sum-metric">
-          <span class="sum-k">{t("common.files")}</span>
-          <strong class="sum-v tabular">{completedInQueue} / {files.length}</strong>
-        </div>
-        <div class="sum-metric">
-          <span class="sum-k">{t("common.size")}</span>
-          <strong class="sum-v tabular">{formattedTotalSize}</strong>
-        </div>
-        <div class="sum-metric" title={summaryFormatLabel}>
-          <span class="sum-k">
-            {isConverting
-              ? t("common.remaining")
-              : etaText !== "--"
-                ? t("common.time")
-                : t("converter.formatLabel")}
-          </span>
-          <strong class="sum-v tabular">
-            {isConverting || etaText !== "--" ? etaText : summaryFormatLabel}
-          </strong>
-        </div>
-        <div class="sum-metric">
-          <span class="sum-k">{t("common.result")}</span>
-          <strong class="sum-v sum-result tabular">
-            <span class="ok">{successCount}</span>
-            <span class="sep">/</span>
-            <span class:bad={errorCount > 0 || allErrors.length > 0}>{errorCount}</span>
-          </strong>
-        </div>
-      </div>
-
-      {#if allErrors.length > 0}
-        <div class="sum-errors">
-          <div class="sum-err-head">
-            <span>{t("converter.errorsCount", { count: allErrors.length })}</span>
-            <div class="sum-err-actions">
-              <button type="button" class="sum-err-btn" onclick={copyErrors}>
-                <SvgIcon name="Copy" size={11} />
-                <span>{copiedErrors ? t("common.copied") : t("common.copy")}</span>
-              </button>
-              <button type="button" class="sum-err-btn" onclick={() => selectLeftPane("logs")}>
-                <SvgIcon name="Logs" size={11} />
-                <span>{t("common.logs")}</span>
-              </button>
-            </div>
-          </div>
-          <div class="sum-err-list scroll-area">
-            {#each allErrors as msg, i (`${i}-${msg.slice(0, 20)}`)}
-              <div class="sum-err-row">{msg}</div>
-            {/each}
-          </div>
-        </div>
-      {/if}
-    </div>
+    <ToolStatusCard
+      statusKind={summaryStatus.kind}
+      statusLabel={summaryStatus.label}
+      caption={currentFileTitle === summaryStatus.label
+        ? files.length > 0
+          ? t("statusCard.inQueue", { count: files.length })
+          : t("converter.addFiles")
+        : currentFileTitle}
+      {progressPercent}
+      isRunning={isConverting}
+      counts={queueCounts}
+      sizeText={formattedTotalSize}
+      timeText={isConverting || etaText !== "--" ? etaText : ""}
+      errorMessages={allErrors}
+      onOpenLogs={() => selectLeftPane("logs")}
+    />
   </aside>
 </div>
 
@@ -1390,22 +1291,6 @@
     flex-shrink: 0;
   }
 
-  .summary-card {
-    margin-top: auto;
-    flex-shrink: 0;
-    padding: 12px 16px;
-    min-height: var(--bottom-card-height);
-    display: flex;
-    flex-direction: column;
-    justify-content: space-between;
-    gap: 8px;
-    transition: border-color 220ms var(--ease-standard);
-  }
-
-  .summary-card.has-errors {
-    border-color: var(--danger-border);
-  }
-
   .dir-line,
   .actions-line {
     display: flex;
@@ -1469,189 +1354,6 @@
     display: flex;
     flex-direction: column;
     gap: 12px;
-  }
-
-  .sum-top {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 8px;
-  }
-
-  .sum-title-group {
-    display: flex;
-    align-items: center;
-    gap: 7px;
-    min-width: 0;
-    flex: 1;
-  }
-
-  .sum-badge {
-    padding: 2px 7px;
-    border-radius: var(--radius-pill);
-    font-size: 12px;
-    font-weight: 600;
-    letter-spacing: 0.01em;
-    flex-shrink: 0;
-    background: var(--surface-input);
-    color: var(--text-secondary);
-  }
-
-  .sum-badge-running {
-    background: var(--accent-soft);
-    color: var(--accent-ink);
-  }
-
-  .sum-badge-paused {
-    background: color-mix(in srgb, #f59e0b 18%, transparent);
-    color: #f59e0b;
-  }
-
-  .sum-badge-success {
-    background: color-mix(in srgb, var(--success) 16%, transparent);
-    color: var(--success);
-  }
-
-  .sum-badge-error {
-    background: var(--danger-soft);
-    color: var(--danger-ink);
-  }
-
-  .sum-file {
-    font-size: 12px;
-    font-weight: 500;
-    color: var(--text-secondary);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
-  .sum-pct {
-    font-size: 12.5px;
-    font-weight: 700;
-    color: var(--accent-ink);
-    flex-shrink: 0;
-  }
-
-  .sum-context {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    min-width: 0;
-  }
-
-  .sum-context-value {
-    font-size: 12px;
-    line-height: 1.4;
-    color: var(--text-secondary);
-    overflow-wrap: anywhere;
-    user-select: text;
-  }
-
-  .sum-metrics {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 6px 12px;
-  }
-
-  .sum-metric {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 6px;
-    padding: 3px 6px;
-    border-radius: var(--radius-xs);
-    background: color-mix(in srgb, var(--surface-input) 62%, transparent);
-    min-width: 0;
-  }
-
-  .sum-k {
-    font-size: 12px;
-    color: var(--text-muted);
-    white-space: nowrap;
-  }
-
-  .sum-v {
-    font-size: 12px;
-    font-weight: 600;
-    color: var(--text-primary);
-    white-space: nowrap;
-  }
-
-  .sum-result {
-    display: inline-flex;
-    align-items: center;
-    gap: 3px;
-  }
-
-  .sum-result .ok {
-    color: var(--success);
-  }
-
-  .sum-result .sep {
-    color: var(--text-muted);
-    font-weight: 400;
-  }
-
-  .sum-result .bad {
-    color: var(--danger-ink);
-  }
-
-  .sum-errors {
-    margin-top: 2px;
-    padding: 7px 9px;
-    border-radius: var(--radius-sm);
-    background: var(--danger-soft);
-    border: 1px solid var(--danger-border);
-    color: var(--danger-ink);
-    display: flex;
-    flex-direction: column;
-    gap: 5px;
-  }
-
-  .sum-err-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    font-size: 12px;
-    font-weight: 600;
-  }
-
-  .sum-err-actions {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-  }
-
-  .sum-err-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    padding: 2px 6px;
-    border-radius: var(--radius-xs);
-    font-size: 12px;
-    font-weight: 500;
-    color: var(--danger-ink);
-    border: none;
-  }
-
-  .sum-err-btn:hover {
-    background: color-mix(in srgb, var(--danger) 20%, transparent);
-  }
-
-  .sum-err-list {
-    max-height: 76px;
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-    font-size: 12px;
-    user-select: text;
-  }
-
-  .sum-err-row {
-    line-height: 1.35;
-    word-break: break-word;
   }
 
   @media (max-width: 900px) {

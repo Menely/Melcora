@@ -6,6 +6,7 @@
   import SvgIcon from "../components/SvgIcon.svelte";
   import ToolGuidePanel from "../components/ToolGuidePanel.svelte";
   import ToolLogsPanel from "../components/ToolLogsPanel.svelte";
+  import ToolStatusCard from "../components/ToolStatusCard.svelte";
   import PhotoMasterSettings from "../components/photoMaster/PhotoMasterSettings.svelte";
   import { api, events, normalizePathKey, pickDirectoryDialog, pickFilesDialog } from "../lib/ipc";
   import { formatBytesLocalized, t } from "../lib/i18n/index.svelte";
@@ -17,11 +18,10 @@
     estimateRemainingSeconds,
     formatDurationClock,
     formatPhotoMasterBadge,
-    resolvePhotoMasterExtension,
-    formatTargetSizeCompact,
     mergeImageQueue,
     photoMasterProgressBelongsToRun,
   } from "../lib/photoMaster";
+  import { computeQueueStatusCounts } from "../lib/toolStatusSummary";
   import { mergeSettingsDraft } from "../lib/settingsDraft";
   import { slidingPill } from "../lib/slidingPill";
   import type {
@@ -77,8 +77,6 @@
   let completed = $state(0);
   let total = $state(0);
   let etaText = $state("--");
-  let copiedErrors = $state(false);
-  let copyTimer: ReturnType<typeof setTimeout> | null = null;
   let cancelRequested = false;
   let disposed = false;
   let scanTail: Promise<void> = Promise.resolve();
@@ -131,8 +129,12 @@
   );
 
   let totalBytes = $derived(files.reduce((sum, f) => sum + (f.sizeBytes || 0), 0));
-  let successCount = $derived(
-    Object.values(statuses).filter((s) => s.state === "success").length,
+  let queueCounts = $derived(
+    computeQueueStatusCounts(
+      files.map((file) => file.path),
+      statuses,
+      key,
+    ),
   );
   let errorMessages = $derived.by(() => {
     const list: string[] = [];
@@ -144,9 +146,6 @@
     }
     return list;
   });
-  let errorCount = $derived(
-    Object.values(statuses).filter((s) => s.state === "error").length,
-  );
 
   let badgeLabels = $derived({
     crop: t("photoMaster.cropShort"),
@@ -156,45 +155,15 @@
     customMark: "★",
   });
 
-  // Summarize the real per-file pipeline, including overrides in either scope.
-  let photoInfo = $derived.by(() => {
-    const targets = effectiveScope === "selected"
-      ? files.filter((file) => selected.includes(file.path)) : files;
-    const pipelines = targets.length > 0
-      ? targets.map((file) => ({ options: fileOverrides[key(file.path)] ?? options, name: file.name }))
-      : [{ options: activeOptions, name: "" }];
-    const summarize = (label: string, value: (opts: PhotoMasterOptions, name: string) => string) => {
-      const variants = [...new Set(pipelines.map((pipeline) => value(pipeline.options, pipeline.name)))];
-      return { label, value: variants.length === 1 ? variants[0] : t("toolInfo.mixed"), title: variants.join("; ") };
-    };
-    return [
-      summarize(t("photoMaster.format"), (opts, name) => opts.format === "original" && !name
-        ? t("photoMaster.formatOriginal") : resolvePhotoMasterExtension(opts.format, name)),
-      summarize(t("photoMaster.resizeMode"), (opts) => {
-        if (opts.resizeMode === "none") return t("photoMaster.resizeNone");
-        if (opts.resizeMode === "percent") return `${opts.scalePercent}%`;
-        if (opts.resizeMode === "width") return `${t("photoMaster.resizeWidth")} · ${opts.width} px`;
-        if (opts.resizeMode === "height") return `${t("photoMaster.resizeHeight")} · ${opts.height} px`;
-        return `${opts.width}×${opts.height} · ${t(opts.resizeMode === "cover"
-          ? "photoMaster.resizeCover" : "photoMaster.resizeFit")}`;
-      }),
-      summarize(t("photoMaster.compressionMode"), (opts, name) => {
-        if (opts.compressionMode === "none") return t("photoMaster.compNone");
-        if (opts.compressionMode === "targetSize") return `≤${formatTargetSizeCompact(opts.targetSizeKb,
-          t("photoMaster.kbShort"), t("photoMaster.mbShort"))}`;
-        if (!name && opts.format === "original") return `${opts.quality}% · PNG ${opts.pngCompression} / 9`;
-        return resolvePhotoMasterExtension(opts.format, name) === "PNG"
-          ? `PNG · ${opts.pngCompression} / 9` : `${opts.quality}%`;
-      }),
-      summarize(t("toolInfo.effects"), (opts) => [
-        opts.cropBlackBars ? t("photoMaster.cropShort") : "",
-        opts.stripMetadata ? t("photoMaster.stripMetadata") : "",
-        opts.preserveIcc ? t("photoMaster.preserveIcc") : "",
-      ].filter(Boolean).join(" · ") || t("common.none")),
-    ];
-  });
-
-  let pipelineSummaryBadge = $derived(photoInfo.slice(0, 3).map((item) => item.value).join(" · "));
+  let statusCaption = $derived(
+    running && currentFile
+      ? currentFile
+      : message
+        ? message
+        : files.length > 0
+          ? t("statusCard.inQueue", { count: files.length })
+          : t("photoMaster.addFiles"),
+  );
 
   let fileBadges = $derived.by(() => {
     const map: Record<string, string> = {};
@@ -228,14 +197,14 @@
   });
 
   let summaryStatus = $derived.by(() => {
-    if (running && paused) return { kind: "paused", label: t("transcoder.statusPaused") };
-    if (running) return { kind: "running", label: t("transcoder.statusRunning") };
-    if (errorMessages.length > 0) return { kind: "error", label: t("transcoder.statusError") };
+    if (running && paused) return { kind: "paused" as const, label: t("transcoder.statusPaused") };
+    if (running) return { kind: "running" as const, label: t("transcoder.statusRunning") };
+    if (errorMessages.length > 0) return { kind: "error" as const, label: t("transcoder.statusError") };
     if (completed > 0 && total > 0 && completed >= total) {
-      return { kind: "success", label: t("transcoder.statusDone") };
+      return { kind: "success" as const, label: t("transcoder.statusDone") };
     }
-    if (files.length > 0) return { kind: "ready", label: t("transcoder.statusReady") };
-    return { kind: "idle", label: t("transcoder.statusIdle") };
+    if (files.length > 0) return { kind: "ready" as const, label: t("transcoder.statusReady") };
+    return { kind: "idle" as const, label: t("transcoder.statusIdle") };
   });
 
   function updateActiveOptions(partial: Partial<PhotoMasterOptions>) {
@@ -438,10 +407,6 @@
       });
     return () => {
       disposed = true;
-      if (copyTimer !== null) {
-        clearTimeout(copyTimer);
-        copyTimer = null;
-      }
       if (typeof window !== "undefined") {
         window.removeEventListener("beforeunload", flushPendingSettings);
       }
@@ -749,22 +714,6 @@
     }
   }
 
-  async function copyErrors() {
-    if (errorMessages.length === 0) return;
-    try {
-      await navigator.clipboard.writeText(errorMessages.join("\n"));
-      if (disposed) return;
-      copiedErrors = true;
-      if (copyTimer !== null) clearTimeout(copyTimer);
-      copyTimer = setTimeout(() => {
-        copyTimer = null;
-        if (!disposed) copiedErrors = false;
-      }, 1500);
-    } catch {
-      // Clipboard may be unavailable.
-    }
-  }
-
   function handleKey(event: KeyboardEvent) {
     if (
       !isActive ||
@@ -1058,108 +1007,22 @@
       />
     </div>
 
-    <div class="summary-card panel" class:has-errors={errorMessages.length > 0}>
-      <div class="sum-top">
-        <div class="sum-title-group">
-          <span class="sum-badge sum-badge-{summaryStatus.kind}">{summaryStatus.label}</span>
-          <span class="sum-file" title={currentFile || message || pipelineSummaryBadge}>
-            {#if running && currentFile}
-              {currentFile}
-            {:else if message}
-              {message}
-            {:else if files.length > 0}
-              {pipelineSummaryBadge}
-            {:else}
-              {t("photoMaster.addFiles")}
-            {/if}
-          </span>
-        </div>
-        <span class="sum-pct tabular">
-          {#if running}
-            {Math.round(progress)}%
-          {:else if total > 0}
-            {completed}/{total}
-          {/if}
-        </span>
-      </div>
-
-      <div class="sum-metrics">
-        <div class="sum-metric">
-          <span class="sum-k">{t("common.files")}</span>
-          <strong class="sum-v tabular">
-            {running || total > 0 ? `${completed} / ${total}` : `0 / ${files.length}`}
-          </strong>
-        </div>
-        <div class="sum-metric">
-          <span class="sum-k">{t("common.size")}</span>
-          <strong class="sum-v tabular">{formatBytesLocalized(totalBytes)}</strong>
-        </div>
-        <div
-          class="sum-metric"
-          title={running ? t("common.remaining") : etaText !== "--" ? t("common.time") : pipelineSummaryBadge}
-        >
-          <span class="sum-k">
-            {running
-              ? t("common.remaining")
-              : etaText !== "--"
-                ? t("common.time")
-                : t("photoMaster.pipelineLabel")}
-          </span>
-          <strong class="sum-v tabular">
-            {running || etaText !== "--" ? etaText : pipelineSummaryBadge}
-          </strong>
-        </div>
-        <div class="sum-metric">
-          <span class="sum-k">{t("common.result")}</span>
-          <strong class="sum-v sum-result tabular">
-            <span class="ok">{successCount}</span>
-            <span class="sep">/</span>
-            <span class:bad={errorCount > 0 || errorMessages.length > 0}>{errorCount}</span>
-          </strong>
-        </div>
-      </div>
-
-      <div class="tool-info-scope">{effectiveScope === "selected"
-        ? t("photoMaster.scopeSelected", { count: selected.length }) : t("toolInfo.queueSettings")}</div>
-      <dl class="tool-info">
-        {#each photoInfo as item (item.label)}
-          <div><dt>{item.label}</dt><dd title={item.title}>{item.value}</dd></div>
-        {/each}
-      </dl>
-
-      {#if errorMessages.length > 0}
-        <div class="sum-errors">
-          <div class="sum-err-head">
-            <span>{t("photoMaster.errorsCount", { count: errorMessages.length })}</span>
-            <div class="sum-err-actions">
-              <button type="button" class="sum-err-btn" onclick={copyErrors}>
-                <SvgIcon name="Copy" size={11} />
-                <span>{copiedErrors ? t("common.copied") : t("common.copy")}</span>
-              </button>
-              <button type="button" class="sum-err-btn" onclick={() => (pane = "logs")}>
-                <SvgIcon name="Logs" size={11} />
-                <span>{t("common.logs")}</span>
-              </button>
-            </div>
-          </div>
-          <div class="sum-err-list scroll-area">
-            {#each errorMessages as msg, i (`${i}-${msg.slice(0, 20)}`)}
-              <div class="sum-err-row">{msg}</div>
-            {/each}
-          </div>
-        </div>
-      {/if}
-    </div>
+    <ToolStatusCard
+      statusKind={summaryStatus.kind}
+      statusLabel={summaryStatus.label}
+      caption={statusCaption}
+      progressPercent={progress}
+      isRunning={running}
+      counts={queueCounts}
+      sizeText={formatBytesLocalized(totalBytes)}
+      timeText={running || etaText !== "--" ? etaText : ""}
+      {errorMessages}
+      onOpenLogs={() => (pane = "logs")}
+    />
   </aside>
 </div>
 
 <style>
-  .tool-info { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 12px; margin: 0; }
-  .tool-info > div { min-width: 0; }
-  .tool-info dt { color: var(--text-muted); font-size: 12px; }
-  .tool-info dd { margin: 2px 0 0; color: var(--text-primary); font-size: 12px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .tool-info-scope { color: var(--text-muted); font-size: 12px; }
-
   .scope-bar {
     display: flex;
     align-items: center;
