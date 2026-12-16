@@ -349,6 +349,53 @@ def build_video_libraries(work: Path, prefix: Path) -> list[Path]:
     return archives
 
 
+def build_mediainfo_library(source: Path, zenroot: Path, work: Path, prefix: Path) -> None:
+    """Build static ZenLib and shared MediaInfoLib via CMake without autotools."""
+    parallel = str(os.cpu_count() or 2)
+    zen_build = work / 'zenlib-build'
+    media_build = work / 'mediainfo-build'
+    builds = [
+        (
+            zenroot / 'Project/CMake',
+            zen_build,
+            [
+                '-DCMAKE_POLICY_VERSION_MINIMUM=3.5',
+                '-DCMAKE_INSTALL_LIBDIR=lib',
+                '-DBUILD_SHARED_LIBS=OFF',
+                '-DENABLE_UNICODE=ON',
+            ],
+        ),
+        (
+            source / 'Project/CMake',
+            media_build,
+            [
+                '-DCMAKE_POLICY_VERSION_MINIMUM=3.5',
+                '-DCMAKE_PREFIX_PATH=' + str(prefix),
+                '-DBUILD_SHARED_LIBS=ON',
+                '-DBUILD_ZENLIB=OFF',
+                '-DBUILD_ZLIB=OFF',
+                '-DCMAKE_DISABLE_FIND_PACKAGE_CURL=ON',
+                '-DCMAKE_DISABLE_FIND_PACKAGE_TinyXML=ON',
+            ],
+        ),
+    ]
+    for project_dir, build_dir, options in builds:
+        subprocess.run(
+            [
+                'cmake',
+                '-S', str(project_dir),
+                '-B', str(build_dir),
+                '-DCMAKE_BUILD_TYPE=Release',
+                '-DCMAKE_POSITION_INDEPENDENT_CODE=ON',
+                '-DCMAKE_INSTALL_PREFIX=' + str(prefix),
+                *options,
+            ],
+            check=True,
+        )
+        subprocess.run(['cmake', '--build', str(build_dir), '--parallel', parallel], check=True)
+        subprocess.run(['cmake', '--install', str(build_dir)], check=True)
+
+
 def ensure_seven_zip(work: Path) -> Path:
     """Download and extract standalone 7z.exe locally for unpacking Windows installers."""
     seven = work / '7zip-bootstrap/full/7z.exe'
@@ -750,20 +797,7 @@ def build(args):
                             unpack(zenarchive, zen)
                             zenroot = next(zen.iterdir())
                             prefix = work / 'media-native'
-                            build_targets = [
-                                (zenroot, ['--enable-shared=no', '--enable-static=yes', '--with-pic']),
-                                (source, ['--enable-shared=yes', '--enable-static=no', '--with-libcurl=no', '--with-libmms=no']),
-                            ]
-                            for root, flags in build_targets:
-                                project = root / 'Project/GNU/Library'
-                                subprocess.run(['sh', 'autogen.sh'], cwd=project, check=True)
-                                env = os.environ.copy()
-                                env['PKG_CONFIG_PATH'] = str(prefix / 'lib/pkgconfig')
-                                env['CXXFLAGS'] = '-fPIC'
-                                env['LDFLAGS'] = '-L' + str(prefix / 'lib')
-                                subprocess.run(['sh', 'configure', '--prefix=' + str(prefix), *flags], cwd=project, env=env, check=True)
-                                subprocess.run(['make', '-j' + str(os.cpu_count() or 2)], cwd=project, check=True)
-                                subprocess.run(['make', 'install'], cwd=project, check=True)
+                            build_mediainfo_library(source, zenroot, work, prefix)
                             legal = prefix / 'legal'
                             legal.mkdir()
                             for label, upstream in [('MediaInfoLib', source), ('ZenLib', zenroot)]:

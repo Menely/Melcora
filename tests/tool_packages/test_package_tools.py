@@ -232,6 +232,47 @@ class Discovery(unittest.TestCase):
         self.assertNotIn('onnxruntime==1.23.2', m.rembg_install_packages('linux-x64', '2.0.93'))
         self.assertNotIn('onnxruntime==1.23.2', m.rembg_install_packages('windows-x64', '2.0.93'))
 
+    def test_build_mediainfo_library_uses_cmake_without_autotools(self):
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parents[2] / 'temp') as tmp:
+            root = Path(tmp)
+            source = root / 'MediaInfoLib-26.10'
+            zenroot = root / 'ZenLib-0.4.41'
+            prefix = root / 'media-native'
+            calls = []
+
+            def fake_run(cmd, check=False, **kwargs):
+                calls.append((cmd, check))
+
+            with patch.object(m.subprocess, 'run', side_effect=fake_run):
+                m.build_mediainfo_library(source, zenroot, root, prefix)
+
+        self.assertEqual(len(calls), 6)
+        self.assertTrue(all(check for _, check in calls))
+        commands = [cmd for cmd, _ in calls]
+        self.assertTrue(all(cmd[0] == 'cmake' for cmd in commands))
+        self.assertFalse(any('autogen.sh' in arg for cmd in commands for arg in cmd))
+
+        zen_cfg, zen_build, zen_install, media_cfg, media_build, media_install = commands
+        self.assertEqual(zen_cfg[1:3], ['-S', str(zenroot / 'Project/CMake')])
+        self.assertIn('-DCMAKE_POLICY_VERSION_MINIMUM=3.5', zen_cfg)
+        self.assertIn('-DCMAKE_INSTALL_LIBDIR=lib', zen_cfg)
+        self.assertIn('-DBUILD_SHARED_LIBS=OFF', zen_cfg)
+        self.assertIn('-DENABLE_UNICODE=ON', zen_cfg)
+        self.assertIn('-DCMAKE_POSITION_INDEPENDENT_CODE=ON', zen_cfg)
+        self.assertEqual(zen_build[:2], ['cmake', '--build'])
+        self.assertEqual(zen_install, ['cmake', '--install', str(root / 'zenlib-build')])
+
+        self.assertEqual(media_cfg[1:3], ['-S', str(source / 'Project/CMake')])
+        self.assertIn('-DCMAKE_POLICY_VERSION_MINIMUM=3.5', media_cfg)
+        self.assertIn('-DCMAKE_PREFIX_PATH=' + str(prefix), media_cfg)
+        self.assertIn('-DBUILD_SHARED_LIBS=ON', media_cfg)
+        self.assertIn('-DBUILD_ZENLIB=OFF', media_cfg)
+        self.assertIn('-DBUILD_ZLIB=OFF', media_cfg)
+        self.assertIn('-DCMAKE_DISABLE_FIND_PACKAGE_CURL=ON', media_cfg)
+        self.assertIn('-DCMAKE_DISABLE_FIND_PACKAGE_TinyXML=ON', media_cfg)
+        self.assertEqual(media_build[:2], ['cmake', '--build'])
+        self.assertEqual(media_install, ['cmake', '--install', str(root / 'mediainfo-build')])
+
 
 if __name__ == '__main__':
     unittest.main()
