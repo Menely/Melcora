@@ -35,6 +35,8 @@ pub enum StatsOperationKind {
     Download,
     /// Batch image processing in the Photo Master module.
     PhotoMaster,
+    /// AI background removal in the Background Remover module.
+    BackgroundRemover,
 }
 
 /// Aggregated application activity for a single calendar day.
@@ -79,6 +81,8 @@ pub struct StatisticsData {
     pub total_downloads: i32,
     /// Number of images successfully processed by Photo Master.
     pub total_photo_masters: i32,
+    /// Number of images successfully processed by Background Remover.
+    pub total_bg_removals: i32,
     /// Total number of succeeded jobs.
     pub total_success_jobs: i32,
     /// Total number of failed jobs.
@@ -261,6 +265,10 @@ impl StatisticsStore {
                     StatsOperationKind::PhotoMaster => {
                         data.total_photo_masters =
                             data.total_photo_masters.saturating_add(success_count);
+                    }
+                    StatsOperationKind::BackgroundRemover => {
+                        data.total_bg_removals =
+                            data.total_bg_removals.saturating_add(success_count);
                     }
                 }
             }

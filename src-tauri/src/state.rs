@@ -2,6 +2,7 @@
 //! active operations registry with cancellation tokens, and log ring buffer.
 
 use crate::auth::AuthStore;
+use crate::background_remover::BgModelManager;
 use crate::downloader::{MediaDownloader, YtdlpDownloader};
 use crate::encoders::{ImageMagickEncoder, LibreOfficeEncoder, MediaEncoder, QaacEncoder};
 use crate::extractor::StreamExtractor;
@@ -43,6 +44,8 @@ pub struct AppState {
     pub process_runner: Arc<SystemProcessRunner>,
     /// Catalog and installer for trusted tool packages.
     pub tool_packages: Arc<crate::tools::packages::ToolPackageManager>,
+    /// Curated ONNX model manager for Background Remover (`models/background-remover/`).
+    pub bg_models: Arc<BgModelManager>,
     /// OS taskbar progress indicator.
     pub taskbar: Arc<SystemTaskbarProgress>,
     /// Media file analyzer backed by `ffprobe`.
@@ -129,8 +132,10 @@ impl AppState {
         let tool_packages = Arc::new(crate::tools::packages::ToolPackageManager::new(
             paths.data_directory().join("tools"),
         ));
+        let bg_models = Arc::new(BgModelManager::new(app_paths.clone()));
         Self {
             tool_packages,
+            bg_models,
             paths,
             app_paths,
             settings,

@@ -222,6 +222,8 @@ fn report_paths(
     let default_tools = exe_dir.map(|dir| dir.join("tools"));
     entries.push(entry("tools", "Third-party tools", tools_root.or(default_tools.as_deref()), StorageControl::Application,
         "Shows the discovered tools/ root or the expected tools/ folder next to the executable. If a binary is missing here, lookup continues in system PATH and standard OS directories. External system binaries are never copied automatically."));
+    entries.push(entry("models", "AI models", Some(&data.join("models")), StorageControl::Application,
+        "Downloaded neural network weights organized by tool (for example, models/background-remover/*.onnx). Models are downloaded separately on demand."));
     #[cfg(target_os = "windows")]
     entries.push(entry("webview", "WebView2 profile", Some(&temp.join("webview")), StorageControl::Application,
         "Profile directory is explicitly passed to all WebView2 windows. Stores web UI data and is excluded from general temp/ cleanup. Runtime records of the installed WebView2 environment and OS may reside outside this profile."));

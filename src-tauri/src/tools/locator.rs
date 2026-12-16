@@ -259,6 +259,10 @@ impl ToolLocator for PortableToolLocator {
         self.resolve_single_tool("deno", "deno", "deno")
     }
 
+    fn rembg_path(&self) -> Result<PathBuf> {
+        self.resolve_single_tool("rembg", "rembg", "rembg")
+    }
+
     fn has_qaac(&self) -> bool {
         #[cfg(not(target_os = "windows"))]
         {

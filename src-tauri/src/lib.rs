@@ -2,6 +2,7 @@
 //! portable shell, media tools, task schedulers, and IPC commands.
 
 pub mod auth;
+pub mod background_remover;
 pub mod commands;
 pub mod converter;
 pub mod downloader;
@@ -150,6 +151,10 @@ pub fn run() {
             commands::mediainfo::analyze_media_info_cmd,
             commands::transcoder::start_transcoding_cmd,
             commands::photo_master::start_photo_master_cmd,
+            commands::background_remover::list_bg_models_cmd,
+            commands::background_remover::download_bg_model_cmd,
+            commands::background_remover::delete_bg_model_cmd,
+            commands::background_remover::start_background_removal_cmd,
             commands::mediainfo::analyze_native_media_info_cmd,
         ]);
 

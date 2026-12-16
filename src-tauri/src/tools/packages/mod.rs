@@ -21,7 +21,7 @@ const MANIFEST_URL: &str =
     "https://github.com/Menely/Melcora/releases/download/tools/manifest.json";
 const REGISTRY_FILE_NAME: &str = "packages.json";
 const MAX_PACKAGE_BYTES: u64 = 2 * 1024 * 1024 * 1024 - 1;
-const TOOLS: [(&str, &str); 10] = [
+const TOOLS: [(&str, &str); 11] = [
     ("ffmpeg", "FFmpeg and ffprobe"),
     ("mkvmerge", "MKVToolNix"),
     ("imagemagick", "ImageMagick"),
@@ -32,6 +32,7 @@ const TOOLS: [(&str, &str); 10] = [
     ("qpdf", "QPDF"),
     ("exiftool", "ExifTool"),
     ("libreoffice", "LibreOffice"),
+    ("rembg", "rembg CLI"),
 ];
 
 /// Shared registry of installed tools in `tools/packages.json`.
@@ -402,6 +403,7 @@ fn primary_candidates(id: &str) -> Vec<String> {
         "qpdf" => &["qpdf", "bin/qpdf"],
         "exiftool" => &["exiftool"],
         "libreoffice" => &["program/soffice"],
+        "rembg" => &["rembg"],
         "mediainfo" => {
             return vec![
                 "MediaInfo.dll".to_owned(),
@@ -568,21 +570,23 @@ async fn smoke_test(
         .map(|name| staging.join(name))
         .find(|path| path.is_file())
         .ok_or("Executable not found in package")?;
-    let argument = match id {
-        "ffmpeg" | "imagemagick" => "-version",
-        "exiftool" => "-ver",
+    let arguments: Vec<String> = match id {
+        "ffmpeg" | "imagemagick" => vec!["-version".to_owned()],
+        "exiftool" => vec!["-ver".to_owned()],
+        // Invoke `p --help` so PyInstaller verifies batch and ML runtime imports.
+        "rembg" => vec!["p".to_owned(), "--help".to_owned()],
         "qaac"
             if staging
                 .join("QTfiles64")
                 .join("CoreAudioToolbox.dll")
                 .is_file() =>
         {
-            "--check"
+            vec!["--check".to_owned()]
         }
-        _ => "--version",
+        _ => vec!["--version".to_owned()],
     };
-    let mut request = ProcessRequest::new(executable, vec![argument.to_owned()]);
-    request.timeout = Some(Duration::from_secs(30));
+    let mut request = ProcessRequest::new(executable, arguments);
+    request.timeout = Some(Duration::from_secs(if id == "rembg" { 60 } else { 30 }));
     let output = runner
         .run(request, token, None)
         .await

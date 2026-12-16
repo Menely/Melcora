@@ -123,6 +123,14 @@ const ALL_TOOLS: &[ToolDefinition] = &[
         is_available: true,
     },
     ToolDefinition {
+        tag: "BackgroundRemover",
+        title: "Background Remover",
+        description: "AI background removal using rembg with downloadable ONNX models",
+        category: "Images",
+        is_closable: true,
+        is_available: true,
+    },
+    ToolDefinition {
         tag: "PdfMaster",
         title: "PDF Master",
         description: "Merge, split, and reorder document pages",
@@ -222,6 +230,8 @@ pub fn resolve_log_source_from_target(target: &str) -> &'static str {
         ("metadataclear", "MetadataClear"),
         ("photo_master", "PhotoMaster"),
         ("photomaster", "PhotoMaster"),
+        ("background_remover", "BackgroundRemover"),
+        ("backgroundremover", "BackgroundRemover"),
         ("pdf_master", "PdfMaster"),
         ("pdfmaster", "PdfMaster"),
     ];

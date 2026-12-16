@@ -1,6 +1,7 @@
 //! User settings storage (`settings.json`) with v0->v3 schema migration,
 //! range sanitization, corrupted file backup, and atomic writes.
 
+use crate::background_remover::BackgroundRemoverOptions;
 use crate::photo_master::PhotoMasterOptions;
 use crate::transcoder::TranscodeOptions;
 use crate::write_atomic;
@@ -201,6 +202,13 @@ pub struct AppSettings {
     /// Active left pane in Photo Master (`"files"`, `"logs"`, `"guide"`).
     pub photo_master_left_pane: String,
 
+    /// Persisted Background Remover options.
+    pub background_remover_options: BackgroundRemoverOptions,
+    /// Active settings tab in Background Remover (`"model"`, `"output"`, `"edges"`).
+    pub background_remover_settings_tab: String,
+    /// Active left pane in Background Remover (`"files"`, `"logs"`, `"guide"`).
+    pub background_remover_left_pane: String,
+
     /// Saved window width.
     pub window_width: i32,
     /// Saved window height.
@@ -293,6 +301,9 @@ impl Default for AppSettings {
             photo_master_options: PhotoMasterOptions::default(),
             photo_master_settings_tab: "geometry".to_owned(),
             photo_master_left_pane: "files".to_owned(),
+            background_remover_options: BackgroundRemoverOptions::default(),
+            background_remover_settings_tab: "model".to_owned(),
+            background_remover_left_pane: "files".to_owned(),
             window_width: 0,
             window_height: 0,
             window_x: -1,
@@ -407,6 +418,13 @@ impl AppSettings {
             self.photo_master_left_pane = "files".to_owned();
         }
         self.photo_master_options.sanitize();
+        if !["model", "output", "edges"].contains(&self.background_remover_settings_tab.as_str()) {
+            self.background_remover_settings_tab = "model".to_owned();
+        }
+        if !["files", "logs", "guide"].contains(&self.background_remover_left_pane.as_str()) {
+            self.background_remover_left_pane = "files".to_owned();
+        }
+        self.background_remover_options.sanitize();
         self.selected_browser_index = self.selected_browser_index.clamp(0, 6);
     }
 }
@@ -752,6 +770,11 @@ mod tests {
             cfg.photo_master_options.compression_mode = "targetSize".into();
             cfg.photo_master_options.target_size_kb = 420;
             cfg.photo_master_options.crop_black_bars = true;
+            cfg.background_remover_settings_tab = "edges".into();
+            cfg.background_remover_left_pane = "guide".into();
+            cfg.background_remover_options.model = "birefnet-general-lite".into();
+            cfg.background_remover_options.output_mode = "solid".into();
+            cfg.background_remover_options.alpha_matting = true;
         })?;
 
         let reloaded = SettingsStore::load(&paths).snapshot();
@@ -768,6 +791,14 @@ mod tests {
         assert_eq!(reloaded.photo_master_options.compression_mode, "targetSize");
         assert_eq!(reloaded.photo_master_options.target_size_kb, 420);
         assert!(reloaded.photo_master_options.crop_black_bars);
+        assert_eq!(reloaded.background_remover_settings_tab, "edges");
+        assert_eq!(reloaded.background_remover_left_pane, "guide");
+        assert_eq!(
+            reloaded.background_remover_options.model,
+            "birefnet-general-lite"
+        );
+        assert_eq!(reloaded.background_remover_options.output_mode, "solid");
+        assert!(reloaded.background_remover_options.alpha_matting);
         Ok(())
     }
 

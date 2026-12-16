@@ -38,6 +38,7 @@ $RECYCLE.BIN/
 # Портативные локальные зависимости, бинарники, кэш и журналы
 /binaries/
 /tools/
+/models/
 /temp/
 /tmp/
 /logs/

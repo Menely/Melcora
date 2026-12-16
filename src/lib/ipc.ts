@@ -7,6 +7,10 @@ import type {
   AnalyzedDownloadPayload,
   AppSettings,
   AuthStateDto,
+  BackgroundRemoverOptions,
+  BgModelInfo,
+  BgModelProgress,
+  BgRemovalProgress,
   BootstrapState,
   ConversionOptions,
   ConversionProgress,
@@ -123,6 +127,13 @@ export const api = {
     runOperation<ConversionResult[]>("transcoder", "start_transcoding_cmd", { files, options }, operationId),
   startPhotoMaster: (items: PhotoMasterJobInput[], options: PhotoMasterOptions, operationId: string) =>
     runOperation<ConversionResult[]>("photomaster", "start_photo_master_cmd", { items, options }, operationId),
+  listBgModels: (): Promise<BgModelInfo[]> => invoke("list_bg_models_cmd"),
+  downloadBgModel: (modelId: string, operationId: string) =>
+    runOperation<BgModelInfo>("bg-model-download", "download_bg_model_cmd", { modelId }, operationId),
+  deleteBgModel: (modelId: string): Promise<void> =>
+    invoke("delete_bg_model_cmd", { modelId }),
+  startBackgroundRemoval: (files: string[], options: BackgroundRemoverOptions, operationId: string) =>
+    runOperation<ConversionResult[]>("bgremover", "start_background_removal_cmd", { files, options }, operationId),
   analyzeNativeMediaInfo: (filePath: string): Promise<string> => invoke("analyze_native_media_info_cmd", { filePath }),
   getToolPackages: (): Promise<ToolPackagesCatalog> => invoke("get_tool_packages_cmd"),
   installToolPackage,
@@ -269,6 +280,10 @@ export const events = {
     listen<TranscoderProgress>("melcora://transcoding-progress", (event) => cb(event.payload)),
   onPhotoMasterProgress: (cb: (progress: PhotoMasterProgress) => void): Promise<UnlistenFn> =>
     listen<PhotoMasterProgress>("melcora://photomaster-progress", (event) => cb(event.payload)),
+  onBgModelProgress: (cb: (progress: BgModelProgress) => void): Promise<UnlistenFn> =>
+    listen<BgModelProgress>("melcora://bg-model-progress", (event) => cb(event.payload)),
+  onBgRemovalProgress: (cb: (progress: BgRemovalProgress) => void): Promise<UnlistenFn> =>
+    listen<BgRemovalProgress>("melcora://bg-removal-progress", (event) => cb(event.payload)),
   onSettingsChanged: (cb: (settings: AppSettings) => void): Promise<UnlistenFn> =>
     listen<SettingsChangedPayload>("melcora://settings-changed", (event) => {
       if (acceptSettingsSnapshot(event.payload.settings, event.payload.revision)) {

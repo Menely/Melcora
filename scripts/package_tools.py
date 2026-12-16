@@ -232,12 +232,20 @@ def resolve_spec(identifier: str, platform: str):
         url = found[1] + found[2]
         version = re.search(r'LibreOfficePortable_([0-9.]+)_', url)[1]
         return identifier, version, url, 'MPL-2.0', 'soffice.exe'
+    if identifier == 'rembg':
+        data = json.loads(text('https://pypi.org/pypi/rembg/json'))
+        version = str(data['info']['version']).strip()
+        if not version:
+            raise ValueError('Failed to resolve latest rembg version from PyPI')
+        if not re.fullmatch(r'[0-9]+(?:\.[0-9]+)*(?:\.post[0-9]+)?', version):
+            raise ValueError(f'Expected stable rembg release, got: {version}')
+        return identifier, version, 'https://pypi.org/pypi/rembg/json', 'MIT', '@build-rembg'
     raise ValueError('Unknown tool identifier: ' + identifier)
 
 
 def specs(platform: str, only: str | None, failures: list[str], report: list[str]):
     """Yield resolved package specs for the given platform, recording any resolution errors."""
-    identifiers = ['deno', 'yt-dlp', 'qpdf', 'ffmpeg', 'mediainfo', 'exiftool']
+    identifiers = ['deno', 'yt-dlp', 'qpdf', 'ffmpeg', 'mediainfo', 'exiftool', 'rembg']
     if platform == 'windows-x64':
         identifiers += ['mkvmerge', 'imagemagick', 'qaac', 'libreoffice']
     selected = set(only.split(',')) if only else set(identifiers)
@@ -534,6 +542,103 @@ def install_copy(source: Path, target: Path) -> None:
         shutil.rmtree(backup)
 
 
+def rembg_install_packages(platform: str, version: str) -> list[str]:
+    """Return pip package requirements for building CPU-only `rembg` on the target platform."""
+    packages = [f'rembg[cpu,cli]=={version}', 'pyinstaller']
+    # Microsoft stopped publishing macosx_x86_64 onnxruntime wheels after 1.23.2;
+    # rembg 2.x allows >=1.23.2,<2.0.0 so pinning keeps Intel macOS CI builds green.
+    if platform == 'macos-x64':
+        packages.insert(0, 'onnxruntime==1.23.2')
+    return packages
+
+
+def is_matching_host_platform(target_platform: str) -> bool:
+    """Return True when the current OS and CPU architecture match `target_platform`."""
+    import platform as host_platform
+
+    machine = host_platform.machine().lower()
+    is_x64 = machine in {'amd64', 'x86_64', 'x64'}
+    is_arm64 = machine in {'arm64', 'aarch64'}
+    if target_platform == 'windows-x64':
+        return os.name == 'nt' and is_x64
+    if target_platform == 'linux-x64':
+        return sys.platform.startswith('linux') and is_x64
+    if target_platform == 'macos-x64':
+        return sys.platform == 'darwin' and is_x64
+    if target_platform == 'macos-arm64':
+        return sys.platform == 'darwin' and is_arm64
+    return False
+
+
+def build_rembg_package(dest: Path, work: Path, platform: str, version: str) -> str:
+    """Build a standalone CPU-only `rembg` CLI bundle via PyInstaller without ONNX weights."""
+    win = platform == 'windows-x64'
+    exe_name = 'rembg.exe' if win else 'rembg'
+    venv_dir = work / 'rembg-venv'
+    if venv_dir.exists():
+        shutil.rmtree(venv_dir)
+    subprocess.run([sys.executable, '-m', 'venv', str(venv_dir)], check=True)
+    venv_python = venv_dir / ('Scripts/python.exe' if win else 'bin/python')
+    subprocess.run([str(venv_python), '-m', 'pip', 'install', '--upgrade', 'pip'], check=True)
+    subprocess.run(
+        [str(venv_python), '-m', 'pip', 'install', '--no-cache-dir', *rembg_install_packages(platform, version)],
+        check=True,
+    )
+    entry_script = work / 'rembg_entry.py'
+    entry_script.write_text(
+        'from rembg.cli import main\n\nif __name__ == "__main__":\n    main()\n',
+        encoding='utf-8',
+    )
+    dist_dir = work / 'rembg-dist'
+    build_dir = work / 'rembg-build'
+    spec_dir = work / 'rembg-spec'
+    for folder in (dist_dir, build_dir, spec_dir):
+        if folder.exists():
+            shutil.rmtree(folder)
+    pyinstaller_cmd = [
+        str(venv_python), '-m', 'PyInstaller',
+        '--onedir', '--noconfirm', '--clean', '--noupx', '--console',
+        '--name', 'rembg',
+        '--distpath', str(dist_dir),
+        '--workpath', str(build_dir),
+        '--specpath', str(spec_dir),
+        '--collect-all', 'rembg',
+        '--collect-all', 'onnxruntime',
+        '--collect-all', 'pymatting',
+        '--collect-all', 'skimage',
+        '--hidden-import', 'onnxruntime.capi.onnxruntime_pybind11_state',
+        '--hidden-import', 'PIL',
+        '--hidden-import', 'numpy',
+        '--hidden-import', 'tqdm',
+        '--hidden-import', 'pooch',
+        '--hidden-import', 'filetype',
+        '--hidden-import', 'click',
+        '--copy-metadata', 'rembg',
+        '--copy-metadata', 'onnxruntime',
+        '--copy-metadata', 'pymatting',
+        '--copy-metadata', 'jsonschema',
+        '--exclude-module', 'gradio',
+        '--exclude-module', 'tkinter',
+        '--exclude-module', 'matplotlib',
+        '--exclude-module', 'IPython',
+        '--exclude-module', 'pytest',
+        str(entry_script),
+    ]
+    subprocess.run(pyinstaller_cmd, check=True)
+    bundle_dir = dist_dir / 'rembg'
+    if not (bundle_dir / exe_name).is_file():
+        raise ValueError(f'PyInstaller did not produce expected executable: {exe_name}')
+    if dest.exists():
+        shutil.rmtree(dest)
+    shutil.copytree(bundle_dir, dest)
+    (dest / 'LICENSE-rembg.txt').write_text(
+        f'rembg {version} (MIT License)\nSource: https://github.com/danielgatis/rembg\n'
+        'Bundled as a standalone CPU CLI with PyInstaller. ONNX model weights are downloaded separately.\n',
+        encoding='utf-8',
+    )
+    return exe_name
+
+
 def build(args):
     """Download, verify, trim, package, and optionally install tools for the target platform."""
     out = args.output.resolve()
@@ -556,111 +661,122 @@ def build(args):
             if args.only and identifier not in args.only.split(','):
                 continue
             try:
-                print(f'{identifier}: {version} - downloading', flush=True)
-                data = fetch(url)
-                archive = work / (identifier + '.archive')
-                archive.write_bytes(data)
-                dest = work / identifier
-                if identifier == 'yt-dlp':
+                if identifier == 'rembg':
+                    print(f'{identifier}: {version} - building standalone CLI', flush=True)
+                    data = fetch(url)
+                    dest = work / identifier
+                    exe = build_rembg_package(dest, work, args.platform, version)
+                elif identifier == 'yt-dlp':
+                    print(f'{identifier}: {version} - downloading', flush=True)
+                    data = fetch(url)
+                    archive = work / (identifier + '.archive')
+                    archive.write_bytes(data)
+                    dest = work / identifier
                     dest.mkdir()
                     (dest / exe).write_bytes(data)
                     if args.platform != 'windows-x64':
                         (dest / exe).chmod(0o755)
-                elif identifier == 'libreoffice':
-                    extract_portable_office(archive, dest, work)
-                    root = next(p.parent for p in dest.rglob('soffice.exe') if p.parent.name == 'program')
-                    flat = work / 'libreoffice-native'
-                    shutil.copytree(root.parent, flat)
-                    shutil.rmtree(dest)
-                    flat.rename(dest)
-                    exe = 'program/soffice.exe'
-                elif identifier == 'qpdf' and args.platform != 'windows-x64':
-                    unpack(archive, dest, resolve_symlinks=True)
-                    exe = 'bin/qpdf'
                 else:
-                    unpack(archive, dest)
-                    if exe == '@build-ffmpeg':
-                        source = next(dest.iterdir())
-                        prefix = work / 'ffmpeg-native'
-                        dependencies = build_video_libraries(work, prefix)
-                        env = os.environ.copy()
-                        env['PKG_CONFIG_PATH'] = (
-                            str(prefix / 'lib/pkgconfig') + os.pathsep + str(prefix / 'lib64/pkgconfig')
-                        )
-                        subprocess.run(
-                            [
-                                str(source / 'configure'),
-                                '--prefix=' + str(prefix),
-                                '--disable-doc',
-                                '--disable-autodetect',
-                                '--enable-gpl',
-                                '--enable-version3',
-                                '--disable-shared',
-                                '--enable-static',
-                                '--disable-x86asm',
-                                '--enable-libx264',
-                                '--enable-libx265',
-                                '--enable-libsvtav1',
-                                '--enable-libmp3lame',
-                                '--enable-libopus',
-                                '--pkg-config-flags=--static',
-                                '--extra-cflags=-I' + str(prefix / 'include'),
-                                '--extra-ldflags=-L' + str(prefix / 'lib'),
-                            ],
-                            cwd=source,
-                            env=env,
-                            check=True,
-                        )
-                        subprocess.run(['make', '-j' + str(os.cpu_count() or 2)], cwd=source, check=True)
-                        subprocess.run(['make', 'install'], cwd=source, check=True)
+                    print(f'{identifier}: {version} - downloading', flush=True)
+                    data = fetch(url)
+                    archive = work / (identifier + '.archive')
+                    archive.write_bytes(data)
+                    dest = work / identifier
+                    if identifier == 'libreoffice':
+                        extract_portable_office(archive, dest, work)
+                        root = next(p.parent for p in dest.rglob('soffice.exe') if p.parent.name == 'program')
+                        flat = work / 'libreoffice-native'
+                        shutil.copytree(root.parent, flat)
                         shutil.rmtree(dest)
-                        shutil.copytree(prefix / 'bin', dest)
-                        shutil.copy2(archive, dest / 'corresponding-source.tar.xz')
-                        for dependency in dependencies:
-                            shutil.copy2(dependency, dest / dependency.name)
-                        exe = 'ffmpeg'
-                        (dest / exe).rename(dest / 'm-ffmpeg')
-                        (dest / 'ffprobe').rename(dest / 'm-ffprobe')
-                        exe = 'm-ffmpeg'
-                    elif exe == '@build-mediainfo':
-                        source = next(dest.iterdir())
-                        zen = work / 'zen'
-                        zen.mkdir()
-                        d = json.loads(text('https://api.github.com/repos/MediaArea/ZenLib/releases/latest'))
-                        zenarchive = work / 'zen.tar.gz'
-                        zenarchive.write_bytes(
-                            fetch('https://github.com/MediaArea/ZenLib/archive/refs/tags/' + d['tag_name'] + '.tar.gz')
-                        )
-                        unpack(zenarchive, zen)
-                        zenroot = next(zen.iterdir())
-                        prefix = work / 'media-native'
-                        build_targets = [
-                            (zenroot, ['--enable-shared=no', '--enable-static=yes', '--with-pic']),
-                            (source, ['--enable-shared=yes', '--enable-static=no', '--with-libcurl=no', '--with-libmms=no']),
-                        ]
-                        for root, flags in build_targets:
-                            project = root / 'Project/GNU/Library'
-                            subprocess.run(['sh', 'autogen.sh'], cwd=project, check=True)
-                            env = os.environ.copy()
-                            env['PKG_CONFIG_PATH'] = str(prefix / 'lib/pkgconfig')
-                            env['CXXFLAGS'] = '-fPIC'
-                            env['LDFLAGS'] = '-L' + str(prefix / 'lib')
-                            subprocess.run(['sh', 'configure', '--prefix=' + str(prefix), *flags], cwd=project, env=env, check=True)
-                            subprocess.run(['make', '-j' + str(os.cpu_count() or 2)], cwd=project, check=True)
-                            subprocess.run(['make', 'install'], cwd=project, check=True)
-                        legal = prefix / 'legal'
-                        legal.mkdir()
-                        for label, upstream in [('MediaInfoLib', source), ('ZenLib', zenroot)]:
-                            for item in upstream.glob('*'):
-                                if item.is_file() and any(word in item.name.lower() for word in ['license', 'copying', 'notice']):
-                                    shutil.copy2(item, legal / (label + '-' + item.name))
-                        shutil.rmtree(dest)
-                        dest.mkdir()
-                        shutil.copytree(legal, dest / 'licenses')
-                        exe = 'libmediainfo.0.dylib' if args.platform.startswith('macos') else 'libmediainfo.so.0'
-                        shutil.copy2(prefix / 'lib' / exe, dest / exe)
+                        flat.rename(dest)
+                        exe = 'program/soffice.exe'
+                    elif identifier == 'qpdf' and args.platform != 'windows-x64':
+                        unpack(archive, dest, resolve_symlinks=True)
+                        exe = 'bin/qpdf'
                     else:
-                        flatten(dest, exe)
+                        unpack(archive, dest)
+                        if exe == '@build-ffmpeg':
+                            source = next(dest.iterdir())
+                            prefix = work / 'ffmpeg-native'
+                            dependencies = build_video_libraries(work, prefix)
+                            env = os.environ.copy()
+                            env['PKG_CONFIG_PATH'] = (
+                                str(prefix / 'lib/pkgconfig') + os.pathsep + str(prefix / 'lib64/pkgconfig')
+                            )
+                            subprocess.run(
+                                [
+                                    str(source / 'configure'),
+                                    '--prefix=' + str(prefix),
+                                    '--disable-doc',
+                                    '--disable-autodetect',
+                                    '--enable-gpl',
+                                    '--enable-version3',
+                                    '--disable-shared',
+                                    '--enable-static',
+                                    '--disable-x86asm',
+                                    '--enable-libx264',
+                                    '--enable-libx265',
+                                    '--enable-libsvtav1',
+                                    '--enable-libmp3lame',
+                                    '--enable-libopus',
+                                    '--pkg-config-flags=--static',
+                                    '--extra-cflags=-I' + str(prefix / 'include'),
+                                    '--extra-ldflags=-L' + str(prefix / 'lib'),
+                                ],
+                                cwd=source,
+                                env=env,
+                                check=True,
+                            )
+                            subprocess.run(['make', '-j' + str(os.cpu_count() or 2)], cwd=source, check=True)
+                            subprocess.run(['make', 'install'], cwd=source, check=True)
+                            shutil.rmtree(dest)
+                            shutil.copytree(prefix / 'bin', dest)
+                            shutil.copy2(archive, dest / 'corresponding-source.tar.xz')
+                            for dependency in dependencies:
+                                shutil.copy2(dependency, dest / dependency.name)
+                            exe = 'ffmpeg'
+                            (dest / exe).rename(dest / 'm-ffmpeg')
+                            (dest / 'ffprobe').rename(dest / 'm-ffprobe')
+                            exe = 'm-ffmpeg'
+                        elif exe == '@build-mediainfo':
+                            source = next(dest.iterdir())
+                            zen = work / 'zen'
+                            zen.mkdir()
+                            d = json.loads(text('https://api.github.com/repos/MediaArea/ZenLib/releases/latest'))
+                            zenarchive = work / 'zen.tar.gz'
+                            zenarchive.write_bytes(
+                                fetch('https://github.com/MediaArea/ZenLib/archive/refs/tags/' + d['tag_name'] + '.tar.gz')
+                            )
+                            unpack(zenarchive, zen)
+                            zenroot = next(zen.iterdir())
+                            prefix = work / 'media-native'
+                            build_targets = [
+                                (zenroot, ['--enable-shared=no', '--enable-static=yes', '--with-pic']),
+                                (source, ['--enable-shared=yes', '--enable-static=no', '--with-libcurl=no', '--with-libmms=no']),
+                            ]
+                            for root, flags in build_targets:
+                                project = root / 'Project/GNU/Library'
+                                subprocess.run(['sh', 'autogen.sh'], cwd=project, check=True)
+                                env = os.environ.copy()
+                                env['PKG_CONFIG_PATH'] = str(prefix / 'lib/pkgconfig')
+                                env['CXXFLAGS'] = '-fPIC'
+                                env['LDFLAGS'] = '-L' + str(prefix / 'lib')
+                                subprocess.run(['sh', 'configure', '--prefix=' + str(prefix), *flags], cwd=project, env=env, check=True)
+                                subprocess.run(['make', '-j' + str(os.cpu_count() or 2)], cwd=project, check=True)
+                                subprocess.run(['make', 'install'], cwd=project, check=True)
+                            legal = prefix / 'legal'
+                            legal.mkdir()
+                            for label, upstream in [('MediaInfoLib', source), ('ZenLib', zenroot)]:
+                                for item in upstream.glob('*'):
+                                    if item.is_file() and any(word in item.name.lower() for word in ['license', 'copying', 'notice']):
+                                        shutil.copy2(item, legal / (label + '-' + item.name))
+                            shutil.rmtree(dest)
+                            dest.mkdir()
+                            shutil.copytree(legal, dest / 'licenses')
+                            exe = 'libmediainfo.0.dylib' if args.platform.startswith('macos') else 'libmediainfo.so.0'
+                            shutil.copy2(prefix / 'lib' / exe, dest / exe)
+                        else:
+                            flatten(dest, exe)
                 if identifier == 'ffmpeg' and args.platform == 'windows-x64':
                     (dest / 'ffmpeg.exe').rename(dest / 'm-ffmpeg.exe')
                     (dest / 'ffprobe.exe').rename(dest / 'm-ffprobe.exe')
@@ -688,10 +804,17 @@ def build(args):
                     'license': license_name,
                 }
                 # Run smoke checks only when running on the matching host platform.
-                if args.platform == 'windows-x64' and os.name == 'nt' and identifier not in ['mediainfo', 'qaac', 'libreoffice']:
-                    flag = {'imagemagick': '-version', 'exiftool': '-ver', 'mkvmerge': '--version', 'ffmpeg': '-version'}.get(
-                        identifier, '--version'
-                    )
+                if identifier == 'rembg' and is_matching_host_platform(args.platform):
+                    # Invoke `p --help` rather than `--version` fast-path so onnxruntime,
+                    # pymatting, skimage, and PIL imports are verified inside the bundle.
+                    subprocess.run([str(dest / exe), 'p', '--help'], check=True, capture_output=True, timeout=90)
+                elif args.platform == 'windows-x64' and os.name == 'nt' and identifier not in ['mediainfo', 'qaac', 'libreoffice']:
+                    flag = {
+                        'imagemagick': '-version',
+                        'exiftool': '-ver',
+                        'mkvmerge': '--version',
+                        'ffmpeg': '-version',
+                    }.get(identifier, '--version')
                     subprocess.run([str(dest / exe), flag], check=True, capture_output=True, timeout=45)
                 name = f'{identifier}-{args.platform}-{version}.zip'
                 package = out / name
@@ -744,7 +867,8 @@ def build(args):
         '- **LibreOffice Portable (Windows):** trimmed headless layout without help files, spellcheck dictionaries, or GUI icon packs.',
         '- **Trimmed packages:** unused helper binaries, SDK samples, GUI launchers, and tests are stripped before ZIP packaging.',
         '- **Unix FFmpeg:** statically built from upstream sources with x264, x265, SVT-AV1, LAME, and Opus.',
-        '- **Unix toolset:** bundles FFmpeg, MediaInfoLib, Deno, yt-dlp, QPDF, and ExifTool (requires system Perl); ImageMagick, MKVToolNix, and LibreOffice fall back to system PATH.',
+        '- **Unix toolset:** bundles FFmpeg, MediaInfoLib, Deno, yt-dlp, QPDF, ExifTool (requires system Perl), and rembg CLI (CPU); ImageMagick, MKVToolNix, and LibreOffice fall back to system PATH.',
+        '- **rembg (all platforms):** PyInstaller onedir CPU CLI without bundled ONNX weights or Gradio UI; pins `onnxruntime==1.23.2` on Intel macOS (`macos-x64`), models are downloaded separately in-app into `models/background-remover/`.',
     ])
     (out / 'report.md').write_text('\n'.join(report) + '\n', encoding='utf-8')
     if args.install and installed_updates:

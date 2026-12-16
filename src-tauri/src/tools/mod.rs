@@ -78,6 +78,14 @@ pub trait ToolLocator: Send + Sync {
     /// Returns the path to `deno`.
     fn deno_path(&self) -> Result<PathBuf>;
 
+    /// Returns the path to `rembg` CLI for background removal.
+    fn rembg_path(&self) -> Result<PathBuf> {
+        Err(crate::MelcoraError::BinaryNotFound {
+            tool: "rembg".to_owned(),
+            details: "Tool lookup is not implemented by this locator".to_owned(),
+        })
+    }
+
     /// Silently checks `qaac64` availability without logging an error.
     fn has_qaac(&self) -> bool {
         self.qaac_path().is_ok()

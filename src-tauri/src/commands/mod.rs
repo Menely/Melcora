@@ -1,6 +1,7 @@
 //! Shared Tauri shell commands: bootstrap state, settings,
 //! statistics, event log history, and background operation control.
 
+pub mod background_remover;
 pub mod converter;
 pub mod downloader;
 pub mod extractor;

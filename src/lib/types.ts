@@ -76,6 +76,9 @@ export interface AppSettings {
   PhotoMasterOptions?: PhotoMasterOptions;
   PhotoMasterSettingsTab?: "geometry" | "compression" | "output";
   PhotoMasterLeftPane?: "files" | "logs" | "guide";
+  BackgroundRemoverOptions?: BackgroundRemoverOptions;
+  BackgroundRemoverSettingsTab?: "model" | "output" | "edges";
+  BackgroundRemoverLeftPane?: "files" | "logs" | "guide";
   WindowWidth: number;
   WindowHeight: number;
   WindowX: number;
@@ -94,6 +97,7 @@ export interface DailyActivityPoint {
 export interface StatisticsData {
   TotalTranscodes?: number;
   TotalPhotoMasters?: number;
+  TotalBgRemovals?: number;
   TotalToolLaunches: number;
   TotalProcessedFiles: number;
   TotalTimeInAppTicks: number;
@@ -313,6 +317,52 @@ export interface PhotoMasterJobInput {
 }
 
 export interface PhotoMasterProgress {
+  operationId: string;
+  progress: ConversionProgress;
+}
+
+export type BackgroundRemoverOutputMode = "transparent" | "solid" | "customImage" | "blur" | "mask";
+export type BackgroundRemoverFormat = "png" | "webp" | "jpeg";
+
+export interface BackgroundRemoverOptions {
+  model: string;
+  outputMode: BackgroundRemoverOutputMode;
+  bgColorHex: string;
+  bgImagePath: string;
+  bgBlurSigma: number;
+  format: BackgroundRemoverFormat;
+  quality: number;
+  pngCompression: number;
+  alphaMatting: boolean;
+  alphaMattingFgThreshold: number;
+  alphaMattingBgThreshold: number;
+  alphaMattingErodeSize: number;
+  postProcessMask: boolean;
+  outputDirectory: string;
+  saveAlongsideOriginal: boolean;
+  suffix: string;
+  overwrite: boolean;
+}
+
+export interface BgModelInfo {
+  id: string;
+  fileName: string;
+  category: string;
+  estimatedSizeBytes: number;
+  downloaded: boolean;
+  sizeBytes: number | null;
+  localPath: string;
+}
+
+export interface BgModelProgress {
+  operationId: string;
+  modelId: string;
+  phase: "download" | "verify" | "complete";
+  downloadedBytes: number;
+  totalBytes: number;
+}
+
+export interface BgRemovalProgress {
   operationId: string;
   progress: ConversionProgress;
 }
