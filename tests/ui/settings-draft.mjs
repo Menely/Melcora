@@ -1,0 +1,12 @@
+import { readFile } from 'node:fs/promises';
+import ts from 'typescript';
+import assert from 'node:assert/strict';
+const source = await readFile(new URL('../../src/lib/settingsDraft.ts', import.meta.url), 'utf8');
+const {outputText}=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ES2022}});
+const {mergeSettingsDraft}=await import('data:text/javascript;base64,'+Buffer.from(outputText).toString('base64'));
+const previous={VideoFormatIndex:0, BitrateIndex:1};
+const server={VideoFormatIndex:1, BitrateIndex:1};
+const pending={VideoFormatIndex:1, BitrateIndex:3};
+assert.deepEqual(mergeSettingsDraft(previous,server,pending),{VideoFormatIndex:1, BitrateIndex:3});
+assert.deepEqual(mergeSettingsDraft(previous,server,previous),server);
+process.stdout.write('Settings sync preserves local draft edits and accepts external changes.\n');

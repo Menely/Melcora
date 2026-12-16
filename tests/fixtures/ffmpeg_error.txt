@@ -1,0 +1,7 @@
+ffmpeg version 7.1-essentials_build Copyright (c) 2000-2024 the FFmpeg developers
+  built with gcc 14.2.0
+frame=   10 fps=0.0 q=0.0 size=       0KiB time=00:00:00.00 bitrate=N/A speed=N/A
+[matroska @ 000001a2b3c4d5e0] Could not find tag for codec truehd in stream #1
+[out#0/mp4 @ 000001a2b3c4d5e0] Error writing trailer: Invalid argument
+Conversion failed!
+Press [q] to stop, [?] for help

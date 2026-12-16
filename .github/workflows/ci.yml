@@ -20,9 +20,11 @@ jobs:
           node-version: "22"
           cache: "npm"
       - name: Type-check, test, and build UI
+        shell: bash
         run: |
           npm ci
           npm run check
+          npm run test:regressions
           npm run test:ui
           npm run build
       - uses: actions/upload-artifact@v4
