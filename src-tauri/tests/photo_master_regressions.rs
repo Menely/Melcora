@@ -159,14 +159,23 @@ impl ProcessRunner for MockMagickRunner {
     }
 }
 
+async fn create_mock_magick(base_dir: &Path) -> std::io::Result<()> {
+    let tools_dir = base_dir.join("tools").join("imagemagick");
+    tokio::fs::create_dir_all(&tools_dir).await?;
+    let binary = tools_dir.join(exe_file_name("magick"));
+    tokio::fs::write(&binary, b"stub").await?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        tokio::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).await?;
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn executes_per_file_overrides_and_target_size_binary_search() {
     let dir = tempfile::TempDir::new().unwrap();
-    let tools_dir = dir.path().join("tools").join("imagemagick");
-    tokio::fs::create_dir_all(&tools_dir).await.unwrap();
-    tokio::fs::write(tools_dir.join(exe_file_name("magick")), b"stub")
-        .await
-        .unwrap();
+    create_mock_magick(dir.path()).await.unwrap();
 
     let src_copy = dir.path().join("untouched.jpg");
     let src_fit = dir.path().join("compress_target.jpg");
@@ -296,11 +305,7 @@ fn validates_png_compression_and_builds_cover_and_strip_args() {
 #[tokio::test]
 async fn quantizes_png_target_size_rejects_bmp_and_leaves_zero_temp_leaks() {
     let dir = tempfile::TempDir::new().unwrap();
-    let tools_dir = dir.path().join("tools").join("imagemagick");
-    tokio::fs::create_dir_all(&tools_dir).await.unwrap();
-    tokio::fs::write(tools_dir.join(exe_file_name("magick")), b"stub")
-        .await
-        .unwrap();
+    create_mock_magick(dir.path()).await.unwrap();
 
     let src_png = dir.path().join("shot.png");
     let src_bmp = dir.path().join("raw.bmp");
