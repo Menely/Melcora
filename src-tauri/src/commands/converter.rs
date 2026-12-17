@@ -1,6 +1,7 @@
 //! Tauri commands for the Converter tool: batch planning and encoding.
 
 use crate::ConversionResult;
+use crate::commands::{emit_window_progress, parse_operation_uuid};
 use crate::state::AppState;
 use crate::{
     ConversionOptions, ConversionOrchestrator, ConversionPlan, build_conversion_plan,
@@ -9,7 +10,7 @@ use crate::{
 use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::Arc;
-use tauri::{AppHandle, Emitter, State};
+use tauri::State;
 use tracing::{error, info};
 
 /// Extended description of a file item in the conversion queue.
@@ -38,13 +39,13 @@ pub fn build_conversion_plan_cmd(files: Vec<String>, options: ConversionOptions)
 /// Starts batch conversion and emits progress to `melcora://conversion-progress`.
 #[tauri::command]
 pub async fn start_conversion_cmd(
-    app: AppHandle,
     window: tauri::WebviewWindow,
     operation_id: String,
     state: State<'_, AppState>,
     files: Vec<String>,
     options: ConversionOptions,
 ) -> Result<Vec<ConversionResult>, String> {
+    parse_operation_uuid(&operation_id, "converter")?;
     crate::with_tool_log_context("Converter", async move {
         let paths: Vec<PathBuf> = files.into_iter().map(PathBuf::from).collect();
         let plan = build_conversion_plan(&paths, &options);
@@ -66,11 +67,15 @@ pub async fn start_conversion_cmd(
 
         info!("Starting batch conversion (jobs: {})", plan.total_jobs());
 
-        let app_for_progress = app.clone();
-        let window_label = window.label().to_owned();
+        let events_window = window.clone();
+        let op_id = operation_id.clone();
         let cb: crate::ProgressCallback<crate::ConversionProgress> = Arc::new(move |report| {
-            let _ =
-                app_for_progress.emit_to(&window_label, "melcora://conversion-progress", report);
+            emit_window_progress(
+                &events_window,
+                "melcora://conversion-progress",
+                &op_id,
+                report,
+            );
         });
 
         let result =

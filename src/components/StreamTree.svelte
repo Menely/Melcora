@@ -1,18 +1,29 @@
 <script lang="ts">
+  import { onDestroy, onMount } from "svelte";
   import { fly, slide } from "svelte/transition";
   import DropDashedFrame from "./DropDashedFrame.svelte";
+  import type { FileQueueStatus } from "./FileQueue.svelte";
   import SvgIcon from "./SvgIcon.svelte";
-  import { api } from "../lib/ipc";
+  import { bindFloatingDismiss, clampFloatingPosition } from "../lib/floatingMenu";
+  import { t } from "../lib/i18n/index.svelte";
+  import { api, normalizePathKey } from "../lib/ipc";
   import { prefersReducedMotion } from "../lib/motion";
   import { portal } from "../lib/portal";
-  import { t } from "../lib/i18n/index.svelte";
+  import {
+    beginQueuePointerDrag,
+    computeSelectionClick,
+    isTextInputTarget,
+  } from "../lib/toolQueue";
   import type { ExtractorTreeNode, MediaStreamInfo } from "../lib/types";
 
   let {
     nodes = [],
+    fileStatuses = {},
+    selectedPaths = $bindable<string[]>([]),
     osFamily = "windows",
     disabled = false,
     canExtract = true,
+    shortcutsActive = false,
     onToggleExpand = (_idx: number) => {},
     onExpandAll = (_expanded: boolean) => {},
     onToggleFile = (_idx: number, _forceState?: boolean) => {},
@@ -22,16 +33,22 @@
     onSelectTracksByLanguage = (_language: string, _selected?: boolean) => {},
     onSelectAllTracks = (_selected: boolean) => {},
     onExtractFile = (_node: ExtractorTreeNode) => {},
+    onExtractSelected,
     onExtractSingleTrack = (_fileIdx: number, _trackIdx: number) => {},
     onRemoveFile = (_path: string) => {},
+    onRemoveMany,
+    onReorder = (_fromPath: string, _toPath: string) => {},
     onPickFiles = () => {},
     onPickFolder = () => {},
     onClearQueue = () => {},
   }: {
     nodes?: ExtractorTreeNode[];
+    fileStatuses?: Record<string, FileQueueStatus>;
+    selectedPaths?: string[];
     osFamily?: string;
     disabled?: boolean;
     canExtract?: boolean;
+    shortcutsActive?: boolean;
     onToggleExpand?: (idx: number) => void;
     onExpandAll?: (expanded: boolean) => void;
     onToggleFile?: (idx: number, forceState?: boolean) => void;
@@ -41,8 +58,11 @@
     onSelectTracksByLanguage?: (language: string, selected?: boolean) => void;
     onSelectAllTracks?: (selected: boolean) => void;
     onExtractFile?: (node: ExtractorTreeNode) => void;
+    onExtractSelected?: (items: ExtractorTreeNode[]) => void;
     onExtractSingleTrack?: (fileIdx: number, trackIdx: number) => void;
     onRemoveFile?: (path: string) => void;
+    onRemoveMany?: (paths: string[]) => void;
+    onReorder?: (fromPath: string, toPath: string) => void;
     onPickFiles?: () => void;
     onPickFolder?: () => void;
     onClearQueue?: () => void;
@@ -57,8 +77,13 @@
   let menuAnchor = $state({ x: 0, y: 0 });
   let menuPos = $state({ x: 0, y: 0 });
   let menuEl = $state<HTMLDivElement | null>(null);
+  let draggingPath = $state<string | null>(null);
+  let dragCleanup: (() => void) | null = null;
+  let selectionAnchorKey = $state<string | null>(null);
 
   let primaryModLabel = $derived(osFamily === "macos" ? "⌘O" : "Ctrl+O");
+  let selectAllLabel = $derived(osFamily === "macos" ? "⌘A" : "Ctrl+A");
+  let selectedKeySet = $derived(new Set(selectedPaths.map((p) => normalizePathKey(p, osFamily))));
 
   let allExpanded = $derived(nodes.length > 0 && nodes.every((n) => n.IsExpanded));
   let allVisibleSelected = $derived.by(() => {
@@ -74,12 +99,111 @@
     return visibleCount > 0 && checkedCount === visibleCount;
   });
 
+  function isPrimaryMod(event: MouseEvent | KeyboardEvent): boolean {
+    return osFamily === "macos" ? event.metaKey : event.ctrlKey;
+  }
+
+  function removeManyPaths(paths: string[]) {
+    if (disabled || paths.length === 0) return;
+    const removedSet = new Set(paths.map((p) => normalizePathKey(p, osFamily)));
+    selectedPaths = selectedPaths.filter((p) => !removedSet.has(normalizePathKey(p, osFamily)));
+    if (selectionAnchorKey && removedSet.has(selectionAnchorKey)) {
+      selectionAnchorKey = null;
+    }
+    if (onRemoveMany) {
+      onRemoveMany(paths);
+    } else {
+      for (const path of paths) onRemoveFile(path);
+    }
+  }
+
+  function selectAllFiles() {
+    selectedPaths = nodes.map((n) => n.FilePath);
+    if (nodes.length > 0) {
+      selectionAnchorKey = normalizePathKey(nodes[0].FilePath, osFamily);
+    }
+  }
+
+  function clearSelection() {
+    selectedPaths = [];
+    selectionAnchorKey = null;
+  }
+
+  function applyRowSelectionClick(event: MouseEvent | PointerEvent, itemPath: string) {
+    const next = computeSelectionClick({
+      items: nodes,
+      getPath: (item) => item.FilePath,
+      clickedPath: itemPath,
+      currentSelected: selectedPaths,
+      selectionAnchorKey,
+      osFamily,
+      shiftKey: event.shiftKey,
+      primaryModKey: isPrimaryMod(event),
+    });
+    if (!next) return;
+    selectedPaths = next.selectedPaths;
+    selectionAnchorKey = next.selectionAnchorKey;
+  }
+
+  function stopRowDrag() {
+    const cleanup = dragCleanup;
+    dragCleanup = null;
+    draggingPath = null;
+    cleanup?.();
+  }
+
+  onDestroy(() => {
+    stopRowDrag();
+  });
+
+  function handleRowPointerDown(event: PointerEvent, itemPath: string, fileIdx: number) {
+    if (event.button !== 0) return;
+    const target = event.target as HTMLElement | null;
+    if (target?.closest("button:not(.file-caption-btn), a, input")) return;
+
+    const clickedCaption = Boolean(target?.closest(".file-caption-btn"));
+    const hasModifier = event.shiftKey || isPrimaryMod(event);
+
+    stopRowDrag();
+    dragCleanup = beginQueuePointerDrag({
+      startEvent: event,
+      itemPath,
+      canDrag: !disabled && nodes.length >= 2,
+      onDragStart: () => {
+        draggingPath = itemPath;
+        closeMenu();
+      },
+      onSwap: onReorder,
+      onClickWithoutDrag: (endEvent) => {
+        if (clickedCaption && !hasModifier) {
+          onToggleExpand(fileIdx);
+          selectedPaths = [itemPath];
+          selectionAnchorKey = normalizePathKey(itemPath, osFamily);
+        } else {
+          applyRowSelectionClick(endEvent, itemPath);
+        }
+      },
+      onEndOrCancel: () => {
+        dragCleanup = null;
+        draggingPath = null;
+      },
+    });
+  }
+
+  function moveByOffset(itemPath: string, delta: -1 | 1) {
+    const idx = nodes.findIndex((n) => n.FilePath === itemPath);
+    const target = nodes[idx + delta];
+    if (idx >= 0 && target) {
+      onReorder(itemPath, target.FilePath);
+    }
+  }
+
   function trackIcon(trackType: string): string {
-    const t = trackType.toLowerCase();
-    if (t === "video") return "Video";
-    if (t === "audio") return "Audio";
-    if (t === "subtitle") return "Subtitle";
-    if (t === "attachment") return "Font";
+    const kind = trackType.toLowerCase();
+    if (kind === "video") return "Video";
+    if (kind === "audio") return "Audio";
+    if (kind === "subtitle") return "Subtitle";
+    if (kind === "attachment") return "Font";
     return "Default";
   }
 
@@ -145,6 +269,13 @@
   function showMenuAt(event: MouseEvent, target: ContextMenuTarget) {
     event.preventDefault();
     event.stopPropagation();
+    if (target.kind === "file") {
+      const key = normalizePathKey(target.node.FilePath, osFamily);
+      if (!selectedKeySet.has(key)) {
+        selectedPaths = [target.node.FilePath];
+        selectionAnchorKey = key;
+      }
+    }
     menuTarget = target;
     menuAnchor = { x: event.clientX, y: event.clientY };
     menuPos = { x: event.clientX, y: event.clientY };
@@ -154,6 +285,46 @@
     menuTarget = null;
   }
 
+  function handleTreeKeyDown(event: KeyboardEvent) {
+    if (event.defaultPrevented || menuTarget || isTextInputTarget(event.target)) return;
+
+    if (isPrimaryMod(event) && event.key.toLowerCase() === "a") {
+      if (nodes.length > 0) {
+        event.preventDefault();
+        selectAllFiles();
+      }
+      return;
+    }
+
+    if ((event.key === "Delete" || event.key === "Backspace") && !disabled && selectedPaths.length > 0) {
+      event.preventDefault();
+      removeManyPaths([...selectedPaths]);
+      return;
+    }
+
+    if (event.key === "Escape" && selectedPaths.length > 0) {
+      event.preventDefault();
+      clearSelection();
+    }
+  }
+
+  onMount(() => {
+    const unbindMenu = bindFloatingDismiss({
+      isOpen: () => menuTarget !== null,
+      getElements: () => [menuEl],
+      onClose: closeMenu,
+    });
+    const onWindowKey = (event: KeyboardEvent) => {
+      if (!shortcutsActive || menuTarget) return;
+      handleTreeKeyDown(event);
+    };
+    window.addEventListener("keydown", onWindowKey);
+    return () => {
+      unbindMenu();
+      window.removeEventListener("keydown", onWindowKey);
+    };
+  });
+
   $effect(() => {
     if (menuTarget && nodes.length === 0 && menuTarget.kind !== "background") {
       menuTarget = null;
@@ -162,33 +333,9 @@
 
   $effect(() => {
     if (!menuTarget || !menuEl || typeof window === "undefined") return;
-    const rect = menuEl.getBoundingClientRect();
-    const pad = 8;
-    const maxX = Math.max(pad, window.innerWidth - rect.width - pad);
-    const maxY = Math.max(pad, window.innerHeight - rect.height - pad);
-    menuPos = {
-      x: Math.min(Math.max(pad, menuAnchor.x), maxX),
-      y: Math.min(Math.max(pad, menuAnchor.y), maxY),
-    };
+    menuPos = clampFloatingPosition(menuAnchor, menuEl.getBoundingClientRect());
   });
 </script>
-
-<svelte:window
-  onpointerdown={(e) => {
-    if (!menuTarget) return;
-    if (menuEl && menuEl.contains(e.target as Node)) return;
-    closeMenu();
-  }}
-  onscrollcapture={closeMenu}
-  onresize={closeMenu}
-  onblur={closeMenu}
-  onkeydown={(e) => {
-    if (e.key === "Escape" && menuTarget) {
-      e.preventDefault();
-      closeMenu();
-    }
-  }}
-/>
 
 {#if nodes.length === 0}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -210,9 +357,18 @@
     </div>
   </div>
 {:else}
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
     class="tree-shell drop-surface"
+    tabindex="0"
+    aria-label={t("extractor.tabTree")}
+    onkeydown={handleTreeKeyDown}
+    onclick={(e) => {
+      if (!(e.target as HTMLElement | null)?.closest("[data-file-path], button")) {
+        clearSelection();
+      }
+    }}
     oncontextmenu={(e) => showMenuAt(e, { kind: "background" })}
   >
     <DropDashedFrame subtle={true} />
@@ -244,13 +400,28 @@
 
     <div class="tree-list scroll-area">
       {#each nodes as fileNode, fIdx (fileNode.FilePath)}
+        {@const itemKey = normalizePathKey(fileNode.FilePath, osFamily)}
+        {@const status = fileStatuses[itemKey]}
+        {@const isSelected = selectedKeySet.has(itemKey)}
         {@const visibleChildren = fileNode.Children.filter((c) => c.IsVisible)}
         {@const selectedInFile = visibleChildren.filter((c) => c.CheckState === true).length}
         {@const nameParts = fileBaseAndExt(fileNode.FilePath)}
-        <div class="file-branch" class:has-selected={selectedInFile > 0}>
+        <div
+          data-file-path={fileNode.FilePath}
+          class="file-branch"
+          class:has-selected={selectedInFile > 0}
+          class:row-selected={isSelected}
+          class:row-draggable={!disabled && nodes.length > 1}
+          class:row-dragging={draggingPath === fileNode.FilePath}
+          class:row-running={status?.state === "running"}
+          class:row-success={status?.state === "success"}
+          class:row-error={status?.state === "error"}
+        >
           <!-- svelte-ignore a11y_no_static_element_interactions -->
           <div
             class="file-node-row"
+            aria-selected={isSelected}
+            onpointerdown={(e) => handleRowPointerDown(e, fileNode.FilePath, fIdx)}
             oncontextmenu={(e) => showMenuAt(e, { kind: "file", node: fileNode, fileIdx: fIdx })}
           >
             <button
@@ -294,13 +465,32 @@
               type="button"
               class="file-caption-btn"
               title={fileNode.FilePath}
-              onclick={() => onToggleExpand(fIdx)}
             >
               <span class="file-caption">{nameParts.stem}</span>
               {#if nameParts.ext}
                 <span class="file-ext">{nameParts.ext}</span>
               {/if}
             </button>
+
+            {#if status}
+              <span
+                class="row-badge tabular"
+                class:badge-running={status.state === "running"}
+                class:badge-success={status.state === "success"}
+                class:badge-error={status.state === "error"}
+                title={status.errorMessage ?? undefined}
+              >
+                {#if status.state === "running"}
+                  {Math.round(status.percent ?? 0)}%
+                {:else if status.state === "success"}
+                  {t("common.ready")}
+                {:else if status.state === "error"}
+                  {t("common.error")}
+                {:else}
+                  {t("common.idle")}
+                {/if}
+              </span>
+            {/if}
 
             <span
               class="track-count tabular"
@@ -315,6 +505,28 @@
             {/if}
 
             <div class="row-actions">
+              {#if status?.state === "success" && status.outputPath}
+                <button
+                  type="button"
+                  class="row-btn"
+                  title={t("queue.showResultTitle")}
+                  aria-label={t("queue.showResultAria", { name: nameParts.stem })}
+                  onclick={() => status.outputPath && api.openPathInShell(status.outputPath, true)}
+                >
+                  <SvgIcon name="Folder" size={15} strokeWidth={2.15} />
+                </button>
+              {:else if selectedInFile > 0}
+                <button
+                  type="button"
+                  class="row-btn"
+                  title={t("extractor.extractSingle")}
+                  aria-label={`${t("extractor.extractSingle")}: ${nameParts.stem}`}
+                  disabled={disabled || !canExtract}
+                  onclick={() => onExtractFile(fileNode)}
+                >
+                  <SvgIcon name="Play" size={15} strokeWidth={2.15} />
+                </button>
+              {/if}
               <button
                 type="button"
                 class="row-btn"
@@ -330,12 +542,16 @@
                 title={t("extractor.removeFileTitle")}
                 aria-label={t("extractor.removeFileAria", { name: nameParts.stem })}
                 {disabled}
-                onclick={() => onRemoveFile(fileNode.FilePath)}
+                onclick={() => removeManyPaths([fileNode.FilePath])}
               >
                 <SvgIcon name="Close" size={15} strokeWidth={2.2} />
               </button>
             </div>
           </div>
+
+          {#if status?.state === "error" && status.errorMessage}
+            <div class="row-error-note tree-error-note" title={status.errorMessage}>{status.errorMessage}</div>
+          {/if}
 
           {#if fileNode.IsExpanded}
             <div class="children-col" transition:slide={{ duration: prefersReducedMotion() ? 0 : 200 }}>
@@ -413,6 +629,13 @@
               {/if}
             </div>
           {/if}
+
+          {#if status?.state === "running"}
+            <div
+              class="row-progress-line"
+              style="width: {Math.min(100, Math.max(0, status.percent ?? 0))}%;"
+            ></div>
+          {/if}
         </div>
       {/each}
     </div>
@@ -436,15 +659,32 @@
     {#if menuTarget.kind === "file"}
       {@const activeNode = menuTarget.node}
       {@const activeIdx = menuTarget.fileIdx}
+      {@const selectedNodes = nodes.filter((n) =>
+        selectedKeySet.has(normalizePathKey(n.FilePath, osFamily)),
+      )}
+      {@const targetNodes = selectedNodes.length > 0 ? selectedNodes : [activeNode]}
+      {@const isMulti = targetNodes.length > 1}
+      {@const targetPaths = targetNodes.map((n) => n.FilePath)}
       {@const nameInfo = fileBaseAndExt(activeNode.FilePath)}
-      {@const hasSelectedTracks = activeNode.Children.some((c) => c.IsVisible && c.CheckState === true)}
-      <div class="ctx-head">
-        <span class="ctx-head-icon"><SvgIcon name="Video" size={14} strokeWidth={2.1} /></span>
-        <span class="ctx-head-title" title={activeNode.FilePath}>{nameInfo.stem}</span>
-        {#if activeNode.FileSizeStr}
-          <span class="ctx-head-meta tabular">{activeNode.FileSizeStr}</span>
-        {/if}
-      </div>
+      {@const activeOutput = fileStatuses[normalizePathKey(activeNode.FilePath, osFamily)]?.outputPath}
+      {@const hasSelectedTracks = targetNodes.some((n) =>
+        n.Children.some((c) => c.IsVisible && c.CheckState === true),
+      )}
+
+      {#if isMulti}
+        <div class="ctx-head">
+          <span class="ctx-head-icon"><SvgIcon name="List" size={14} strokeWidth={2.1} /></span>
+          <span class="ctx-head-title">{t("queue.selectedCount", { count: targetNodes.length })}</span>
+        </div>
+      {:else}
+        <div class="ctx-head">
+          <span class="ctx-head-icon"><SvgIcon name="Video" size={14} strokeWidth={2.1} /></span>
+          <span class="ctx-head-title" title={activeNode.FilePath}>{nameInfo.stem}</span>
+          {#if activeNode.FileSizeStr}
+            <span class="ctx-head-meta tabular">{activeNode.FileSizeStr}</span>
+          {/if}
+        </div>
+      {/if}
       <div class="ctx-sep"></div>
 
       <button
@@ -453,82 +693,165 @@
         role="menuitem"
         disabled={disabled || !canExtract || !hasSelectedTracks}
         onclick={() => {
-          onExtractFile(activeNode);
+          if (isMulti && onExtractSelected) {
+            onExtractSelected(targetNodes);
+          } else {
+            onExtractFile(activeNode);
+          }
           closeMenu();
         }}
       >
         <span class="ctx-ico"><SvgIcon name="Play" size={15} strokeWidth={2} /></span>
-        <span class="ctx-label">{t("extractor.extractSingle")}</span>
-      </button>
-      <button
-        type="button"
-        class="ctx-item"
-        role="menuitem"
-        onclick={() => {
-          onToggleExpand(activeIdx);
-          closeMenu();
-        }}
-      >
-        <span class="ctx-ico">
-          <SvgIcon name={activeNode.IsExpanded ? "ArrowUp" : "ArrowDown"} size={15} strokeWidth={2} />
-        </span>
         <span class="ctx-label">
-          {activeNode.IsExpanded ? t("extractor.ctxCollapseFile") : t("extractor.ctxExpandFile")}
+          {isMulti ? `${t("extractor.extractSelected")} (${targetNodes.length})` : t("extractor.extractSingle")}
         </span>
       </button>
 
+      {#if !isMulti}
+        <button
+          type="button"
+          class="ctx-item"
+          role="menuitem"
+          onclick={() => {
+            onToggleExpand(activeIdx);
+            closeMenu();
+          }}
+        >
+          <span class="ctx-ico">
+            <SvgIcon name={activeNode.IsExpanded ? "ArrowUp" : "ArrowDown"} size={15} strokeWidth={2} />
+          </span>
+          <span class="ctx-label">
+            {activeNode.IsExpanded ? t("extractor.ctxCollapseFile") : t("extractor.ctxExpandFile")}
+          </span>
+        </button>
+
+        <div class="ctx-sep"></div>
+        <button
+          type="button"
+          class="ctx-item"
+          role="menuitem"
+          {disabled}
+          onclick={() => {
+            onToggleFile(activeIdx, true);
+            closeMenu();
+          }}
+        >
+          <span class="ctx-ico"><SvgIcon name="Check" size={15} strokeWidth={2} /></span>
+          <span class="ctx-label">{t("extractor.ctxSelectAllTracks")}</span>
+        </button>
+        <button
+          type="button"
+          class="ctx-item"
+          role="menuitem"
+          {disabled}
+          onclick={() => {
+            onToggleFile(activeIdx, false);
+            closeMenu();
+          }}
+        >
+          <span class="ctx-ico"><SvgIcon name="Close" size={15} strokeWidth={2} /></span>
+          <span class="ctx-label">{t("extractor.ctxDeselectAllTracks")}</span>
+        </button>
+
+        <div class="ctx-sep"></div>
+        <button
+          type="button"
+          class="ctx-item"
+          role="menuitem"
+          onclick={() => {
+            api.openPathInShell(activeNode.FilePath, true);
+            closeMenu();
+          }}
+        >
+          <span class="ctx-ico"><SvgIcon name="Folder" size={15} strokeWidth={2} /></span>
+          <span class="ctx-label">{t("queue.openSourceFolder")}</span>
+        </button>
+        {#if activeOutput}
+          <button
+            type="button"
+            class="ctx-item"
+            role="menuitem"
+            onclick={() => {
+              api.openPathInShell(activeOutput, true);
+              closeMenu();
+            }}
+          >
+            <span class="ctx-ico"><SvgIcon name="ArrowUpRight" size={15} strokeWidth={2} /></span>
+            <span class="ctx-label">{t("queue.openResultFolder")}</span>
+          </button>
+        {/if}
+        <button
+          type="button"
+          class="ctx-item"
+          role="menuitem"
+          onclick={() => {
+            api.openMediaInfoWindow(activeNode.FilePath);
+            closeMenu();
+          }}
+        >
+          <span class="ctx-ico"><SvgIcon name="Info" size={15} strokeWidth={2} /></span>
+          <span class="ctx-label">{t("extractor.mediaInfoTitle")}</span>
+        </button>
+
+        {#if nodes.length > 1}
+          <div class="ctx-sep"></div>
+          <button
+            type="button"
+            class="ctx-item"
+            role="menuitem"
+            disabled={disabled || activeIdx <= 0}
+            onclick={() => {
+              moveByOffset(activeNode.FilePath, -1);
+              closeMenu();
+            }}
+          >
+            <span class="ctx-ico"><SvgIcon name="ArrowUp" size={15} strokeWidth={2} /></span>
+            <span class="ctx-label">{t("queue.moveUp")}</span>
+          </button>
+          <button
+            type="button"
+            class="ctx-item"
+            role="menuitem"
+            disabled={disabled || activeIdx >= nodes.length - 1}
+            onclick={() => {
+              moveByOffset(activeNode.FilePath, 1);
+              closeMenu();
+            }}
+          >
+            <span class="ctx-ico"><SvgIcon name="ArrowDown" size={15} strokeWidth={2} /></span>
+            <span class="ctx-label">{t("queue.moveDown")}</span>
+          </button>
+        {/if}
+      {/if}
+
       <div class="ctx-sep"></div>
+      {#if nodes.length > 1 && targetNodes.length < nodes.length}
+        <button
+          type="button"
+          class="ctx-item"
+          role="menuitem"
+          onclick={() => {
+            selectAllFiles();
+            closeMenu();
+          }}
+        >
+          <span class="ctx-ico"><SvgIcon name="Check" size={15} strokeWidth={2} /></span>
+          <span class="ctx-label">{t("queue.selectAll")}</span>
+          <span class="ctx-kbd">{selectAllLabel}</span>
+        </button>
+      {/if}
       <button
         type="button"
         class="ctx-item"
         role="menuitem"
-        {disabled}
         onclick={() => {
-          onToggleFile(activeIdx, true);
-          closeMenu();
-        }}
-      >
-        <span class="ctx-ico"><SvgIcon name="Check" size={15} strokeWidth={2} /></span>
-        <span class="ctx-label">{t("extractor.ctxSelectAllTracks")}</span>
-      </button>
-      <button
-        type="button"
-        class="ctx-item"
-        role="menuitem"
-        {disabled}
-        onclick={() => {
-          onToggleFile(activeIdx, false);
+          clearSelection();
           closeMenu();
         }}
       >
         <span class="ctx-ico"><SvgIcon name="Close" size={15} strokeWidth={2} /></span>
-        <span class="ctx-label">{t("extractor.ctxDeselectAllTracks")}</span>
-      </button>
-
-      <div class="ctx-sep"></div>
-      <button
-        type="button"
-        class="ctx-item"
-        role="menuitem"
-        onclick={() => {
-          api.openPathInShell(activeNode.FilePath, true);
-          closeMenu();
-        }}
-      >
-        <span class="ctx-ico"><SvgIcon name="Folder" size={15} strokeWidth={2} /></span>
-        <span class="ctx-label">{t("extractor.ctxOpenInFolder")}</span>
-      </button>
-      <button
-        type="button"
-        class="ctx-item"
-        role="menuitem"
-        onclick={() => {
-          api.openMediaInfoWindow(activeNode.FilePath);
-          closeMenu();
-        }}
-      >
-        <span class="ctx-ico"><SvgIcon name="Info" size={15} strokeWidth={2} /></span>
-        <span class="ctx-label">{t("extractor.mediaInfoTitle")}</span>
+        <span class="ctx-label">{t("queue.clearSelection")}</span>
+        <span class="ctx-kbd">Esc</span>
       </button>
 
       <div class="ctx-sep"></div>
@@ -538,13 +861,16 @@
         role="menuitem"
         {disabled}
         onclick={() => {
-          const path = activeNode.FilePath;
           closeMenu();
-          onRemoveFile(path);
+          removeManyPaths(targetPaths);
         }}
       >
         <span class="ctx-ico"><SvgIcon name="Trash" size={15} strokeWidth={2} /></span>
-        <span class="ctx-label">{t("extractor.removeFileTitle")}</span>
+        <span class="ctx-label">
+          {isMulti
+            ? t("queue.removeSelected", { count: targetNodes.length })
+            : t("queue.removeFromQueue")}
+        </span>
       </button>
     {:else if menuTarget.kind === "track"}
       {@const activeNode = menuTarget.node}
@@ -668,7 +994,7 @@
         }}
       >
         <span class="ctx-ico"><SvgIcon name="Folder" size={15} strokeWidth={2} /></span>
-        <span class="ctx-label">{t("extractor.ctxOpenInFolder")}</span>
+        <span class="ctx-label">{t("queue.openSourceFolder")}</span>
       </button>
       <button
         type="button"
@@ -693,6 +1019,21 @@
       <div class="ctx-sep"></div>
 
       {#if nodes.length > 0}
+        {#if nodes.length > 1}
+          <button
+            type="button"
+            class="ctx-item"
+            role="menuitem"
+            onclick={() => {
+              selectAllFiles();
+              closeMenu();
+            }}
+          >
+            <span class="ctx-ico"><SvgIcon name="Check" size={15} strokeWidth={2} /></span>
+            <span class="ctx-label">{t("queue.selectAll")}</span>
+            <span class="ctx-kbd">{selectAllLabel}</span>
+          </button>
+        {/if}
         <button
           type="button"
           class="ctx-item"
@@ -769,7 +1110,7 @@
           }}
         >
           <span class="ctx-ico"><SvgIcon name="Eraser" size={15} strokeWidth={2} /></span>
-          <span class="ctx-label">{t("extractor.clearList")}</span>
+          <span class="ctx-label">{t("queue.clearAll")}</span>
         </button>
       {/if}
     {/if}
@@ -777,48 +1118,6 @@
 {/if}
 
 <style>
-  .drop-empty {
-    flex: 1;
-    min-height: 0;
-    padding: 24px;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    text-align: center;
-    gap: 10px;
-  }
-
-  .drop-icon {
-    width: 68px;
-    height: 68px;
-    border-radius: 20px;
-    background: var(--accent-soft);
-    color: var(--accent-ink);
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    margin-bottom: 6px;
-  }
-
-  .drop-title {
-    font-size: 14.5px;
-    font-weight: 600;
-  }
-
-  .drop-hint {
-    margin: 0;
-    font-size: 12px;
-    color: var(--text-secondary);
-    max-width: 440px;
-  }
-
-  .drop-btns {
-    display: flex;
-    gap: 8px;
-    margin-top: 8px;
-  }
-
   .tree-shell {
     position: relative;
     flex: 1;
@@ -829,6 +1128,7 @@
     display: flex;
     flex-direction: column;
     gap: 7px;
+    outline: none;
   }
 
   .tree-toolbar {
@@ -879,15 +1179,58 @@
   }
 
   .file-branch {
+    position: relative;
+    overflow: hidden;
     border-radius: var(--radius-md);
     background: var(--surface-queue-card);
     border: 1px solid transparent;
     padding: 7px 10px;
-    transition: border-color 180ms var(--ease-standard), background-color 180ms var(--ease-standard);
+    transition:
+      border-color 180ms var(--ease-standard),
+      background-color 180ms var(--ease-standard),
+      box-shadow 170ms var(--ease-standard);
   }
 
-  .file-branch.has-selected {
-    border-color: transparent;
+  .file-branch.row-draggable {
+    cursor: grab;
+  }
+
+  .file-branch.row-dragging {
+    cursor: grabbing;
+    user-select: none;
+    z-index: 2;
+    background: var(--surface-queue-card-hover);
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22);
+  }
+
+  .file-branch:hover {
+    background: var(--surface-queue-card-hover);
+  }
+
+  .file-branch.row-selected {
+    background: color-mix(in srgb, var(--accent) 16%, var(--surface-queue-card));
+    box-shadow: inset 3px 0 0 var(--accent);
+  }
+
+  .file-branch.row-selected:hover {
+    background: color-mix(in srgb, var(--accent) 22%, var(--surface-queue-card));
+  }
+
+  .file-branch.row-running {
+    background: color-mix(in srgb, var(--accent-soft) 30%, var(--surface-queue-card));
+  }
+
+  .file-branch.row-success {
+    background: color-mix(in srgb, var(--success-soft) 24%, var(--surface-queue-card));
+  }
+
+  .file-branch.row-error {
+    background: color-mix(in srgb, var(--danger-soft) 28%, var(--surface-queue-card));
+  }
+
+  .tree-error-note {
+    margin-top: 3px;
+    padding-left: 56px;
   }
 
   .file-node-row {
@@ -1041,33 +1384,8 @@
     flex-shrink: 0;
   }
 
-  .row-actions {
-    display: inline-flex;
-    align-items: center;
-    gap: 2px;
-    flex-shrink: 0;
-  }
-
-  .row-btn {
-    width: 28px;
-    height: 28px;
-    border: none;
-    border-radius: var(--radius-sm);
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
+  .file-branch:hover .row-btn:not(:disabled) {
     color: var(--text-secondary);
-    flex-shrink: 0;
-  }
-
-  .row-btn:hover:not(:disabled) {
-    background: var(--surface-hover-accent);
-    color: var(--text-primary);
-  }
-
-  .row-btn-del:hover:not(:disabled) {
-    background: var(--danger-soft);
-    color: var(--danger-ink);
   }
 
   .children-col {
@@ -1185,38 +1503,6 @@
     color: var(--text-secondary);
     font-family: var(--font-mono);
     font-size: 12px;
-  }
-
-  .ctx-head {
-    display: flex;
-    align-items: center;
-    gap: 7px;
-    padding: 5px 8px 6px;
-    min-width: 0;
-  }
-
-  .ctx-head-icon {
-    display: inline-flex;
-    align-items: center;
-    color: var(--cat-video, var(--accent-ink));
-    flex-shrink: 0;
-  }
-
-  .ctx-head-title {
-    flex: 1;
-    min-width: 0;
-    font-size: 12px;
-    font-weight: 600;
-    color: var(--text-primary);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .ctx-head-meta {
-    font-size: 12px;
-    color: var(--text-muted);
-    flex-shrink: 0;
   }
 
   @media (prefers-reduced-motion: reduce) {

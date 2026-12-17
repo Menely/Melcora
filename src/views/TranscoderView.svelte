@@ -1,19 +1,37 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
-  import type { UnlistenFn } from "@tauri-apps/api/event";
   import FileQueue, { type FileQueueStatus } from "../components/FileQueue.svelte";
+  import PathProgressField from "../components/PathProgressField.svelte";
+  import SvgIcon from "../components/SvgIcon.svelte";
+  import ToolGuidePanel from "../components/ToolGuidePanel.svelte";
   import ToolLogsPanel from "../components/ToolLogsPanel.svelte";
   import ToolStatusCard from "../components/ToolStatusCard.svelte";
-  import PathProgressField from "../components/PathProgressField.svelte";
-  import TranscoderGuidePanel from "../components/transcoder/TranscoderGuidePanel.svelte";
   import TranscoderSettings from "../components/transcoder/TranscoderSettings.svelte";
-  import SvgIcon from "../components/SvgIcon.svelte";
-  import { api, events, normalizePathKey, pickFilesDialog, pickDirectoryDialog } from "../lib/ipc";
+  import { api, events, normalizePathKey, pickDirectoryDialog, pickFilesDialog } from "../lib/ipc";
   import { formatBytesLocalized, t } from "../lib/i18n/index.svelte";
-  import { mergeSettingsDraft } from "../lib/settingsDraft";
+  import { ToolSettingsSync } from "../lib/settingsAutosave";
   import { slidingPill } from "../lib/slidingPill";
-  import { computeQueueStatusCounts } from "../lib/toolStatusSummary";
-  import { computeWeightedBatchProgress, defaultTranscoderOptions, elapsedActiveSeconds, estimateRemainingSeconds, formatDurationClock, mergeVideoQueue, progressBelongsToRun } from "../lib/transcoder";
+  import {
+    isTextInputTarget,
+    parentDirectoryOf,
+    parseClipboardPaths,
+    reorderQueueByPath,
+    resolveAutoOutputDirectory,
+  } from "../lib/toolQueue";
+  import {
+    BatchRunClock,
+    bindToolProgressListener,
+    cancelOperationBestEffort,
+    dispatchOperationControl,
+    isOperationCancelledError,
+  } from "../lib/toolRunController";
+  import { computeQueueStatusCounts, resolveQueueSummaryKind } from "../lib/toolStatusSummary";
+  import {
+    computeWeightedBatchProgress,
+    defaultTranscoderOptions,
+    mergeVideoQueue,
+    progressBelongsToRun,
+  } from "../lib/transcoder";
   import type { AppSettings, LogEntry, ScannedFileEntry, TranscoderOptions, TranscoderProgress } from "../lib/types";
 
   let {
@@ -40,11 +58,7 @@
   let selected = $state<string[]>([]);
   let pane = $state<"files" | "logs" | "guide">("files");
   let settingsTab = $state<"encoding" | "filters" | "streams" | "output">("encoding");
-  let syncedSettings = false;
-  let previousSettings: AppSettings | null = null;
-  let lastSavedSig = "";
-  let autoSaveTimer: ReturnType<typeof setTimeout> | null = null;
-  let pendingSettingsToSave: AppSettings | null = null;
+  let outputDirManual = $state(false);
   let activeOperation = $state<string | null>(null);
   let paused = $state(false);
   let cancelling = $state(false);
@@ -55,18 +69,20 @@
   let currentFile = $state("");
   let message = $state("");
   let errorMessage = $state("");
-  let completed = $state(0);
-  let total = $state(0);
   let etaText = $state("--");
+  let cancelRequested = false;
   let disposed = false;
   let scanTail: Promise<void> = Promise.resolve();
   // Operation-local lookup cache; it is not rendered state.
   let runPaths = new Set<string>();
   let runWeights = new Map<string, number>();
-  let startedAtMs = 0;
-  let pausedMsAccumulated = 0;
-  let pauseStartedAtMs = 0;
-  let lastEtaSeconds: number | null = null;
+  const runClock = new BatchRunClock();
+  const settingsSync = new ToolSettingsSync(
+    api,
+    (saved) => onSettingsChanged(saved),
+    (error) => console.warn("Failed to persist transcoder settings:", error),
+  );
+  const flushPendingSettings = () => settingsSync.flush();
 
   let running = $derived(activeOperation !== null);
   let disabled = $derived(running || scanning > 0);
@@ -128,22 +144,28 @@
       return options.outputDirectory.trim();
     }
     if (options.saveAlongsideOriginal && files.length > 0) {
-      const p = files[0].path;
-      const slash = Math.max(p.lastIndexOf("\\"), p.lastIndexOf("/"));
-      return slash > 0 ? p.slice(0, slash) : "";
+      return parentDirectoryOf(files[0].path);
     }
     return "";
   });
 
+  const STATUS_LABELS = {
+    paused: "common.statusPaused",
+    running: "common.statusRunning",
+    error: "common.statusError",
+    success: "common.statusDone",
+    ready: "common.statusReady",
+    idle: "common.statusIdle",
+  } as const;
+
   let summaryStatus = $derived.by(() => {
-    if (running && paused) return { kind: "paused" as const, label: t("transcoder.statusPaused") };
-    if (running) return { kind: "running" as const, label: t("transcoder.statusRunning") };
-    if (errorMessages.length > 0) return { kind: "error" as const, label: t("transcoder.statusError") };
-    if (completed > 0 && total > 0 && completed >= total) {
-      return { kind: "success" as const, label: t("transcoder.statusDone") };
-    }
-    if (files.length > 0) return { kind: "ready" as const, label: t("transcoder.statusReady") };
-    return { kind: "idle" as const, label: t("transcoder.statusIdle") };
+    const kind = resolveQueueSummaryKind({
+      running,
+      paused,
+      hasErrors: errorMessages.length > 0,
+      counts: queueCounts,
+    });
+    return { kind, label: t(STATUS_LABELS[kind]) };
   });
 
   function receiveProgress(event: TranscoderProgress) {
@@ -157,23 +179,15 @@
       };
     }
     progress = Math.max(progress, Math.min(100, Math.max(0, report.OverallPercent ?? 0)));
-    completed = report.CompletedJobs;
     currentFile = report.FileName;
-    if (!paused && startedAtMs > 0) {
+    if (!paused) {
       const weightedPct =
         runPaths.size > 0
           ? computeWeightedBatchProgress(runPaths, runWeights, statuses)
           : Math.min(100, Math.max(0, report.OverallPercent ?? 0));
-      const activeElapsed = elapsedActiveSeconds(
-        startedAtMs,
-        pausedMsAccumulated,
-        pauseStartedAtMs,
-        Date.now(),
-      );
-      const nextEta = estimateRemainingSeconds(activeElapsed, weightedPct, lastEtaSeconds);
+      const nextEta = runClock.estimateEtaText(weightedPct, paused);
       if (nextEta !== null) {
-        lastEtaSeconds = nextEta;
-        etaText = formatDurationClock(nextEta);
+        etaText = nextEta;
       }
     }
   }
@@ -189,93 +203,53 @@
   }
 
   $effect(() => {
-    if (!settings || settings === previousSettings) return;
-    const draft = buildTranscoderSettings() ?? settings;
-    const effectiveSettings = mergeSettingsDraft(previousSettings, settings, draft);
-    if (autoSaveTimer !== null) {
-      clearTimeout(autoSaveTimer);
-      autoSaveTimer = null;
-    }
-    pendingSettingsToSave = null;
-    previousSettings = settings;
-    if (effectiveSettings.TranscoderOptions) {
-      options = { ...defaultTranscoderOptions(), ...effectiveSettings.TranscoderOptions };
-    }
-    const nextTab = effectiveSettings.TranscoderSettingsTab;
-    settingsTab =
-      nextTab === "filters" || nextTab === "streams" || nextTab === "output" ? nextTab : "encoding";
-    const nextPane = effectiveSettings.TranscoderLeftPane;
-    pane = nextPane === "logs" || nextPane === "guide" ? nextPane : "files";
-    syncedSettings = true;
-    lastSavedSig = JSON.stringify(settings);
+    settingsSync.syncIncoming(
+      settings,
+      buildTranscoderSettings() ?? (settings as AppSettings),
+      (effectiveSettings) => {
+        if (effectiveSettings.TranscoderOptions) {
+          options = { ...defaultTranscoderOptions(), ...effectiveSettings.TranscoderOptions };
+          outputDirManual = false;
+        }
+        const nextTab = effectiveSettings.TranscoderSettingsTab;
+        settingsTab =
+          nextTab === "filters" || nextTab === "streams" || nextTab === "output" ? nextTab : "encoding";
+        const nextPane = effectiveSettings.TranscoderLeftPane;
+        pane = nextPane === "logs" || nextPane === "guide" ? nextPane : "files";
+      },
+    );
   });
 
   $effect(() => {
-    if (!syncedSettings || !settings) return;
-    const next = buildTranscoderSettings();
-    if (!next) return;
-    const sig = JSON.stringify(next);
-    if (sig === lastSavedSig) return;
-    pendingSettingsToSave = next;
-    if (autoSaveTimer !== null) clearTimeout(autoSaveTimer);
-    autoSaveTimer = setTimeout(() => {
-      autoSaveTimer = null;
-      pendingSettingsToSave = null;
-      lastSavedSig = sig;
-      api
-        .saveSettings(next)
-        .then(([saved]) => onSettingsChanged(saved))
-        .catch(() => {
-          lastSavedSig = "";
-        });
-    }, 150);
+    settingsSync.scheduleSave(buildTranscoderSettings());
   });
 
-  function flushPendingSettings() {
-    if (autoSaveTimer !== null) {
-      clearTimeout(autoSaveTimer);
-      autoSaveTimer = null;
-    }
-    if (!pendingSettingsToSave) return;
-    const toSave = pendingSettingsToSave;
-    pendingSettingsToSave = null;
-    lastSavedSig = JSON.stringify(toSave);
-    void api
-      .saveSettings(toSave)
-      .then(([saved]) => onSettingsChanged(saved))
-      .catch(() => {
-        lastSavedSig = "";
-      });
-  }
-
   onMount(() => {
-    let stop: UnlistenFn | undefined;
     if (typeof window !== "undefined") {
       window.addEventListener("beforeunload", flushPendingSettings);
     }
-    void events
-      .onTranscodingProgress(receiveProgress)
-      .then((unlisten) => {
-        if (disposed) unlisten();
-        else {
-          stop = unlisten;
-          progressReady = true;
-        }
-      })
-      .catch((error) => {
-        if (!disposed) errorMessage = t("transcoder.eventError", { error: String(error) });
-      });
+    const stopProgress = bindToolProgressListener({
+      subscribe: events.onTranscodingProgress,
+      handler: receiveProgress,
+      isDisposed: () => disposed,
+      onReady: () => {
+        progressReady = true;
+      },
+      onError: (error) => {
+        errorMessage = t("transcoder.eventError", { error: String(error) });
+      },
+    });
     return () => {
       disposed = true;
       if (typeof window !== "undefined") {
         window.removeEventListener("beforeunload", flushPendingSettings);
       }
-      flushPendingSettings();
-      stop?.();
+      settingsSync.dispose();
+      stopProgress();
+      runPaths.clear();
+      runWeights.clear();
       if (activeOperation) {
-        void api.cancelOperation("transcoder").catch((error) => {
-          errorMessage = t("transcoder.controlError", { error: String(error) });
-        });
+        cancelOperationBestEffort(() => api.cancelOperation("transcoder"), "transcoder unmount");
       }
     };
   });
@@ -291,13 +265,23 @@
 
   async function addPaths(paths: string[]) {
     if (running || paths.length === 0) return;
+    errorMessage = "";
     scanning++;
     const task = scanTail.then(async () => {
       try {
         const scanned = await api.scanPathsForFiles(paths);
         if (disposed) return;
+        const wasEmpty = files.length === 0;
         const merged = mergeVideoQueue(files, scanned, osFamily);
         files = merged.files;
+        if (pane !== "files" && merged.files.length > 0) pane = "files";
+        const autoDir = resolveAutoOutputDirectory({
+          firstFilePath: files[0]?.path,
+          currentOutputDir: options.outputDirectory,
+          manualOutputDir: outputDirManual,
+          wasEmpty,
+        });
+        if (autoDir) options.outputDirectory = autoDir;
         message = merged.unsupported ? t("transcoder.unsupported", { count: merged.unsupported }) : "";
       } catch (error) {
         if (!disposed) errorMessage = t("transcoder.scanError", { error: String(error) });
@@ -334,7 +318,7 @@
         ]),
       );
     } catch (error) {
-      errorMessage = t("transcoder.scanError", { error: String(error) });
+      if (!disposed) errorMessage = t("transcoder.scanError", { error: String(error) });
     }
   }
 
@@ -343,27 +327,33 @@
       const folder = await pickDirectoryDialog();
       if (folder) await addPaths([folder]);
     } catch (error) {
-      errorMessage = t("transcoder.scanError", { error: String(error) });
+      if (!disposed) errorMessage = t("transcoder.scanError", { error: String(error) });
     }
   }
 
   async function chooseOutput() {
     try {
       const folder = await pickDirectoryDialog();
-      if (folder) options.outputDirectory = folder;
+      if (folder && !disposed) {
+        options.outputDirectory = folder;
+        outputDirManual = true;
+      }
     } catch (error) {
-      errorMessage = t("transcoder.scanError", { error: String(error) });
+      if (!disposed) errorMessage = t("transcoder.scanError", { error: String(error) });
     }
   }
 
   function removeFiles(paths: string[]) {
-    if (disabled) return;
+    if (disabled || paths.length === 0) return;
     const removed = new Set(paths.map(key));
     files = files.filter((file) => !removed.has(key(file.path)));
     selected = selected.filter((path) => !removed.has(key(path)));
     statuses = Object.fromEntries(
-      Object.entries(statuses).filter(([path]) => !removed.has(path)),
+      Object.entries(statuses).filter(([pathKey]) => !removed.has(pathKey)),
     );
+    if (files.length === 0) {
+      clearQueue();
+    }
   }
 
   function clearQueue() {
@@ -371,14 +361,11 @@
     files = [];
     selected = [];
     statuses = {};
+    options.outputDirectory = "";
+    outputDirManual = false;
     progress = 0;
-    completed = 0;
-    total = 0;
     etaText = "--";
-    startedAtMs = 0;
-    pausedMsAccumulated = 0;
-    pauseStartedAtMs = 0;
-    lastEtaSeconds = null;
+    runClock.reset();
     runWeights.clear();
     currentFile = "";
     message = "";
@@ -386,13 +373,9 @@
   }
 
   function reorder(fromPath: string, toPath: string) {
-    if (disabled || fromPath === toPath) return;
-    const next = [...files];
-    const from = next.findIndex((file) => file.path === fromPath);
-    const to = next.findIndex((file) => file.path === toPath);
-    if (from < 0 || to < 0) return;
-    next.splice(to, 0, ...next.splice(from, 1));
-    files = next;
+    if (disabled) return;
+    const next = reorderQueueByPath(files, (file) => file.path, fromPath, toPath);
+    if (next) files = next;
   }
 
   async function start(paths = files.map((file) => file.path)) {
@@ -405,18 +388,16 @@
       errorMessage = t("transcoder.outputRequired");
       return;
     }
+    await settingsSync.persistNow(buildTranscoderSettings());
+
     const operationId = crypto.randomUUID();
     activeOperation = operationId;
     paused = false;
     cancelling = false;
+    cancelRequested = false;
     progress = 0;
-    completed = 0;
-    total = paths.length;
     etaText = "--";
-    startedAtMs = Date.now();
-    pausedMsAccumulated = 0;
-    pauseStartedAtMs = 0;
-    lastEtaSeconds = null;
+    runClock.start();
     currentFile = "";
     message = "";
     errorMessage = "";
@@ -425,9 +406,12 @@
       files.map((file) => [key(file.path), file.sizeBytes > 0 ? file.sizeBytes : 1]),
     );
     runWeights = new Map(paths.map((path) => [key(path), sizeByKey.get(key(path)) ?? 1]));
+    const pendingStatuses: Record<string, FileQueueStatus> = { ...statuses };
     for (const path of paths) {
-      statuses[key(path)] = { state: "pending", percent: 0 };
+      pendingStatuses[key(path)] = { state: "pending", percent: 0 };
     }
+    statuses = pendingStatuses;
+
     const snapshot: TranscoderOptions = {
       ...options,
       outputDirectory: options.outputDirectory.trim(),
@@ -435,57 +419,62 @@
     try {
       const results = await api.startTranscoding(paths, snapshot, operationId);
       if (disposed || activeOperation !== operationId) return;
+      const finishedStatuses: Record<string, FileQueueStatus> = { ...statuses };
       for (const result of results) {
         if (!result.InputFilePath) continue;
-        statuses[key(result.InputFilePath)] = {
+        finishedStatuses[key(result.InputFilePath)] = {
           state: result.IsSuccess ? "success" : "error",
           percent: result.IsSuccess ? 100 : 0,
           outputPath: result.OutputFilePath,
           errorMessage: result.ErrorMessage,
         };
       }
-      completed = results.length;
+      statuses = finishedStatuses;
       const success = results.filter((result) => result.IsSuccess).length;
-      message = cancelling
+      const wasCancelled = cancelling || cancelRequested;
+      message = wasCancelled
         ? t("transcoder.cancelled")
         : t("transcoder.completed", {
             success,
             total: paths.length,
             errors: results.length - success,
           });
-      if (!cancelling) {
+      if (!wasCancelled) {
         progress = 100;
-        etaText = formatDurationClock(
-          elapsedActiveSeconds(startedAtMs, pausedMsAccumulated, pauseStartedAtMs, Date.now()),
-        );
+        etaText = runClock.formatElapsedText();
       } else {
         etaText = "--";
       }
     } catch (error) {
       if (!disposed) {
         etaText = "--";
-        errorMessage = cancelling
-          ? t("transcoder.cancelled")
-          : t("transcoder.failed", { error: String(error) });
+        if (isOperationCancelledError(error, cancelling || cancelRequested)) {
+          message = t("transcoder.cancelled");
+        } else {
+          errorMessage = t("transcoder.failed", { error: String(error) });
+        }
       }
     } finally {
       if (!disposed && activeOperation === operationId) {
+        const finalStatuses: Record<string, FileQueueStatus> = { ...statuses };
+        let changed = false;
         for (const path of paths) {
-          if (statuses[key(path)]?.state === "pending" || statuses[key(path)]?.state === "running") {
-            statuses[key(path)] = {
+          const st = finalStatuses[key(path)]?.state;
+          if (st === "pending" || st === "running") {
+            finalStatuses[key(path)] = {
               state: "error",
               errorMessage: errorMessage || t("transcoder.cancelled"),
             };
+            changed = true;
           }
         }
+        if (changed) statuses = finalStatuses;
         activeOperation = null;
         paused = false;
         cancelling = false;
+        cancelRequested = false;
         controlling = false;
-        startedAtMs = 0;
-        pausedMsAccumulated = 0;
-        pauseStartedAtMs = 0;
-        lastEtaSeconds = null;
+        runClock.reset();
         runPaths.clear();
         runWeights.clear();
       }
@@ -493,47 +482,33 @@
   }
 
   async function control(action: "pause" | "resume" | "cancel") {
-    if (!running || controlling || cancelling) return;
-    const operationId = activeOperation;
-    controlling = true;
-    try {
-      const accepted = await (action === "pause"
-        ? api.pauseOperation("transcoder")
-        : action === "resume"
-          ? api.resumeOperation("transcoder")
-          : api.cancelOperation("transcoder"));
-      if (disposed || activeOperation !== operationId) return;
-      if (!accepted) return;
-      if (action === "cancel") {
-        cancelling = true;
-        paused = false;
-        if (pauseStartedAtMs > 0) {
-          pausedMsAccumulated += Math.max(0, Date.now() - pauseStartedAtMs);
-          pauseStartedAtMs = 0;
-        }
-      } else if (action === "pause") {
-        paused = true;
-        if (pauseStartedAtMs === 0) pauseStartedAtMs = Date.now();
-      } else {
-        paused = false;
-        if (pauseStartedAtMs > 0) {
-          pausedMsAccumulated += Math.max(0, Date.now() - pauseStartedAtMs);
-          pauseStartedAtMs = 0;
-        }
-      }
-    } catch (error) {
-      if (!disposed && activeOperation === operationId) {
+    if (action === "cancel") cancelRequested = true;
+    const accepted = await dispatchOperationControl({
+      action,
+      operationId: activeOperation,
+      getCurrentOperationId: () => activeOperation,
+      isDisposed: () => disposed,
+      isControlling: () => controlling,
+      isCancelling: () => cancelling,
+      setControlling: (v) => (controlling = v),
+      setCancelling: (v) => (cancelling = v),
+      setPaused: (v) => (paused = v),
+      clock: runClock,
+      pauseOp: () => api.pauseOperation("transcoder"),
+      resumeOp: () => api.resumeOperation("transcoder"),
+      cancelOp: () => api.cancelOperation("transcoder"),
+      onError: (error) => {
         errorMessage = t("transcoder.controlError", { error: String(error) });
-      }
-    } finally {
-      if (!disposed && activeOperation === operationId) controlling = false;
-    }
+      },
+    });
+    if (!accepted && action === "cancel") cancelRequested = false;
   }
 
   function handleKey(event: KeyboardEvent) {
     if (
       !isActive ||
       disabled ||
+      isTextInputTarget(event.target) ||
       !(event.ctrlKey || (osFamily === "macos" && event.metaKey)) ||
       event.key.toLowerCase() !== "o"
     ) {
@@ -544,19 +519,8 @@
   }
 
   function handlePaste(event: ClipboardEvent) {
-    if (
-      !isActive ||
-      disabled ||
-      /^(INPUT|TEXTAREA|SELECT)$/.test((event.target as HTMLElement | null)?.tagName ?? "")
-    ) {
-      return;
-    }
-    const paths =
-      event.clipboardData
-        ?.getData("text")
-        .split(/\r?\n/)
-        .map((line) => line.trim().replace(/^"(.*)"$/, "$1"))
-        .filter(Boolean) ?? [];
+    if (!isActive || disabled || isTextInputTarget(event.target)) return;
+    const paths = parseClipboardPaths(event.clipboardData?.getData("text"));
     if (paths.length) void addPaths(paths);
   }
 </script>
@@ -597,8 +561,8 @@
             type="button"
             class="seg-btn icon-seg-btn"
             class:active={pane === "guide"}
-            title={t("transcoder.tabGuide")}
-            aria-label={t("transcoder.tabGuide")}
+            title={t("common.tabGuide")}
+            aria-label={t("common.tabGuide")}
             onclick={() => (pane = "guide")}
           >
             <SvgIcon name="Guide" size={18} strokeWidth={2.5} />
@@ -618,6 +582,7 @@
               bind:selectedPaths={selected}
               {osFamily}
               {disabled}
+              shortcutsActive={isActive && pane === "files"}
               emptyTitle={t("transcoder.emptyTitle")}
               emptyHint={t("transcoder.emptyHint")}
               singleActionLabel={t("transcoder.start")}
@@ -639,7 +604,10 @@
               emptyText={t("transcoder.logsEmpty")}
             />
           {:else}
-            <TranscoderGuidePanel />
+            <ToolGuidePanel
+              loadRu={() => import("../content/transcoder-guide.ru.md?raw")}
+              loadEn={() => import("../content/transcoder-guide.en.md?raw")}
+            />
           {/if}
         </div>
       {/key}
@@ -657,11 +625,14 @@
           active={running || scanning > 0}
           indeterminate={scanning > 0}
           {progress}
+          oninput={() => {
+            outputDirManual = Boolean(options.outputDirectory.trim());
+          }}
           statusText={
             scanning > 0
               ? t("transcoder.scanning")
               : paused
-                ? t("transcoder.statusPaused")
+                ? t("common.statusPaused")
                 : running
                   ? etaText !== "--"
                     ? `${t("transcoder.running")} · ${t("common.remaining")}: ${etaText}`

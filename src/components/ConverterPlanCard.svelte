@@ -1,5 +1,7 @@
 <script lang="ts">
+  import { onMount } from "svelte";
   import { fly } from "svelte/transition";
+  import { bindFloatingDismiss, clampFloatingPosition } from "../lib/floatingMenu";
   import { api } from "../lib/ipc";
   import { prefersReducedMotion } from "../lib/motion";
   import { portal } from "../lib/portal";
@@ -67,37 +69,19 @@
     menuItem = null;
   }
 
-  function handleWindowPointerDown(event: PointerEvent) {
-    if (!menuOpen) return;
-    if (menuEl && menuEl.contains(event.target as Node)) return;
-    closeMenu();
-  }
+  onMount(() =>
+    bindFloatingDismiss({
+      isOpen: () => menuOpen,
+      getElements: () => [menuEl],
+      onClose: closeMenu,
+    }),
+  );
 
   $effect(() => {
     if (!menuOpen || !menuEl || typeof window === "undefined") return;
-    const rect = menuEl.getBoundingClientRect();
-    const pad = 8;
-    const maxX = Math.max(pad, window.innerWidth - rect.width - pad);
-    const maxY = Math.max(pad, window.innerHeight - rect.height - pad);
-    menuPos = {
-      x: Math.min(Math.max(pad, menuAnchor.x), maxX),
-      y: Math.min(Math.max(pad, menuAnchor.y), maxY),
-    };
+    menuPos = clampFloatingPosition(menuAnchor, menuEl.getBoundingClientRect());
   });
 </script>
-
-<svelte:window
-  onpointerdown={handleWindowPointerDown}
-  onscrollcapture={closeMenu}
-  onresize={closeMenu}
-  onblur={closeMenu}
-  onkeydown={(e) => {
-    if (e.key === "Escape" && menuOpen) {
-      e.preventDefault();
-      closeMenu();
-    }
-  }}
-/>
 
 <div class="plan-card panel">
   <div class="plan-head">{t("converter.planTitle")}</div>

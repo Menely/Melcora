@@ -1,6 +1,5 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
-  import type { UnlistenFn } from "@tauri-apps/api/event";
   import FileQueue, { type FileQueueStatus } from "../components/FileQueue.svelte";
   import PathProgressField from "../components/PathProgressField.svelte";
   import SvgIcon from "../components/SvgIcon.svelte";
@@ -12,16 +11,27 @@
   import { formatBytesLocalized, t } from "../lib/i18n/index.svelte";
   import {
     bgRemovalProgressBelongsToRun,
+    computeWeightedBatchProgress,
     defaultBackgroundRemoverOptions,
-    elapsedActiveSeconds,
-    estimateRemainingSeconds,
     formatBackgroundRemoverBadge,
-    formatDurationClock,
     mergeBackgroundRemoverQueue,
   } from "../lib/backgroundRemover";
-  import { computeQueueStatusCounts } from "../lib/toolStatusSummary";
-  import { mergeSettingsDraft } from "../lib/settingsDraft";
+  import { ToolSettingsSync } from "../lib/settingsAutosave";
+  import { computeQueueStatusCounts, resolveQueueSummaryKind } from "../lib/toolStatusSummary";
   import { slidingPill } from "../lib/slidingPill";
+  import {
+    isTextInputTarget,
+    parseClipboardPaths,
+    reorderQueueByPath,
+    resolveAutoOutputDirectory,
+  } from "../lib/toolQueue";
+  import {
+    BatchRunClock,
+    bindToolProgressListener,
+    cancelOperationBestEffort,
+    dispatchOperationControl,
+    isOperationCancelledError,
+  } from "../lib/toolRunController";
   import type {
     AppSettings,
     BackgroundRemoverOptions,
@@ -62,12 +72,7 @@
   let downloadCancelRequested = false;
   let downloadProgress = $state<BgModelProgress | null>(null);
   let modelError = $state("");
-
-  let syncedSettings = false;
-  let previousSettings: AppSettings | null = null;
-  let lastSavedSig = "";
-  let autoSaveTimer: ReturnType<typeof setTimeout> | null = null;
-  let pendingSettingsToSave: AppSettings | null = null;
+  let outputDirManual = $state(false);
 
   let activeOperation = $state<string | null>(null);
   let paused = $state(false);
@@ -79,17 +84,19 @@
   let currentFile = $state("");
   let message = $state("");
   let errorMessage = $state("");
-  let completed = $state(0);
-  let total = $state(0);
   let etaText = $state("--");
   let cancelRequested = false;
   let disposed = false;
   let scanTail: Promise<void> = Promise.resolve();
   let runPaths = new Set<string>();
-  let startedAtMs = 0;
-  let pausedMsAccumulated = 0;
-  let pauseStartedAtMs = 0;
-  let lastEtaSeconds: number | null = null;
+  let runWeights = new Map<string, number>();
+  const runClock = new BatchRunClock();
+  const settingsSync = new ToolSettingsSync(
+    api,
+    (saved) => onSettingsChanged(saved),
+    (error) => console.warn("Failed to persist Background Remover settings:", error),
+  );
+  const flushPendingSettings = () => settingsSync.flush();
 
   const key = (path: string) => normalizePathKey(path, osFamily);
 
@@ -172,17 +179,24 @@
     return "";
   });
 
+  const STATUS_LABELS = {
+    paused: "common.statusPaused",
+    running: "common.statusRunning",
+    error: "common.statusError",
+    success: "common.statusDone",
+    ready: "common.statusReady",
+    idle: "common.statusIdle",
+  } as const;
+
   let summaryStatus = $derived.by(() => {
-    if (running && paused) return { kind: "paused" as const, label: t("transcoder.statusPaused") };
-    if (running) return { kind: "running" as const, label: t("transcoder.statusRunning") };
-    if (errorMessages.length > 0) return { kind: "error" as const, label: t("transcoder.statusError") };
-    if (completed > 0 && total > 0 && completed >= total) {
-      return { kind: "success" as const, label: t("transcoder.statusDone") };
-    }
-    if (files.length > 0 && selectedModelInstalled) {
-      return { kind: "ready" as const, label: t("transcoder.statusReady") };
-    }
-    return { kind: "idle" as const, label: t("transcoder.statusIdle") };
+    const kind = resolveQueueSummaryKind({
+      running,
+      paused,
+      hasErrors: errorMessages.length > 0,
+      counts: queueCounts,
+      readyCheck: selectedModelInstalled,
+    });
+    return { kind, label: t(STATUS_LABELS[kind]) };
   });
 
   function patchOptions(partial: Partial<BackgroundRemoverOptions>) {
@@ -200,67 +214,25 @@
   }
 
   $effect(() => {
-    if (!settings || settings === previousSettings) return;
-    const draft = buildBgSettings() ?? settings;
-    const effective = mergeSettingsDraft(previousSettings, settings, draft);
-    if (autoSaveTimer !== null) {
-      clearTimeout(autoSaveTimer);
-      autoSaveTimer = null;
-    }
-    pendingSettingsToSave = null;
-    previousSettings = settings;
-    if (effective.BackgroundRemoverOptions) {
-      options = { ...defaultBackgroundRemoverOptions(), ...effective.BackgroundRemoverOptions };
-    }
-    const nextTab = effective.BackgroundRemoverSettingsTab;
-    settingsTab = nextTab === "output" || nextTab === "edges" ? nextTab : "model";
-    const nextPane = effective.BackgroundRemoverLeftPane;
-    pane = nextPane === "logs" || nextPane === "guide" ? nextPane : "files";
-    syncedSettings = true;
-    lastSavedSig = JSON.stringify(settings);
+    settingsSync.syncIncoming(
+      settings,
+      buildBgSettings() ?? (settings as AppSettings),
+      (effective) => {
+        if (effective.BackgroundRemoverOptions) {
+          options = { ...defaultBackgroundRemoverOptions(), ...effective.BackgroundRemoverOptions };
+          outputDirManual = false;
+        }
+        const nextTab = effective.BackgroundRemoverSettingsTab;
+        settingsTab = nextTab === "output" || nextTab === "edges" ? nextTab : "model";
+        const nextPane = effective.BackgroundRemoverLeftPane;
+        pane = nextPane === "logs" || nextPane === "guide" ? nextPane : "files";
+      },
+    );
   });
 
   $effect(() => {
-    if (!syncedSettings || !settings) return;
-    const next = buildBgSettings();
-    if (!next) return;
-    const sig = JSON.stringify(next);
-    if (sig === lastSavedSig) return;
-    pendingSettingsToSave = next;
-    if (autoSaveTimer !== null) clearTimeout(autoSaveTimer);
-    autoSaveTimer = setTimeout(() => {
-      autoSaveTimer = null;
-      pendingSettingsToSave = null;
-      lastSavedSig = sig;
-      api
-        .saveSettings(next)
-        .then(([saved]) => onSettingsChanged(saved))
-        .catch((error) => {
-          console.warn("Failed to persist Background Remover settings:", error);
-          lastSavedSig = "";
-        });
-    }, 150);
+    settingsSync.scheduleSave(buildBgSettings());
   });
-
-  function flushPendingSettings() {
-    if (autoSaveTimer !== null) {
-      clearTimeout(autoSaveTimer);
-      autoSaveTimer = null;
-    }
-    if (!pendingSettingsToSave) return;
-    const toSave = pendingSettingsToSave;
-    pendingSettingsToSave = null;
-    lastSavedSig = JSON.stringify(toSave);
-    void api
-      .saveSettings(toSave)
-      .then(([saved]) => {
-        if (!disposed) onSettingsChanged(saved);
-      })
-      .catch((error) => {
-        console.warn("Failed to flush Background Remover settings:", error);
-        if (!disposed) lastSavedSig = "";
-      });
-  }
 
   async function refreshModels() {
     try {
@@ -351,19 +323,13 @@
     }
     const overall = Math.min(100, Math.max(0, report.OverallPercent ?? 0));
     progress = Math.max(progress, overall);
-    completed = report.CompletedJobs;
     currentFile = report.FileName;
-    if (!paused && startedAtMs > 0) {
-      const elapsed = elapsedActiveSeconds(
-        startedAtMs,
-        pausedMsAccumulated,
-        pauseStartedAtMs,
-        Date.now(),
-      );
-      const nextEta = estimateRemainingSeconds(elapsed, progress, lastEtaSeconds);
+    if (!paused) {
+      const weightedPct =
+        runPaths.size > 0 ? computeWeightedBatchProgress(runPaths, runWeights, statuses) : progress;
+      const nextEta = runClock.estimateEtaText(Math.max(progress, weightedPct), paused);
       if (nextEta !== null) {
-        lastEtaSeconds = nextEta;
-        etaText = formatDurationClock(nextEta);
+        etaText = nextEta;
       }
     }
   }
@@ -374,52 +340,48 @@
   }
 
   onMount(() => {
-    let stopRemoval: UnlistenFn | undefined;
-    let stopModel: UnlistenFn | undefined;
     if (typeof window !== "undefined") {
       window.addEventListener("beforeunload", flushPendingSettings);
     }
     void refreshModels();
-    void events
-      .onBgRemovalProgress(receiveRemovalProgress)
-      .then((unlisten) => {
-        if (disposed) unlisten();
-        else {
-          stopRemoval = unlisten;
-          progressReady = true;
-        }
-      })
-      .catch((error) => {
-        if (!disposed) errorMessage = t("bgRemover.eventError", { error: String(error) });
-      });
-    void events
-      .onBgModelProgress(receiveModelProgress)
-      .then((unlisten) => {
-        if (disposed) unlisten();
-        else stopModel = unlisten;
-      })
-      .catch((error) => {
-        if (!disposed) modelError = t("bgRemover.modelLoadError", { error: String(error) });
-      });
+    const stopRemoval = bindToolProgressListener({
+      subscribe: events.onBgRemovalProgress,
+      handler: receiveRemovalProgress,
+      isDisposed: () => disposed,
+      onReady: () => {
+        progressReady = true;
+      },
+      onError: (error) => {
+        errorMessage = t("bgRemover.eventError", { error: String(error) });
+      },
+    });
+    const stopModel = bindToolProgressListener({
+      subscribe: events.onBgModelProgress,
+      handler: receiveModelProgress,
+      isDisposed: () => disposed,
+      onError: (error) => {
+        modelError = t("bgRemover.modelLoadError", { error: String(error) });
+      },
+    });
 
     return () => {
       disposed = true;
       if (typeof window !== "undefined") {
         window.removeEventListener("beforeunload", flushPendingSettings);
       }
-      flushPendingSettings();
-      stopRemoval?.();
-      stopModel?.();
+      settingsSync.dispose();
+      stopRemoval();
+      stopModel();
       runPaths.clear();
+      runWeights.clear();
       if (activeOperation) {
-        void api.cancelOperation("bgremover").catch((error) => {
-          console.warn("Failed to cancel Background Remover job during unmount:", error);
-        });
+        cancelOperationBestEffort(() => api.cancelOperation("bgremover"), "Background Remover unmount");
       }
       if (downloadOperationId) {
-        void api.cancelOperation("bg-model-download").catch((error) => {
-          console.warn("Failed to cancel model download during unmount:", error);
-        });
+        cancelOperationBestEffort(
+          () => api.cancelOperation("bg-model-download"),
+          "model download unmount",
+        );
       }
     };
   });
@@ -441,8 +403,17 @@
       try {
         const scanned = await api.scanPathsForFiles(paths);
         if (disposed) return;
+        const wasEmpty = files.length === 0;
         const merged = mergeBackgroundRemoverQueue(files, scanned, osFamily);
         files = merged.files;
+        if (pane !== "files" && merged.files.length > 0) pane = "files";
+        const autoDir = resolveAutoOutputDirectory({
+          firstFilePath: files[0]?.path,
+          currentOutputDir: options.outputDirectory,
+          manualOutputDir: outputDirManual,
+          wasEmpty,
+        });
+        if (autoDir) patchOptions({ outputDirectory: autoDir });
         message = merged.unsupported
           ? t("bgRemover.unsupported", { count: merged.unsupported })
           : "";
@@ -467,7 +438,7 @@
         ]),
       );
     } catch (error) {
-      errorMessage = t("bgRemover.scanError", { error: String(error) });
+      if (!disposed) errorMessage = t("bgRemover.scanError", { error: String(error) });
     }
   }
 
@@ -476,7 +447,7 @@
       const folder = await pickDirectoryDialog();
       if (folder) await addPaths([folder]);
     } catch (error) {
-      errorMessage = t("bgRemover.scanError", { error: String(error) });
+      if (!disposed) errorMessage = t("bgRemover.scanError", { error: String(error) });
     }
   }
 
@@ -500,20 +471,26 @@
   async function chooseOutput() {
     try {
       const folder = await pickDirectoryDialog();
-      if (folder && !disposed) patchOptions({ outputDirectory: folder });
+      if (folder && !disposed) {
+        patchOptions({ outputDirectory: folder });
+        outputDirManual = true;
+      }
     } catch (error) {
       if (!disposed) errorMessage = t("bgRemover.scanError", { error: String(error) });
     }
   }
 
   function removeFiles(paths: string[]) {
-    if (disabled) return;
+    if (disabled || paths.length === 0) return;
     const removed = new Set(paths.map(key));
     files = files.filter((file) => !removed.has(key(file.path)));
     selected = selected.filter((path) => !removed.has(key(path)));
     statuses = Object.fromEntries(
       Object.entries(statuses).filter(([pathKey]) => !removed.has(pathKey)),
     );
+    if (files.length === 0) {
+      clearQueue();
+    }
   }
 
   function clearQueue() {
@@ -521,27 +498,21 @@
     files = [];
     selected = [];
     statuses = {};
+    patchOptions({ outputDirectory: "" });
+    outputDirManual = false;
     progress = 0;
-    completed = 0;
-    total = 0;
     etaText = "--";
-    startedAtMs = 0;
-    pausedMsAccumulated = 0;
-    pauseStartedAtMs = 0;
-    lastEtaSeconds = null;
+    runClock.reset();
+    runWeights.clear();
     currentFile = "";
     message = "";
     errorMessage = "";
   }
 
   function reorder(fromPath: string, toPath: string) {
-    if (disabled || fromPath === toPath) return;
-    const next = [...files];
-    const from = next.findIndex((file) => file.path === fromPath);
-    const to = next.findIndex((file) => file.path === toPath);
-    if (from < 0 || to < 0) return;
-    next.splice(to, 0, ...next.splice(from, 1));
-    files = next;
+    if (disabled) return;
+    const next = reorderQueueByPath(files, (file) => file.path, fromPath, toPath);
+    if (next) files = next;
   }
 
   async function start(paths = files.map((file) => file.path)) {
@@ -564,6 +535,7 @@
       errorMessage = t("bgRemover.outputRequired");
       return;
     }
+    await settingsSync.persistNow(buildBgSettings());
 
     const operationId = crypto.randomUUID();
     activeOperation = operationId;
@@ -571,17 +543,16 @@
     cancelling = false;
     cancelRequested = false;
     progress = 0;
-    completed = 0;
-    total = paths.length;
     etaText = "--";
-    startedAtMs = Date.now();
-    pausedMsAccumulated = 0;
-    pauseStartedAtMs = 0;
-    lastEtaSeconds = null;
+    runClock.start();
     currentFile = "";
     message = "";
     errorMessage = "";
     runPaths = new Set(paths.map(key));
+    const sizeByKey = new Map(
+      files.map((file) => [key(file.path), file.sizeBytes > 0 ? file.sizeBytes : 1]),
+    );
+    runWeights = new Map(paths.map((path) => [key(path), sizeByKey.get(key(path)) ?? 1]));
 
     const pendingStatuses: Record<string, FileQueueStatus> = { ...statuses };
     for (const path of paths) {
@@ -608,7 +579,6 @@
         };
       }
       statuses = finished;
-      completed = results.length;
       const success = results.filter((r) => r.IsSuccess).length;
       const wasCancelled = cancelling || cancelRequested;
       message = wasCancelled
@@ -620,16 +590,14 @@
           });
       if (!wasCancelled) {
         progress = 100;
-        etaText = formatDurationClock(
-          elapsedActiveSeconds(startedAtMs, pausedMsAccumulated, pauseStartedAtMs, Date.now()),
-        );
+        etaText = runClock.formatElapsedText();
       } else {
         etaText = "--";
       }
     } catch (error) {
       if (!disposed) {
         etaText = "--";
-        if (cancelling || cancelRequested) {
+        if (isOperationCancelledError(error, cancelling || cancelRequested)) {
           message = t("bgRemover.cancelled");
         } else {
           errorMessage = t("bgRemover.failed", { error: String(error) });
@@ -655,62 +623,41 @@
         cancelling = false;
         cancelRequested = false;
         controlling = false;
-        startedAtMs = 0;
-        pausedMsAccumulated = 0;
-        pauseStartedAtMs = 0;
-        lastEtaSeconds = null;
+        runClock.reset();
         runPaths.clear();
+        runWeights.clear();
       }
     }
   }
 
   async function control(action: "pause" | "resume" | "cancel") {
-    if (!running || controlling || cancelling) return;
-    const operationId = activeOperation;
-    controlling = true;
     if (action === "cancel") cancelRequested = true;
-    try {
-      const accepted = await (action === "pause"
-        ? api.pauseOperation("bgremover")
-        : action === "resume"
-          ? api.resumeOperation("bgremover")
-          : api.cancelOperation("bgremover"));
-      if (disposed || activeOperation !== operationId) return;
-      if (!accepted) {
-        if (action === "cancel") cancelRequested = false;
-        return;
-      }
-      if (action === "cancel") {
-        cancelling = true;
-        paused = false;
-        if (pauseStartedAtMs > 0) {
-          pausedMsAccumulated += Math.max(0, Date.now() - pauseStartedAtMs);
-          pauseStartedAtMs = 0;
-        }
-      } else if (action === "pause") {
-        paused = true;
-        if (pauseStartedAtMs === 0) pauseStartedAtMs = Date.now();
-      } else {
-        paused = false;
-        if (pauseStartedAtMs > 0) {
-          pausedMsAccumulated += Math.max(0, Date.now() - pauseStartedAtMs);
-          pauseStartedAtMs = 0;
-        }
-      }
-    } catch (error) {
-      if (action === "cancel") cancelRequested = false;
-      if (!disposed && activeOperation === operationId) {
+    const accepted = await dispatchOperationControl({
+      action,
+      operationId: activeOperation,
+      getCurrentOperationId: () => activeOperation,
+      isDisposed: () => disposed,
+      isControlling: () => controlling,
+      isCancelling: () => cancelling,
+      setControlling: (v) => (controlling = v),
+      setCancelling: (v) => (cancelling = v),
+      setPaused: (v) => (paused = v),
+      clock: runClock,
+      pauseOp: () => api.pauseOperation("bgremover"),
+      resumeOp: () => api.resumeOperation("bgremover"),
+      cancelOp: () => api.cancelOperation("bgremover"),
+      onError: (error) => {
         errorMessage = t("bgRemover.controlError", { error: String(error) });
-      }
-    } finally {
-      if (!disposed && activeOperation === operationId) controlling = false;
-    }
+      },
+    });
+    if (!accepted && action === "cancel") cancelRequested = false;
   }
 
   function handleKey(event: KeyboardEvent) {
     if (
       !isActive ||
       disabled ||
+      isTextInputTarget(event.target) ||
       !(event.ctrlKey || (osFamily === "macos" && event.metaKey)) ||
       event.key.toLowerCase() !== "o"
     ) {
@@ -721,19 +668,8 @@
   }
 
   function handlePaste(event: ClipboardEvent) {
-    if (
-      !isActive ||
-      disabled ||
-      /^(INPUT|TEXTAREA|SELECT)$/.test((event.target as HTMLElement | null)?.tagName ?? "")
-    ) {
-      return;
-    }
-    const paths =
-      event.clipboardData
-        ?.getData("text")
-        .split(/\r?\n/)
-        .map((line) => line.trim().replace(/^"(.*)"$/, "$1"))
-        .filter(Boolean) ?? [];
+    if (!isActive || disabled || isTextInputTarget(event.target)) return;
+    const paths = parseClipboardPaths(event.clipboardData?.getData("text"));
     if (paths.length) void addPaths(paths);
   }
 </script>
@@ -770,8 +706,8 @@
           <button
             type="button"
             class={["seg-btn", "icon-seg-btn", pane === "guide" && "active"]}
-            title={t("bgRemover.tabGuide")}
-            aria-label={t("bgRemover.tabGuide")}
+            title={t("common.tabGuide")}
+            aria-label={t("common.tabGuide")}
             onclick={() => (pane = "guide")}
           >
             <SvgIcon name="Guide" size={18} strokeWidth={2.5} />
@@ -791,6 +727,7 @@
               bind:selectedPaths={selected}
               {osFamily}
               {disabled}
+              shortcutsActive={isActive && pane === "files"}
               emptyTitle={t("bgRemover.emptyTitle")}
               emptyHint={t("bgRemover.emptyHint")}
               singleActionLabel={t("bgRemover.start")}
@@ -836,11 +773,14 @@
           active={running || scanning > 0}
           indeterminate={scanning > 0}
           {progress}
+          oninput={() => {
+            outputDirManual = Boolean(options.outputDirectory.trim());
+          }}
           statusText={
             scanning > 0
               ? t("bgRemover.scanning")
               : paused
-                ? t("transcoder.statusPaused")
+                ? t("common.statusPaused")
                 : running
                   ? etaText !== "--"
                     ? `${t("bgRemover.running")} · ${t("common.remaining")}: ${etaText}`

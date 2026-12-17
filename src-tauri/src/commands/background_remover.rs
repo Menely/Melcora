@@ -3,20 +3,13 @@
 use crate::background_remover::{
     BackgroundRemoverOptions, BackgroundRemoverService, BgModelInfo, BgModelProgress,
 };
+use crate::commands::{TaskbarRunGuard, batch_progress_callback, parse_operation_uuid};
 use crate::state::AppState;
-use crate::{ConversionProgress, ConversionResult, with_pause_controller};
-use serde::Serialize;
+use crate::{ConversionResult, with_pause_controller};
 use std::path::PathBuf;
 use std::sync::Arc;
-use tauri::{Emitter, State, WebviewWindow};
+use tauri::{Emitter, Manager, State, WebviewWindow};
 use tracing::{error, warn};
-
-#[derive(Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct BgRemovalProgressEvent {
-    operation_id: String,
-    progress: ConversionProgress,
-}
 
 /// Lists curated `rembg` ONNX models and their download status on disk.
 #[tauri::command]
@@ -35,8 +28,7 @@ pub async fn download_bg_model_cmd(
     model_id: String,
     operation_id: String,
 ) -> Result<BgModelInfo, String> {
-    let op_uuid = uuid::Uuid::parse_str(&operation_id)
-        .map_err(|_| "Invalid model download operation identifier".to_owned())?;
+    let op_uuid = parse_operation_uuid(&operation_id, "model download")?;
     let lease = state
         .operations
         .try_register_operation(&format!("{}::bg-model-download:{op_uuid}", window.label()))?;
@@ -46,7 +38,11 @@ pub async fn download_bg_model_cmd(
         let op_str = op_uuid.to_string();
         let progress = Arc::new(move |mut payload: BgModelProgress| {
             payload.operation_id = op_str.clone();
-            if let Err(err) = events.emit("melcora://bg-model-progress", payload) {
+            if let Err(err) =
+                events
+                    .app_handle()
+                    .emit_to(events.label(), "melcora://bg-model-progress", payload)
+            {
                 warn!(%err, "Failed to emit Background Remover model progress");
             }
         });
@@ -87,12 +83,12 @@ pub async fn start_background_removal_cmd(
     files: Vec<PathBuf>,
     options: BackgroundRemoverOptions,
 ) -> Result<Vec<ConversionResult>, String> {
-    uuid::Uuid::parse_str(&operation_id)
-        .map_err(|_| "Invalid Background Remover operation identifier".to_owned())?;
+    parse_operation_uuid(&operation_id, "Background Remover")?;
     options.validate().map_err(|err| err.to_string())?;
     let lease = state
         .operations
         .try_register_operation(&format!("{}::bgremover:{operation_id}", window.label()))?;
+    let taskbar_guard = Arc::new(TaskbarRunGuard::start(state.taskbar.clone()));
 
     let service = BackgroundRemoverService::new(
         state.tool_locator.clone(),
@@ -103,24 +99,19 @@ pub async fn start_background_removal_cmd(
     );
 
     crate::with_tool_log_context("BackgroundRemover", async move {
-        let events = window.clone();
-        let callback: crate::ProgressCallback<ConversionProgress> = Arc::new(move |progress| {
-            if let Err(err) = events.emit(
-                "melcora://bg-removal-progress",
-                BgRemovalProgressEvent {
-                    operation_id: operation_id.clone(),
-                    progress,
-                },
-            ) {
-                warn!(%err, "Failed to emit Background Remover progress");
-            }
-        });
-        with_pause_controller(
+        let callback = batch_progress_callback(
+            window,
+            Arc::clone(&taskbar_guard),
+            "melcora://bg-removal-progress",
+            operation_id,
+        );
+        let result = with_pause_controller(
             lease.pause(),
             service.remove_backgrounds(files, options, callback, lease.token()),
         )
-        .await
-        .map_err(|err| {
+        .await;
+        drop(taskbar_guard);
+        result.map_err(|err| {
             error!(%err, "Background Remover batch failed");
             err.to_string()
         })

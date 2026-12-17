@@ -50,6 +50,8 @@ const guides = [
   '../../src/content/photo-master-guide.en.md',
   '../../src/content/background-remover-guide.ru.md',
   '../../src/content/background-remover-guide.en.md',
+  '../../src/content/downloader-guide.ru.md',
+  '../../src/content/downloader-guide.en.md',
 ];
 for (const rel of guides) {
   const guide = await readFile(new URL(rel, import.meta.url), 'utf8');

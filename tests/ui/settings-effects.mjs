@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { withCompiledSvelteModule } from './_helpers.mjs';
+import { stripModuleSyntax, withCompiledSvelteModule } from './_helpers.mjs';
 
 const view = await readFile(new URL('../../src/views/DownloaderView.svelte', import.meta.url), 'utf8');
-const merge = (await readFile(new URL('../../src/lib/settingsDraft.ts', import.meta.url), 'utf8'))
-  .replace(/^import .*;\s*/m, '')
-  .replace('export function', 'function');
+const merge = stripModuleSyntax(
+  await readFile(new URL('../../src/lib/settingsDraft.ts', import.meta.url), 'utf8'),
+);
+const autosave = stripModuleSyntax(
+  await readFile(new URL('../../src/lib/settingsAutosave.ts', import.meta.url), 'utf8'),
+);
 const variables = view.slice(
   view.indexOf('  let url = $state'),
   view.indexOf('  function buildDownloaderSettings'),
@@ -24,6 +27,7 @@ const initial = {
   SelectedBrowserIndex: 0,
   EmbedMetadata: true,
   DownloaderPackSubsIntoMkv: true,
+  DownloaderLeftPane: 'formats',
   DownloaderInfoTab: 'info',
   DownloaderOutputDirectory: 'out',
 };
@@ -31,6 +35,8 @@ const initial = {
 const source = `
 const t = (k) => k;
 const osFamily = 'windows';
+const progressBelongsToRun = () => false;
+const isOperationCancelledError = () => false;
 let settings = $state(${JSON.stringify(initial)});
 const requests = [];
 const api = {
@@ -41,6 +47,7 @@ const api = {
 };
 const onSettingsChanged = (s) => { settings = s; };
 ${merge}
+${autosave}
 ${variables}
 const stop = $effect.root(() => {
   ${effects}
@@ -49,7 +56,10 @@ export const editType = () => { downloadTypeIndex = 1; };
 export const editAudio = () => { audioFormatIndex = 1; };
 export const remote = (patch) => { settings = { ...settings, ...patch }; };
 export const saved = () => requests;
-export const dispose = stop;
+export const dispose = () => {
+  settingsSync.dispose();
+  stop();
+};
 `;
 
 await withCompiledSvelteModule(source, 'settings.svelte.js', async (probe) => {

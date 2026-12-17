@@ -1,7 +1,8 @@
 //! Tauri commands for the Downloader tool and auth preset store.
 
+use crate::commands::{TaskbarRunGuard, emit_window_progress, parse_operation_uuid};
 use crate::state::AppState;
-use crate::{AuthPreset, DownloadProgress, DownloadRequest, TaskbarProgressState, VideoMetadata};
+use crate::{AuthPreset, DownloadProgress, DownloadRequest, VideoMetadata};
 use crate::{
     DownloadFlagsOptions, GroupedMediaFormats, audio_format_arg, estimate_total_size_mb,
     format_download_progress, group_formats,
@@ -10,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
-use tauri::{AppHandle, Emitter, State};
+use tauri::State;
 use tracing::{error, info};
 
 /// Result of analyzing a media URL with grouped formats.
@@ -76,6 +77,7 @@ pub async fn analyze_download_url_cmd(
     use_browser_cookies: bool,
     selected_browser_index: i32,
 ) -> Result<AnalyzedDownloadPayload, String> {
+    parse_operation_uuid(&operation_id, "download analysis")?;
     crate::with_tool_log_context("Downloader", async move {
         let operation = state.operations.try_register_operation(&format!(
             "{}::downloader-analyze:{operation_id}",
@@ -136,74 +138,26 @@ pub async fn analyze_download_url_cmd(
 /// Downloads media via `yt-dlp` while streaming progress to the UI and taskbar.
 #[tauri::command]
 pub async fn start_download_cmd(
-    app: AppHandle,
     window: tauri::WebviewWindow,
     operation_id: String,
     state: State<'_, AppState>,
     request: DownloadCommandRequest,
 ) -> Result<(), String> {
+    parse_operation_uuid(&operation_id, "download")?;
     crate::with_tool_log_context("Downloader", async move {
         let operation = state
             .operations
             .try_register_operation(&format!("{}::downloader:{operation_id}", window.label()))?;
         let token = operation.token();
-        let prepared = crate::downloader::flags::prepare_download_flags(
-            state.app_paths.temp_directory(),
-            &state.auth_store,
-            &DownloadFlagsOptions {
-                download_type_index: request.download_type_index,
-                video_extension: request.video_extension.as_deref(),
-                subtitle_language: request.subtitle_language.as_deref(),
-                subtitle_is_auto: request.subtitle_is_auto,
-                pack_subs_into_mkv: request.pack_subs_into_mkv,
-                embed_metadata: request.embed_metadata,
-                is_auth_enabled: request.is_auth_enabled,
-                use_browser_cookies: request.use_browser_cookies,
-                selected_browser_index: request.selected_browser_index,
-            },
-        )
-        .map_err(|error| error.to_string())?;
-        let extra = prepared.flags.clone();
-
-        let audio_convert_format = if request.download_type_index == 1 {
-            Some(audio_format_arg(request.audio_format_index).to_string())
-        } else {
-            None
-        };
-
-        let dl_req = DownloadRequest {
-            url: request.url.clone(),
-            output_directory: PathBuf::from(&request.output_directory),
-            format_selector: request.format_selector,
-            audio_convert_format,
-            extra_flags: (!extra.is_empty()).then_some(extra),
-        };
-
-        crate::TaskbarProgress::set_progress_state(
-            state.taskbar.as_ref(),
-            TaskbarProgressState::Normal,
-        );
+        let (_prepared, dl_req) = prepare_download_job(&state, &request)?;
+        let taskbar_guard = Arc::new(TaskbarRunGuard::start(state.taskbar.clone()));
 
         info!(
             "Starting download: {}",
             crate::process::buffer::redact_url(&request.url)
         );
 
-        let app_for_progress = app.clone();
-        let progress_window = window.label().to_owned();
-        let taskbar_for_progress = Arc::clone(&state.taskbar);
-        let cb: crate::ProgressCallback<DownloadProgress> = Arc::new(move |report| {
-            crate::TaskbarProgress::set_progress_percent(
-                taskbar_for_progress.as_ref(),
-                report.percent,
-            );
-            if let Err(error) =
-                app_for_progress.emit_to(&progress_window, "melcora://download-progress", report)
-            {
-                tracing::warn!(error = %error, "Failed to emit download progress to window");
-            }
-        });
-
+        let cb = build_download_progress_cb(window, Arc::clone(&taskbar_guard), operation_id);
         let dl_category = match request.download_type_index {
             0 => "Video",
             1 => "Audio",
@@ -212,43 +166,102 @@ pub async fn start_download_cmd(
         };
 
         let res = state.downloader.download(dl_req, cb, token).await;
-        crate::TaskbarProgress::reset(state.taskbar.as_ref());
+        drop(taskbar_guard);
+        drop(operation);
 
-        match res {
-            Ok(()) => {
-                if let Err(err) = state.statistics.record_operation_batch(
-                    crate::StatsOperationKind::Download,
-                    1,
-                    0,
-                    0,
-                    &[(dl_category, 1)],
-                ) {
-                    tracing::warn!("Failed to update download statistics: {err}");
-                }
-                Ok(())
-            }
-            Err(err) => {
-                if !matches!(err, crate::MelcoraError::Cancelled)
-                    && let Err(stat_err) = state.statistics.record_operation_batch(
-                        crate::StatsOperationKind::Download,
-                        0,
-                        1,
-                        0,
-                        &[],
-                    )
-                {
-                    tracing::warn!("Failed to record download failure in statistics: {stat_err}");
-                }
-                error!(
-                    "Download failed ({}): {}",
-                    crate::process::buffer::redact_url(&request.url),
-                    crate::process::buffer::redact_urls(&err.to_string())
-                );
-                Err(err.to_string())
-            }
-        }
+        handle_download_outcome(&state, &request.url, dl_category, res)
     })
     .await
+}
+
+fn prepare_download_job(
+    state: &AppState,
+    request: &DownloadCommandRequest,
+) -> Result<(crate::downloader::flags::PreparedFlags, DownloadRequest), String> {
+    let prepared = crate::downloader::flags::prepare_download_flags(
+        state.app_paths.temp_directory(),
+        &state.auth_store,
+        &DownloadFlagsOptions {
+            download_type_index: request.download_type_index,
+            video_extension: request.video_extension.as_deref(),
+            subtitle_language: request.subtitle_language.as_deref(),
+            subtitle_is_auto: request.subtitle_is_auto,
+            pack_subs_into_mkv: request.pack_subs_into_mkv,
+            embed_metadata: request.embed_metadata,
+            is_auth_enabled: request.is_auth_enabled,
+            use_browser_cookies: request.use_browser_cookies,
+            selected_browser_index: request.selected_browser_index,
+        },
+    )
+    .map_err(|error| error.to_string())?;
+    let extra = prepared.flags.clone();
+    let audio_convert_format = (request.download_type_index == 1)
+        .then(|| audio_format_arg(request.audio_format_index).to_string());
+    let dl_req = DownloadRequest {
+        url: request.url.clone(),
+        output_directory: PathBuf::from(&request.output_directory),
+        format_selector: request.format_selector.clone(),
+        audio_convert_format,
+        extra_flags: (!extra.is_empty()).then_some(extra),
+    };
+    Ok((prepared, dl_req))
+}
+
+fn build_download_progress_cb(
+    window: tauri::WebviewWindow,
+    taskbar: Arc<TaskbarRunGuard>,
+    operation_id: String,
+) -> crate::ProgressCallback<DownloadProgress> {
+    Arc::new(move |report| {
+        taskbar.update(report.percent);
+        emit_window_progress(
+            &window,
+            "melcora://download-progress",
+            &operation_id,
+            report,
+        );
+    })
+}
+
+fn handle_download_outcome(
+    state: &AppState,
+    raw_url: &str,
+    dl_category: &str,
+    res: crate::Result<()>,
+) -> Result<(), String> {
+    match res {
+        Ok(()) => {
+            if let Err(err) = state.statistics.record_operation_batch(
+                crate::StatsOperationKind::Download,
+                1,
+                0,
+                0,
+                &[(dl_category, 1)],
+            ) {
+                tracing::warn!("Failed to update download statistics: {err}");
+            }
+            Ok(())
+        }
+        Err(err) => {
+            if !matches!(err, crate::MelcoraError::Cancelled)
+                && let Err(stat_err) = state.statistics.record_operation_batch(
+                    crate::StatsOperationKind::Download,
+                    0,
+                    1,
+                    0,
+                    &[],
+                )
+            {
+                tracing::warn!("Failed to record download failure in statistics: {stat_err}");
+            }
+            error!(
+                "Download failed ({}): {}",
+                crate::process::buffer::redact_url(raw_url),
+                crate::process::buffer::redact_urls(&err.to_string())
+            );
+            Err(err.to_string())
+        }
+    }
 }
 
 /// Returns the current list of auth presets and the selected preset index.

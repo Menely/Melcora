@@ -1,4 +1,5 @@
 <script lang="ts">
+  import CustomSelect from "../components/CustomSelect.svelte";
   import SvgIcon from "../components/SvgIcon.svelte";
   import ToolLogsPanel from "../components/ToolLogsPanel.svelte";
   import { t } from "../lib/i18n/index.svelte";
@@ -24,6 +25,19 @@
   let autoScroll = $state(true);
 
   let sourceOptions = $derived(collectAvailableLogSources(logs, tools));
+  let sourceSelectOptions = $derived([
+    { value: "ALL", label: t("logs.allSources") },
+    ...sourceOptions.map((opt) => ({ value: opt.tag, label: opt.label })),
+  ]);
+  let levelSelectOptions = $derived([
+    { value: "EVENTS", label: t("logs.levelEvents") },
+    { value: "ALL", label: t("logs.levelAll") },
+    { value: "DBG", label: "DBG" },
+    { value: "INF", label: "INF" },
+    { value: "WRN", label: "WRN" },
+    { value: "ERR", label: "ERR" },
+    { value: "CRT", label: "CRT" },
+  ]);
 </script>
 
 <div class="logs-page">
@@ -38,22 +52,19 @@
         aria-label={t("logs.searchAria")}
       />
 
-      <select class="field" bind:value={sourceFilter} aria-label={t("logs.sourceAria")}>
-        <option value="ALL">{t("logs.allSources")}</option>
-        {#each sourceOptions as opt (opt.tag)}
-          <option value={opt.tag}>{opt.label}</option>
-        {/each}
-      </select>
+      <CustomSelect
+        width="180px"
+        ariaLabel={t("logs.sourceAria")}
+        bind:value={sourceFilter}
+        options={sourceSelectOptions}
+      />
 
-      <select class="field" bind:value={levelFilter} aria-label={t("logs.levelAria")}>
-        <option value="EVENTS">{t("logs.levelEvents")}</option>
-        <option value="ALL">{t("logs.levelAll")}</option>
-        <option value="DBG">DBG</option>
-        <option value="INF">INF</option>
-        <option value="WRN">WRN</option>
-        <option value="ERR">ERR</option>
-        <option value="CRT">CRT</option>
-      </select>
+      <CustomSelect
+        width="150px"
+        ariaLabel={t("logs.levelAria")}
+        bind:value={levelFilter}
+        options={levelSelectOptions}
+      />
 
       <label class="chk">
         <input type="checkbox" bind:checked={autoScroll} />

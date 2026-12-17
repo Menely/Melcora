@@ -14,19 +14,24 @@ const script = view
 const batchHelpers = stripModuleSyntax(
   await readFile(new URL('../../src/lib/batchProgress.ts', import.meta.url), 'utf8'),
 );
-const helpers = `${batchHelpers}\n${stripModuleSyntax(
-  await readFile(new URL('../../src/lib/backgroundRemover.ts', import.meta.url), 'utf8'),
-)}`;
+const sharedHelpers = [
+  batchHelpers,
+  stripModuleSyntax(await readFile(new URL('../../src/lib/settingsDraft.ts', import.meta.url), 'utf8')),
+  stripModuleSyntax(await readFile(new URL('../../src/lib/settingsAutosave.ts', import.meta.url), 'utf8')),
+  stripModuleSyntax(await readFile(new URL('../../src/lib/toolQueue.ts', import.meta.url), 'utf8')),
+  stripModuleSyntax(await readFile(new URL('../../src/lib/toolRunController.ts', import.meta.url), 'utf8')),
+  stripModuleSyntax(await readFile(new URL('../../src/lib/toolStatusSummary.ts', import.meta.url), 'utf8')),
+  stripModuleSyntax(await readFile(new URL('../../src/lib/backgroundRemover.ts', import.meta.url), 'utf8')),
+].join('\n');
 
 const source = `
 import { untrack } from 'svelte';
-${helpers}
+${sharedHelpers}
 export function createHarness(deps) {
   const { api, events, props } = deps;
   const normalizePathKey = (path, os) => (os === 'windows' ? path.toLowerCase() : path);
   const t = (key) => key;
   const formatBytesLocalized = (b) => b + ' B';
-  const mergeSettingsDraft = (_p, incoming, draft) => incoming ?? draft;
   const pickFilesDialog = async () => [];
   const pickDirectoryDialog = async () => null;
   let unmount = () => {};
@@ -50,8 +55,7 @@ export function createHarness(deps) {
         settingsTab,
         activeOperation,
         progress,
-        completed,
-        total,
+        queueCounts,
         message,
         errorMessage,
         modelError,

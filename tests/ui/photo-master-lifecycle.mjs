@@ -11,19 +11,24 @@ const script = view
 const batchHelpers = stripModuleSyntax(
   await readFile(new URL('../../src/lib/batchProgress.ts', import.meta.url), 'utf8'),
 );
-const helpers = `${batchHelpers}\n${stripModuleSyntax(
-  await readFile(new URL('../../src/lib/photoMaster.ts', import.meta.url), 'utf8'),
-)}`;
+const sharedHelpers = [
+  batchHelpers,
+  stripModuleSyntax(await readFile(new URL('../../src/lib/settingsDraft.ts', import.meta.url), 'utf8')),
+  stripModuleSyntax(await readFile(new URL('../../src/lib/settingsAutosave.ts', import.meta.url), 'utf8')),
+  stripModuleSyntax(await readFile(new URL('../../src/lib/toolQueue.ts', import.meta.url), 'utf8')),
+  stripModuleSyntax(await readFile(new URL('../../src/lib/toolRunController.ts', import.meta.url), 'utf8')),
+  stripModuleSyntax(await readFile(new URL('../../src/lib/toolStatusSummary.ts', import.meta.url), 'utf8')),
+  stripModuleSyntax(await readFile(new URL('../../src/lib/photoMaster.ts', import.meta.url), 'utf8')),
+].join('\n');
 
 const source = `
 import { untrack } from 'svelte';
-${helpers}
+${sharedHelpers}
 export function createHarness(deps) {
   const { api, events, props } = deps;
   const normalizePathKey = (path, os) => (os === 'windows' ? path.toLowerCase() : path);
   const t = (key) => key;
   const formatBytesLocalized = (b) => b + ' B';
-  const mergeSettingsDraft = (_p, incoming, draft) => incoming ?? draft;
   const pickFilesDialog = async () => [];
   const pickDirectoryDialog = async () => null;
   let unmount = () => {};
@@ -33,9 +38,12 @@ export function createHarness(deps) {
     ${script}
     controller = {
       addPaths,
+      removeFiles,
+      clearQueue,
       start,
       control,
       receiveProgress,
+      setPane: (nextPane) => { pane = nextPane; },
       select: (paths) => { selected = paths; },
       setScope: (scope) => { editingScope = scope; },
       updateActiveOptions,
@@ -45,6 +53,8 @@ export function createHarness(deps) {
       dispose: () => unmount(),
       snapshot: () => ({
         files,
+        pane,
+        outputDirectory: options.outputDirectory,
         statuses,
         fileOverrides,
         activeOptions,
@@ -52,8 +62,7 @@ export function createHarness(deps) {
         activeOperation,
         paused,
         progress,
-        completed,
-        total,
+        queueCounts,
         etaText,
         message,
         errorMessage,
@@ -83,6 +92,16 @@ await withCompiledSvelteModule(source, 'photo-master.svelte.js', async ({ create
   });
   await Promise.resolve();
   flushSync();
+
+  harness.setPane('logs');
+  flushSync();
+  await harness.addPaths(['D:\\Photos\\A.png', 'D:\\Photos\\B.png']);
+  flushSync();
+  assert.equal(harness.snapshot().pane, 'files');
+  assert.equal(harness.snapshot().outputDirectory, 'D:\\Photos');
+  harness.clearQueue();
+  flushSync();
+  assert.equal(harness.snapshot().outputDirectory, '');
 
   await harness.addPaths(['A.png', 'B.png']);
   flushSync();
@@ -128,7 +147,7 @@ await withCompiledSvelteModule(source, 'photo-master.svelte.js', async ({ create
   await run;
   flushSync();
 
-  assert.equal(harness.snapshot().completed, 2);
+  assert.equal(harness.snapshot().queueCounts.done, 2);
   harness.resetSelectedOverrides(['A.png']);
   flushSync();
   assert.equal(harness.snapshot().fileOverrides['a.png'], undefined);

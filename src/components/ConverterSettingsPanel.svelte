@@ -892,32 +892,6 @@
   }
 
   .cfg-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
     gap: 12px;
-    font-size: 12.5px;
-    color: var(--text-primary);
-  }
-
-  .cfg-subrow {
-    padding-left: 10px;
-    border-left: 2px solid var(--accent-border);
-  }
-
-  .cfg-divider {
-    height: 1px;
-    background: var(--border-subtle);
-    margin: 2px 0;
-  }
-
-  .info-note {
-    padding: 7px 9px;
-    border-radius: var(--radius-sm);
-    font-size: 12px;
-    line-height: 1.35;
-    background: var(--surface-input);
-    border: 1px solid var(--border-subtle);
-    color: var(--text-secondary);
   }
 </style>

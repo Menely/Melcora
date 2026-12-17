@@ -1,16 +1,16 @@
 //! Tauri commands for the Extractor tool: stream inspection, filtering, and extraction.
 
+use crate::commands::{TaskbarRunGuard, emit_window_progress, parse_operation_uuid};
 use crate::state::AppState;
 use crate::{
     ExtractionFlags, ExtractionJob, ExtractionProgress, ExtractionResult, StatsOperationKind,
-    TaskbarProgressState,
 };
 use crate::{ExtractorFilterEngine, ExtractorTreeNode, FilterRuleMap, build_extraction_jobs};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
-use tauri::{AppHandle, Emitter, State};
+use tauri::State;
 use tracing::{error, info};
 
 /// Result of scanning a file for the extractor stream tree.
@@ -43,6 +43,7 @@ pub async fn probe_extractor_file_cmd(
     state: State<'_, AppState>,
     file_path: String,
 ) -> Result<ProbedExtractorFile, String> {
+    parse_operation_uuid(&operation_id, "extractor probe")?;
     crate::with_tool_log_context("Extractor", async move {
         let path = PathBuf::from(&file_path);
         let file_name = path
@@ -102,7 +103,6 @@ pub fn apply_extractor_filters_cmd(
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn start_extraction_cmd(
-    app: AppHandle,
     window: tauri::WebviewWindow,
     operation_id: String,
     state: State<'_, AppState>,
@@ -111,19 +111,15 @@ pub async fn start_extraction_cmd(
     flags: ExtractionFlags,
     save_alongside_original: Option<bool>,
 ) -> Result<Vec<ExtractionResult>, String> {
+    parse_operation_uuid(&operation_id, "extractor")?;
     crate::with_tool_log_context("Extractor", async move {
         let out_dir = PathBuf::from(&output_directory);
-        let alongside = save_alongside_original.unwrap_or(false);
-        let mut jobs = build_extraction_jobs(&nodes, &out_dir, flags);
-        if alongside {
-            for job in &mut jobs {
-                if let Some(parent) = job.input_file_path.parent()
-                    && !parent.as_os_str().is_empty()
-                {
-                    job.output_directory = parent.to_path_buf();
-                }
-            }
-        }
+        let jobs = prepare_extraction_jobs(
+            &nodes,
+            &out_dir,
+            flags,
+            save_alongside_original.unwrap_or(false),
+        );
         if jobs.is_empty() {
             return Ok(Vec::new());
         }
@@ -133,60 +129,101 @@ pub async fn start_extraction_cmd(
         let operation = state
             .operations
             .try_register_operation(&format!("{}::extractor:{operation_id}", window.label()))?;
-        let token = operation.token();
-        crate::TaskbarProgress::set_progress_state(
-            state.taskbar.as_ref(),
-            TaskbarProgressState::Normal,
-        );
+        let taskbar_guard = Arc::new(TaskbarRunGuard::start(state.taskbar.clone()));
 
         info!(
-            alongside,
+            alongside = save_alongside_original.unwrap_or(false),
             output_dir = %out_dir.display(),
             "Starting stream extraction (queued files: {total_jobs})"
         );
 
-        let app_for_progress = app.clone();
-        let window_label = window.label().to_owned();
-        let taskbar_for_progress = Arc::clone(&state.taskbar);
-        let cb: crate::ProgressCallback<ExtractionProgress> = Arc::new(move |report| {
-            let overall = ((report.completed_jobs as f64 * 100.0) + report.percent_complete)
-                / (total_jobs.max(1) as f64);
-            crate::TaskbarProgress::set_progress_percent(
-                taskbar_for_progress.as_ref(),
-                overall.clamp(0.0, 100.0),
-            );
-            let _ =
-                app_for_progress.emit_to(&window_label, "melcora://extraction-progress", report);
-        });
+        let cb = build_extraction_progress_cb(
+            window,
+            Arc::clone(&taskbar_guard),
+            operation_id,
+            total_jobs,
+        );
+        let res = crate::with_pause_controller(
+            operation.pause(),
+            state
+                .stream_extractor
+                .extract(jobs, Some(cb), operation.token()),
+        )
+        .await;
 
-        let res = state.stream_extractor.extract(jobs, Some(cb), token).await;
-
+        drop(taskbar_guard);
         drop(operation);
-        crate::TaskbarProgress::reset(state.taskbar.as_ref());
 
-        match res {
-            Ok(list) => {
-                record_extraction_stats(&state, &job_categories, &list);
-                Ok(list)
-            }
-            Err(err) => {
-                if !matches!(err, crate::MelcoraError::Cancelled)
-                    && let Err(stat_err) = state.statistics.record_operation_batch(
-                        StatsOperationKind::Extraction,
-                        0,
-                        i32::try_from(total_jobs).unwrap_or(1),
-                        0,
-                        &[],
-                    )
-                {
-                    tracing::warn!("Failed to record extraction failure in statistics: {stat_err}");
-                }
-                error!("Stream extraction failed: {err}");
-                Err(err.to_string())
-            }
-        }
+        handle_extraction_result(&state, &job_categories, total_jobs, res)
     })
     .await
+}
+
+fn prepare_extraction_jobs(
+    nodes: &[ExtractorTreeNode],
+    out_dir: &std::path::Path,
+    flags: ExtractionFlags,
+    alongside: bool,
+) -> Vec<ExtractionJob> {
+    let mut jobs = build_extraction_jobs(nodes, out_dir, flags);
+    if alongside {
+        for job in &mut jobs {
+            if let Some(parent) = job.input_file_path.parent()
+                && !parent.as_os_str().is_empty()
+            {
+                job.output_directory = parent.to_path_buf();
+            }
+        }
+    }
+    jobs
+}
+
+fn build_extraction_progress_cb(
+    window: tauri::WebviewWindow,
+    taskbar: Arc<TaskbarRunGuard>,
+    operation_id: String,
+    total_jobs: usize,
+) -> crate::ProgressCallback<ExtractionProgress> {
+    Arc::new(move |report| {
+        let overall = ((report.completed_jobs as f64 * 100.0) + report.percent_complete)
+            / (total_jobs.max(1) as f64);
+        taskbar.update(overall);
+        emit_window_progress(
+            &window,
+            "melcora://extraction-progress",
+            &operation_id,
+            report,
+        );
+    })
+}
+
+fn handle_extraction_result(
+    state: &AppState,
+    job_categories: &[(String, &'static str)],
+    total_jobs: usize,
+    res: crate::Result<Vec<ExtractionResult>>,
+) -> Result<Vec<ExtractionResult>, String> {
+    match res {
+        Ok(list) => {
+            record_extraction_stats(state, job_categories, &list);
+            Ok(list)
+        }
+        Err(err) => {
+            if !matches!(err, crate::MelcoraError::Cancelled)
+                && let Err(stat_err) = state.statistics.record_operation_batch(
+                    StatsOperationKind::Extraction,
+                    0,
+                    i32::try_from(total_jobs).unwrap_or(1),
+                    0,
+                    &[],
+                )
+            {
+                tracing::warn!("Failed to record extraction failure in statistics: {stat_err}");
+            }
+            error!("Stream extraction failed: {err}");
+            Err(err.to_string())
+        }
+    }
 }
 
 fn collect_job_categories(jobs: &[ExtractionJob]) -> Vec<(String, &'static str)> {

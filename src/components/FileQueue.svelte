@@ -1,14 +1,20 @@
 <script lang="ts">
-  import { onDestroy } from "svelte";
+  import { onDestroy, onMount } from "svelte";
   import { flip } from "svelte/animate";
   import { cubicOut } from "svelte/easing";
   import { fly } from "svelte/transition";
   import DropDashedFrame from "./DropDashedFrame.svelte";
   import SvgIcon from "./SvgIcon.svelte";
+  import { bindFloatingDismiss, clampFloatingPosition } from "../lib/floatingMenu";
   import { api, normalizePathKey } from "../lib/ipc";
   import { prefersReducedMotion } from "../lib/motion";
   import { portal } from "../lib/portal";
-  import { formatQueueMbLocalized, t } from "../lib/i18n/index.svelte";
+  import { formatBytesLocalized, t } from "../lib/i18n/index.svelte";
+  import {
+    beginQueuePointerDrag,
+    computeSelectionClick,
+    isTextInputTarget,
+  } from "../lib/toolQueue";
   import type { ScannedFileEntry } from "../lib/types";
 
   export interface FileQueueStatus {
@@ -27,6 +33,7 @@
     selectedPaths = $bindable<string[]>([]),
     osFamily = "windows",
     disabled = false,
+    shortcutsActive = false,
     emptyTitle,
     emptyHint,
     singleActionLabel,
@@ -52,6 +59,7 @@
     selectedPaths?: string[];
     osFamily?: string;
     disabled?: boolean;
+    shortcutsActive?: boolean;
     emptyTitle?: string;
     emptyHint?: string;
     singleActionLabel?: string;
@@ -126,58 +134,26 @@
   }
 
   function applyRowSelectionClick(event: MouseEvent | PointerEvent, itemPath: string) {
-    const key = normalizePathKey(itemPath, osFamily);
-    const currentIdx = files.findIndex((f) => f.path === itemPath);
-    if (currentIdx < 0) return;
-
-    if (event.shiftKey && selectionAnchorKey) {
-      const anchorIdx = files.findIndex(
-        (f) => normalizePathKey(f.path, osFamily) === selectionAnchorKey,
-      );
-      if (anchorIdx >= 0) {
-        const from = Math.min(anchorIdx, currentIdx);
-        const to = Math.max(anchorIdx, currentIdx);
-        const rangePaths = files.slice(from, to + 1).map((f) => f.path);
-        if (isPrimaryMod(event)) {
-          const next = new Set(selectedPaths.map((p) => normalizePathKey(p, osFamily)));
-          const merged = [...selectedPaths];
-          for (const p of rangePaths) {
-            const pk = normalizePathKey(p, osFamily);
-            if (!next.has(pk)) {
-              next.add(pk);
-              merged.push(p);
-            }
-          }
-          selectedPaths = merged;
-        } else {
-          selectedPaths = rangePaths;
-        }
-        return;
-      }
-    }
-
-    if (isPrimaryMod(event)) {
-      if (selectedKeySet.has(key)) {
-        selectedPaths = selectedPaths.filter((p) => normalizePathKey(p, osFamily) !== key);
-      } else {
-        selectedPaths = [...selectedPaths, itemPath];
-      }
-      selectionAnchorKey = key;
-      return;
-    }
-
-    if (selectedPaths.length === 1 && selectedKeySet.has(key)) {
-      clearSelection();
-    } else {
-      selectedPaths = [itemPath];
-      selectionAnchorKey = key;
-    }
+    const next = computeSelectionClick({
+      items: files,
+      getPath: (item) => item.path,
+      clickedPath: itemPath,
+      currentSelected: selectedPaths,
+      selectionAnchorKey,
+      osFamily,
+      shiftKey: event.shiftKey,
+      primaryModKey: isPrimaryMod(event),
+    });
+    if (!next) return;
+    selectedPaths = next.selectedPaths;
+    selectionAnchorKey = next.selectionAnchorKey;
   }
 
   function stopRowDrag() {
-    dragCleanup?.();
+    const cleanup = dragCleanup;
     dragCleanup = null;
     draggingPath = null;
+    cleanup?.();
   }
 
   onDestroy(() => {
@@ -190,56 +166,21 @@
     if (target?.closest("button, a, input")) return;
 
     stopRowDrag();
-    const startX = event.clientX;
-    const startY = event.clientY;
-    let activated = false;
-    let lastSwapAt = 0;
-    const canDrag = !disabled && files.length >= 2;
-
-    const onMove = (moveEvent: PointerEvent) => {
-      if ((moveEvent.buttons & 1) === 0) {
-        stopRowDrag();
-        return;
-      }
-      if (!activated) {
-        if (!canDrag) return;
-        const dist = Math.hypot(moveEvent.clientX - startX, moveEvent.clientY - startY);
-        if (dist < 6) return;
-        activated = true;
+    dragCleanup = beginQueuePointerDrag({
+      startEvent: event,
+      itemPath,
+      canDrag: !disabled && files.length >= 2,
+      onDragStart: () => {
         draggingPath = itemPath;
         closeMenu();
-      }
-
-      const now = performance.now();
-      if (now - lastSwapAt < 85 || typeof document === "undefined") return;
-      const el = document.elementFromPoint(moveEvent.clientX, moveEvent.clientY);
-      const row = el?.closest<HTMLElement>("[data-file-path]");
-      const overPath = row?.dataset.filePath;
-      if (overPath && overPath !== itemPath) {
-        lastSwapAt = now;
-        onReorder(itemPath, overPath);
-      }
-    };
-
-    const onEnd = (endEvent: PointerEvent) => {
-      const wasDrag = activated;
-      stopRowDrag();
-      if (!wasDrag && endEvent.type === "pointerup" && endEvent.button === 0) {
-        applyRowSelectionClick(endEvent, itemPath);
-      }
-    };
-    const onCancel = () => stopRowDrag();
-
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onEnd);
-    window.addEventListener("pointercancel", onEnd);
-    window.addEventListener("blur", onCancel);
-    dragCleanup = () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onEnd);
-      window.removeEventListener("pointercancel", onEnd);
-      window.removeEventListener("blur", onCancel);
-    };
+      },
+      onSwap: onReorder,
+      onClickWithoutDrag: (endEvent) => applyRowSelectionClick(endEvent, itemPath),
+      onEndOrCancel: () => {
+        dragCleanup = null;
+        draggingPath = null;
+      },
+    });
   }
 
   function moveByOffset(itemPath: string, delta: -1 | 1) {
@@ -268,7 +209,7 @@
 
   function formatTotalBytes(items: ScannedFileEntry[]): string {
     const total = items.reduce((sum, item) => sum + item.sizeBytes, 0);
-    return formatQueueMbLocalized(total);
+    return formatBytesLocalized(total);
   }
 
   function folderShortLabel(dirPath: string): string {
@@ -279,8 +220,7 @@
   }
 
   function handleQueueKeyDown(event: KeyboardEvent) {
-    const target = event.target as HTMLElement | null;
-    if (target?.closest("input, textarea, select")) return;
+    if (event.defaultPrevented || menuOpen || isTextInputTarget(event.target)) return;
 
     if (isPrimaryMod(event) && event.key.toLowerCase() === "a") {
       if (files.length > 0) {
@@ -296,7 +236,7 @@
       return;
     }
 
-    if (event.key === "Escape" && !menuOpen && selectedPaths.length > 0) {
+    if (event.key === "Escape" && selectedPaths.length > 0) {
       event.preventDefault();
       clearSelection();
     }
@@ -307,22 +247,32 @@
     menuItem = null;
   }
 
-  function handleWindowPointerDown(event: PointerEvent) {
-    if (!menuOpen) return;
-    if (menuEl && menuEl.contains(event.target as Node)) return;
-    closeMenu();
-  }
+  onMount(() => {
+    const unbindMenu = bindFloatingDismiss({
+      isOpen: () => menuOpen,
+      getElements: () => [menuEl],
+      onClose: closeMenu,
+    });
+    const onWindowKey = (event: KeyboardEvent) => {
+      if (!shortcutsActive || menuOpen) return;
+      handleQueueKeyDown(event);
+    };
+    window.addEventListener("keydown", onWindowKey);
+    return () => {
+      unbindMenu();
+      window.removeEventListener("keydown", onWindowKey);
+    };
+  });
+
+  $effect(() => {
+    if (menuOpen && menuItem && files.length === 0) {
+      closeMenu();
+    }
+  });
 
   $effect(() => {
     if (!menuOpen || !menuEl || typeof window === "undefined") return;
-    const rect = menuEl.getBoundingClientRect();
-    const pad = 8;
-    const maxX = Math.max(pad, window.innerWidth - rect.width - pad);
-    const maxY = Math.max(pad, window.innerHeight - rect.height - pad);
-    menuPos = {
-      x: Math.min(Math.max(pad, menuAnchor.x), maxX),
-      y: Math.min(Math.max(pad, menuAnchor.y), maxY),
-    };
+    menuPos = clampFloatingPosition(menuAnchor, menuEl.getBoundingClientRect());
   });
 
   function fileExtLabel(name: string): string {
@@ -337,19 +287,6 @@
     return name.slice(0, dot);
   }
 </script>
-
-<svelte:window
-  onpointerdown={handleWindowPointerDown}
-  onscrollcapture={closeMenu}
-  onresize={closeMenu}
-  onblur={closeMenu}
-  onkeydown={(e) => {
-    if (e.key === "Escape" && menuOpen) {
-      e.preventDefault();
-      closeMenu();
-    }
-  }}
-/>
 
 {#if files.length === 0}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -853,49 +790,6 @@
 {/if}
 
 <style>
-  .drop-empty {
-    flex: 1;
-    min-height: 0;
-    padding: 24px;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    text-align: center;
-    gap: 10px;
-  }
-
-  .drop-icon {
-    width: 68px;
-    height: 68px;
-    border-radius: 20px;
-    background: var(--accent-soft);
-    color: var(--accent-ink);
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    margin-bottom: 6px;
-  }
-
-  .drop-title {
-    font-size: 14.5px;
-    font-weight: 600;
-    color: var(--text-primary);
-  }
-
-  .drop-hint {
-    margin: 0;
-    font-size: 12px;
-    color: var(--text-secondary);
-    max-width: 440px;
-  }
-
-  .drop-btns {
-    display: flex;
-    gap: 8px;
-    margin-top: 8px;
-  }
-
   .queue-shell {
     flex: 1;
     min-height: 0;
@@ -974,17 +868,6 @@
     background: color-mix(in srgb, var(--danger-soft) 28%, var(--surface-queue-card));
   }
 
-  .row-progress-line {
-    position: absolute;
-    left: 0;
-    bottom: 0;
-    height: 2px;
-    background: var(--accent);
-    border-radius: 0 2px 0 0;
-    transition: width 180ms var(--ease-standard);
-    pointer-events: none;
-  }
-
   .row-num {
     min-width: 26px;
     padding: 0 2px;
@@ -1033,31 +916,6 @@
     align-items: center;
     gap: 6px;
     min-width: 0;
-  }
-
-  .row-badge {
-    padding: 2px 7px;
-    border-radius: var(--radius-pill);
-    font-size: 12px;
-    font-weight: 600;
-    flex-shrink: 0;
-    background: var(--surface-card-muted);
-    color: var(--text-secondary);
-  }
-
-  .row-badge.badge-running {
-    background: var(--accent-soft);
-    color: var(--accent-ink);
-  }
-
-  .row-badge.badge-success {
-    background: var(--success-soft);
-    color: var(--success-ink);
-  }
-
-  .row-badge.badge-error {
-    background: var(--danger-soft);
-    color: var(--danger-ink);
   }
 
   .file-name {
@@ -1124,38 +982,7 @@
     flex-shrink: 0;
   }
 
-  .row-actions {
-    display: inline-flex;
-    align-items: center;
-    gap: 2px;
-    flex-shrink: 0;
-  }
-
-  .row-btn {
-    width: 28px;
-    height: 28px;
-    border: none;
-    border-radius: var(--radius-xs);
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    color: var(--text-muted);
-    transition:
-      background-color 160ms var(--ease-standard),
-      color 160ms var(--ease-standard);
-  }
-
   .queue-row:hover .row-btn:not(:disabled) {
     color: var(--text-secondary);
-  }
-
-  .row-btn:hover:not(:disabled) {
-    background: var(--surface-hover-accent);
-    color: var(--text-primary);
-  }
-
-  .row-btn-del:hover:not(:disabled) {
-    background: var(--danger-soft);
-    color: var(--danger-ink);
   }
 </style>

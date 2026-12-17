@@ -6,7 +6,7 @@ const source = await readFile(new URL("./toolStatusSummary.ts", import.meta.url)
 const js = ts.transpileModule(source, {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ES2022 },
 }).outputText;
-const { computeQueueStatusCounts } = await import(
+const { computeQueueStatusCounts, resolveQueueSummaryKind } = await import(
   `data:text/javascript;base64,${Buffer.from(js).toString("base64")}`
 );
 
@@ -39,5 +39,34 @@ const mixed = computeQueueStatusCounts(
 );
 assert.deepEqual(mixed, { total: 6, running: 1, pending: 2, done: 2, failed: 1 });
 assert.equal(mixed.running + mixed.pending + mixed.done + mixed.failed, mixed.total);
+
+assert.equal(
+  resolveQueueSummaryKind({
+    running: false,
+    paused: false,
+    hasErrors: false,
+    counts: { total: 2, running: 0, pending: 0, done: 2, failed: 0 },
+  }),
+  "success",
+);
+assert.equal(
+  resolveQueueSummaryKind({
+    running: false,
+    paused: false,
+    hasErrors: false,
+    counts: { total: 3, running: 0, pending: 1, done: 2, failed: 0 },
+  }),
+  "ready",
+);
+assert.equal(
+  resolveQueueSummaryKind({
+    running: false,
+    paused: false,
+    hasErrors: false,
+    counts: { total: 1, running: 0, pending: 1, done: 0, failed: 0 },
+    readyCheck: false,
+  }),
+  "idle",
+);
 
 process.stdout.write("Tool status summary: empty, idle, mixed states and stale-entry exclusion verified.\n");

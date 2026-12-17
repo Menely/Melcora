@@ -1,3 +1,5 @@
+export type DownloaderLeftPane = "formats" | "logs" | "guide";
+
 export interface AppSettings {
   SchemaVersion: number;
   AppName: string;
@@ -60,6 +62,7 @@ export interface AppSettings {
   IsAuthEnabled: boolean;
   DownloaderPackSubsIntoMkv: boolean;
   DownloaderInfoTab: string;
+  DownloaderLeftPane?: "formats" | "logs" | "guide";
   DownloaderOutputDirectory: string;
   ExtractVideo: boolean;
   ExtractAudio: boolean;
@@ -223,6 +226,12 @@ export interface ConversionOptions {
   FileTargetDirectories?: Record<string, string>;
 }
 
+/** Window-scoped progress payload wrapping any tool progress report with `operationId`. */
+export interface OperationProgressPayload<T> {
+  operationId: string;
+  progress: T;
+}
+
 export interface ConversionProgress {
   JobId: string;
   FileName: string;
@@ -232,6 +241,8 @@ export interface ConversionProgress {
   InputFilePath?: string | null;
   OverallPercent?: number | null;
 }
+
+export type ConversionProgressEvent = OperationProgressPayload<ConversionProgress>;
 
 export interface ConversionResult {
   JobId: string;
@@ -278,10 +289,7 @@ export interface TranscoderOptions {
   maxConcurrent: number;
 }
 
-export interface TranscoderProgress {
-  operationId: string;
-  progress: ConversionProgress;
-}
+export type TranscoderProgress = OperationProgressPayload<ConversionProgress>;
 
 export type PhotoMasterFormat = "original" | "webp" | "jpeg" | "png" | "avif";
 export type PhotoMasterCompressionMode = "none" | "quality" | "targetSize";
@@ -316,10 +324,7 @@ export interface PhotoMasterJobInput {
   options: PhotoMasterOptions | null;
 }
 
-export interface PhotoMasterProgress {
-  operationId: string;
-  progress: ConversionProgress;
-}
+export type PhotoMasterProgress = OperationProgressPayload<ConversionProgress>;
 
 export type BackgroundRemoverOutputMode = "transparent" | "solid" | "customImage" | "blur" | "mask";
 export type BackgroundRemoverFormat = "png" | "webp" | "jpeg";
@@ -362,10 +367,7 @@ export interface BgModelProgress {
   totalBytes: number;
 }
 
-export interface BgRemovalProgress {
-  operationId: string;
-  progress: ConversionProgress;
-}
+export type BgRemovalProgress = OperationProgressPayload<ConversionProgress>;
 
 export interface MediaStreamInfo {
   Index: number;
@@ -428,10 +430,14 @@ export interface ExtractionProgress {
   CompletedJobs: number;
 }
 
+export type ExtractionProgressEvent = OperationProgressPayload<ExtractionProgress>;
+
 export interface ExtractionResult {
   JobId: string;
   IsSuccess: boolean;
   ErrorMessage: string;
+  InputFilePath?: string | null;
+  OutputPath?: string | null;
 }
 
 export interface VideoFormat {
@@ -503,6 +509,8 @@ export interface DownloadProgress {
   TotalSize: string;
   StatusLine: string;
 }
+
+export type DownloadProgressEvent = OperationProgressPayload<DownloadProgress>;
 
 export interface AuthPreset {
   Name: string;

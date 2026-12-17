@@ -1,5 +1,7 @@
 <script lang="ts">
+  import { onMount } from "svelte";
   import { fly } from "svelte/transition";
+  import { bindFloatingDismiss, computeAnchoredPlacement } from "../lib/floatingMenu";
   import SvgIcon from "./SvgIcon.svelte";
   import { prefersReducedMotion } from "../lib/motion";
   import { portal } from "../lib/portal";
@@ -88,20 +90,28 @@
       return;
     }
     const rect = trigger.getBoundingClientRect();
-    const pad = 8;
-    const estWidth = 180;
-    const spaceBelow = window.innerHeight - rect.bottom - pad;
-    const spaceAbove = rect.top - pad;
-    const openUp = spaceBelow < 180 && spaceAbove > spaceBelow;
-    const maxHeight = Math.max(120, Math.min(240, openUp ? spaceAbove - 6 : spaceBelow - 6));
-    const estHeight = Math.min(maxHeight, vals.length * 30 + 14);
-    const top = openUp
-      ? Math.max(pad, rect.top - estHeight - 6)
-      : Math.min(window.innerHeight - estHeight - pad, rect.bottom + 6);
-    const left = Math.min(Math.max(pad, rect.left), window.innerWidth - estWidth - pad);
+    const placement = computeAnchoredPlacement(rect, vals.length, {
+      gap: 6,
+      rowHeight: 30,
+      extraHeight: 14,
+      maxHeight: 240,
+      estimatedWidth: 180,
+    });
+    const top =
+      placement.openUp && placement.bottom !== undefined
+        ? Math.max(8, window.innerHeight - placement.bottom - Math.min(placement.maxHeight, vals.length * 30 + 14))
+        : (placement.top ?? rect.bottom + 6);
 
     activeTriggerEl = trigger;
-    activePopover = { key, trackType, property, vals, left, top, maxHeight };
+    activePopover = {
+      key,
+      trackType,
+      property,
+      vals,
+      left: placement.left,
+      top,
+      maxHeight: placement.maxHeight,
+    };
   }
 
   function closePopover() {
@@ -109,42 +119,21 @@
     activeTriggerEl = null;
   }
 
+  onMount(() =>
+    bindFloatingDismiss({
+      isOpen: () => activePopover !== null,
+      getElements: () => [popoverEl, activeTriggerEl],
+      getScrollContainer: () => popoverEl,
+      onClose: closePopover,
+    }),
+  );
+
   $effect(() => {
     if (activePopover && Object.keys(availableOptions).length === 0) {
       closePopover();
     }
   });
-
-  function handleWindowPointerDown(event: PointerEvent) {
-    if (!activePopover) return;
-    const target = event.target as Node | null;
-    if (!target) return;
-    if (popoverEl?.contains(target) || activeTriggerEl?.contains(target)) return;
-    closePopover();
-  }
-
-  function handleWindowScroll(event: Event) {
-    if (!activePopover) return;
-    const target = event.target as Node | null;
-    if (target && popoverEl?.contains(target)) return;
-    closePopover();
-  }
-
-  function handleWindowKeyDown(event: KeyboardEvent) {
-    if (event.key === "Escape" && activePopover) {
-      event.preventDefault();
-      closePopover();
-    }
-  }
 </script>
-
-<svelte:window
-  onpointerdown={handleWindowPointerDown}
-  onscrollcapture={handleWindowScroll}
-  onresize={closePopover}
-  onblur={closePopover}
-  onkeydown={handleWindowKeyDown}
-/>
 
 {#snippet filterBar(trackType: "video" | "audio" | "subtitle" | "attachment")}
   <div class="filter-bar">
@@ -368,12 +357,6 @@
     display: flex;
     flex-direction: column;
     gap: 8px;
-  }
-
-  .switch-row {
-    display: flex;
-    align-items: center;
-    gap: 10px;
   }
 
   .row-ico {

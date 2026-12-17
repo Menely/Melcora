@@ -1,6 +1,5 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
-  import type { UnlistenFn } from "@tauri-apps/api/event";
   import FileQueue, { type FileQueueStatus } from "../components/FileQueue.svelte";
   import PathProgressField from "../components/PathProgressField.svelte";
   import SvgIcon from "../components/SvgIcon.svelte";
@@ -14,16 +13,26 @@
     clonePhotoMasterOptions,
     computeWeightedBatchProgress,
     defaultPhotoMasterOptions,
-    elapsedActiveSeconds,
-    estimateRemainingSeconds,
-    formatDurationClock,
     formatPhotoMasterBadge,
     mergeImageQueue,
     photoMasterProgressBelongsToRun,
   } from "../lib/photoMaster";
-  import { computeQueueStatusCounts } from "../lib/toolStatusSummary";
-  import { mergeSettingsDraft } from "../lib/settingsDraft";
+  import { ToolSettingsSync } from "../lib/settingsAutosave";
+  import { computeQueueStatusCounts, resolveQueueSummaryKind } from "../lib/toolStatusSummary";
   import { slidingPill } from "../lib/slidingPill";
+  import {
+    isTextInputTarget,
+    parseClipboardPaths,
+    reorderQueueByPath,
+    resolveAutoOutputDirectory,
+  } from "../lib/toolQueue";
+  import {
+    BatchRunClock,
+    bindToolProgressListener,
+    cancelOperationBestEffort,
+    dispatchOperationControl,
+    isOperationCancelledError,
+  } from "../lib/toolRunController";
   import type {
     AppSettings,
     LogEntry,
@@ -59,11 +68,7 @@
   let editingScope = $state<"global" | "selected">("global");
   let pane = $state<"files" | "logs" | "guide">("files");
   let settingsTab = $state<"geometry" | "compression" | "output">("geometry");
-  let syncedSettings = false;
-  let previousSettings: AppSettings | null = null;
-  let lastSavedSig = "";
-  let autoSaveTimer: ReturnType<typeof setTimeout> | null = null;
-  let pendingSettingsToSave: AppSettings | null = null;
+  let outputDirManual = $state(false);
   let activeOperation = $state<string | null>(null);
   let paused = $state(false);
   let cancelling = $state(false);
@@ -74,8 +79,6 @@
   let currentFile = $state("");
   let message = $state("");
   let errorMessage = $state("");
-  let completed = $state(0);
-  let total = $state(0);
   let etaText = $state("--");
   let cancelRequested = false;
   let disposed = false;
@@ -83,10 +86,13 @@
   // Operation-local timing and weight caches; not reactive state.
   let runPaths = new Set<string>();
   let runWeights = new Map<string, number>();
-  let startedAtMs = 0;
-  let pausedMsAccumulated = 0;
-  let pauseStartedAtMs = 0;
-  let lastEtaSeconds: number | null = null;
+  const runClock = new BatchRunClock();
+  const settingsSync = new ToolSettingsSync(
+    api,
+    (saved) => onSettingsChanged(saved),
+    (error) => console.warn("Failed to persist Photo Master settings:", error),
+  );
+  const flushPendingSettings = () => settingsSync.flush();
 
   const key = (path: string) => normalizePathKey(path, osFamily);
 
@@ -196,15 +202,23 @@
     return "";
   });
 
+  const STATUS_LABELS = {
+    paused: "common.statusPaused",
+    running: "common.statusRunning",
+    error: "common.statusError",
+    success: "common.statusDone",
+    ready: "common.statusReady",
+    idle: "common.statusIdle",
+  } as const;
+
   let summaryStatus = $derived.by(() => {
-    if (running && paused) return { kind: "paused" as const, label: t("transcoder.statusPaused") };
-    if (running) return { kind: "running" as const, label: t("transcoder.statusRunning") };
-    if (errorMessages.length > 0) return { kind: "error" as const, label: t("transcoder.statusError") };
-    if (completed > 0 && total > 0 && completed >= total) {
-      return { kind: "success" as const, label: t("transcoder.statusDone") };
-    }
-    if (files.length > 0) return { kind: "ready" as const, label: t("transcoder.statusReady") };
-    return { kind: "idle" as const, label: t("transcoder.statusIdle") };
+    const kind = resolveQueueSummaryKind({
+      running,
+      paused,
+      hasErrors: errorMessages.length > 0,
+      counts: queueCounts,
+    });
+    return { kind, label: t(STATUS_LABELS[kind]) };
   });
 
   function updateActiveOptions(partial: Partial<PhotoMasterOptions>) {
@@ -289,23 +303,15 @@
       };
     }
     progress = Math.max(progress, Math.min(100, Math.max(0, report.OverallPercent ?? 0)));
-    completed = report.CompletedJobs;
     currentFile = report.FileName;
-    if (!paused && startedAtMs > 0) {
+    if (!paused) {
       const weightedPct =
         runPaths.size > 0
           ? computeWeightedBatchProgress(runPaths, runWeights, statuses)
           : Math.min(100, Math.max(0, report.OverallPercent ?? 0));
-      const activeElapsed = elapsedActiveSeconds(
-        startedAtMs,
-        pausedMsAccumulated,
-        pauseStartedAtMs,
-        Date.now(),
-      );
-      const nextEta = estimateRemainingSeconds(activeElapsed, weightedPct, lastEtaSeconds);
+      const nextEta = runClock.estimateEtaText(weightedPct, paused);
       if (nextEta !== null) {
-        lastEtaSeconds = nextEta;
-        etaText = formatDurationClock(nextEta);
+        etaText = nextEta;
       }
     }
   }
@@ -327,97 +333,53 @@
   });
 
   $effect(() => {
-    if (!settings || settings === previousSettings) return;
-    const draft = buildPhotoMasterSettings() ?? settings;
-    const effectiveSettings = mergeSettingsDraft(previousSettings, settings, draft);
-    if (autoSaveTimer !== null) {
-      clearTimeout(autoSaveTimer);
-      autoSaveTimer = null;
-    }
-    pendingSettingsToSave = null;
-    previousSettings = settings;
-    if (effectiveSettings.PhotoMasterOptions) {
-      options = { ...defaultPhotoMasterOptions(), ...effectiveSettings.PhotoMasterOptions };
-    }
-    const nextTab = effectiveSettings.PhotoMasterSettingsTab;
-    settingsTab =
-      nextTab === "compression" || nextTab === "output" ? nextTab : "geometry";
-    const nextPane = effectiveSettings.PhotoMasterLeftPane;
-    pane = nextPane === "logs" || nextPane === "guide" ? nextPane : "files";
-    syncedSettings = true;
-    lastSavedSig = JSON.stringify(settings);
+    settingsSync.syncIncoming(
+      settings,
+      buildPhotoMasterSettings() ?? (settings as AppSettings),
+      (effectiveSettings) => {
+        if (effectiveSettings.PhotoMasterOptions) {
+          options = { ...defaultPhotoMasterOptions(), ...effectiveSettings.PhotoMasterOptions };
+          outputDirManual = false;
+        }
+        const nextTab = effectiveSettings.PhotoMasterSettingsTab;
+        settingsTab =
+          nextTab === "compression" || nextTab === "output" ? nextTab : "geometry";
+        const nextPane = effectiveSettings.PhotoMasterLeftPane;
+        pane = nextPane === "logs" || nextPane === "guide" ? nextPane : "files";
+      },
+    );
   });
 
   $effect(() => {
-    if (!syncedSettings || !settings) return;
-    const next = buildPhotoMasterSettings();
-    if (!next) return;
-    const sig = JSON.stringify(next);
-    if (sig === lastSavedSig) return;
-    pendingSettingsToSave = next;
-    if (autoSaveTimer !== null) clearTimeout(autoSaveTimer);
-    autoSaveTimer = setTimeout(() => {
-      autoSaveTimer = null;
-      pendingSettingsToSave = null;
-      lastSavedSig = sig;
-      api
-        .saveSettings(next)
-        .then(([saved]) => onSettingsChanged(saved))
-        .catch(() => {
-          lastSavedSig = "";
-        });
-    }, 150);
+    settingsSync.scheduleSave(buildPhotoMasterSettings());
   });
 
-  function flushPendingSettings() {
-    if (autoSaveTimer !== null) {
-      clearTimeout(autoSaveTimer);
-      autoSaveTimer = null;
-    }
-    if (!pendingSettingsToSave) return;
-    const toSave = pendingSettingsToSave;
-    pendingSettingsToSave = null;
-    lastSavedSig = JSON.stringify(toSave);
-    void api
-      .saveSettings(toSave)
-      .then(([saved]) => {
-        if (!disposed) onSettingsChanged(saved);
-      })
-      .catch(() => {
-        if (!disposed) lastSavedSig = "";
-      });
-  }
-
   onMount(() => {
-    let stop: UnlistenFn | undefined;
     if (typeof window !== "undefined") {
       window.addEventListener("beforeunload", flushPendingSettings);
     }
-    void events
-      .onPhotoMasterProgress(receiveProgress)
-      .then((unlisten) => {
-        if (disposed) unlisten();
-        else {
-          stop = unlisten;
-          progressReady = true;
-        }
-      })
-      .catch((error) => {
-        if (!disposed) errorMessage = t("photoMaster.eventError", { error: String(error) });
-      });
+    const stopProgress = bindToolProgressListener({
+      subscribe: events.onPhotoMasterProgress,
+      handler: receiveProgress,
+      isDisposed: () => disposed,
+      onReady: () => {
+        progressReady = true;
+      },
+      onError: (error) => {
+        errorMessage = t("photoMaster.eventError", { error: String(error) });
+      },
+    });
     return () => {
       disposed = true;
       if (typeof window !== "undefined") {
         window.removeEventListener("beforeunload", flushPendingSettings);
       }
-      flushPendingSettings();
-      stop?.();
+      settingsSync.dispose();
+      stopProgress();
       runPaths.clear();
       runWeights.clear();
       if (activeOperation) {
-        void api.cancelOperation("photomaster").catch(() => {
-          // Component is unmounting; swallow shutdown cancel errors cleanly.
-        });
+        cancelOperationBestEffort(() => api.cancelOperation("photomaster"), "Photo Master unmount");
       }
     };
   });
@@ -439,8 +401,17 @@
       try {
         const scanned = await api.scanPathsForFiles(paths);
         if (disposed) return;
+        const wasEmpty = files.length === 0;
         const merged = mergeImageQueue(files, scanned, osFamily);
         files = merged.files;
+        if (pane !== "files" && merged.files.length > 0) pane = "files";
+        const autoDir = resolveAutoOutputDirectory({
+          firstFilePath: files[0]?.path,
+          currentOutputDir: options.outputDirectory,
+          manualOutputDir: outputDirManual,
+          wasEmpty,
+        });
+        if (autoDir) options.outputDirectory = autoDir;
         message = merged.unsupported
           ? t("photoMaster.unsupported", { count: merged.unsupported })
           : "";
@@ -495,14 +466,17 @@
   async function chooseOutput() {
     try {
       const folder = await pickDirectoryDialog();
-      if (folder && !disposed) updateActiveOptions({ outputDirectory: folder });
+      if (folder && !disposed) {
+        updateActiveOptions({ outputDirectory: folder });
+        if (effectiveScope !== "selected") outputDirManual = true;
+      }
     } catch (error) {
       if (!disposed) errorMessage = t("photoMaster.scanError", { error: String(error) });
     }
   }
 
   function removeFiles(paths: string[]) {
-    if (disabled) return;
+    if (disabled || paths.length === 0) return;
     const removed = new Set(paths.map(key));
     files = files.filter((file) => !removed.has(key(file.path)));
     selected = selected.filter((path) => !removed.has(key(path)));
@@ -512,6 +486,9 @@
     fileOverrides = Object.fromEntries(
       Object.entries(fileOverrides).filter(([pathKey]) => !removed.has(pathKey)),
     );
+    if (files.length === 0) {
+      clearQueue();
+    }
   }
 
   function clearQueue() {
@@ -521,14 +498,11 @@
     statuses = {};
     fileOverrides = {};
     editingScope = "global";
+    options.outputDirectory = "";
+    outputDirManual = false;
     progress = 0;
-    completed = 0;
-    total = 0;
     etaText = "--";
-    startedAtMs = 0;
-    pausedMsAccumulated = 0;
-    pauseStartedAtMs = 0;
-    lastEtaSeconds = null;
+    runClock.reset();
     runWeights.clear();
     currentFile = "";
     message = "";
@@ -536,13 +510,9 @@
   }
 
   function reorder(fromPath: string, toPath: string) {
-    if (disabled || fromPath === toPath) return;
-    const next = [...files];
-    const from = next.findIndex((file) => file.path === fromPath);
-    const to = next.findIndex((file) => file.path === toPath);
-    if (from < 0 || to < 0) return;
-    next.splice(to, 0, ...next.splice(from, 1));
-    files = next;
+    if (disabled) return;
+    const next = reorderQueueByPath(files, (file) => file.path, fromPath, toPath);
+    if (next) files = next;
   }
 
   async function start(paths = files.map((file) => file.path)) {
@@ -568,6 +538,7 @@
       errorMessage = t("photoMaster.outputRequired");
       return;
     }
+    await settingsSync.persistNow(buildPhotoMasterSettings());
 
     const operationId = crypto.randomUUID();
     activeOperation = operationId;
@@ -575,13 +546,8 @@
     cancelling = false;
     cancelRequested = false;
     progress = 0;
-    completed = 0;
-    total = paths.length;
     etaText = "--";
-    startedAtMs = Date.now();
-    pausedMsAccumulated = 0;
-    pauseStartedAtMs = 0;
-    lastEtaSeconds = null;
+    runClock.start();
     currentFile = "";
     message = "";
     errorMessage = "";
@@ -614,7 +580,6 @@
         };
       }
       statuses = finishedStatuses;
-      completed = results.length;
       const success = results.filter((result) => result.IsSuccess).length;
       const wasCancelled = cancelling || cancelRequested;
       message = wasCancelled
@@ -626,16 +591,14 @@
           });
       if (!wasCancelled) {
         progress = 100;
-        etaText = formatDurationClock(
-          elapsedActiveSeconds(startedAtMs, pausedMsAccumulated, pauseStartedAtMs, Date.now()),
-        );
+        etaText = runClock.formatElapsedText();
       } else {
         etaText = "--";
       }
     } catch (error) {
       if (!disposed) {
         etaText = "--";
-        if (cancelling || cancelRequested) {
+        if (isOperationCancelledError(error, cancelling || cancelRequested)) {
           message = t("photoMaster.cancelled");
         } else {
           errorMessage = t("photoMaster.failed", { error: String(error) });
@@ -661,10 +624,7 @@
         cancelling = false;
         cancelRequested = false;
         controlling = false;
-        startedAtMs = 0;
-        pausedMsAccumulated = 0;
-        pauseStartedAtMs = 0;
-        lastEtaSeconds = null;
+        runClock.reset();
         runPaths.clear();
         runWeights.clear();
       }
@@ -672,52 +632,33 @@
   }
 
   async function control(action: "pause" | "resume" | "cancel") {
-    if (!running || controlling || cancelling) return;
-    const operationId = activeOperation;
-    controlling = true;
     if (action === "cancel") cancelRequested = true;
-    try {
-      const accepted = await (action === "pause"
-        ? api.pauseOperation("photomaster")
-        : action === "resume"
-          ? api.resumeOperation("photomaster")
-          : api.cancelOperation("photomaster"));
-      if (disposed || activeOperation !== operationId) return;
-      if (!accepted) {
-        if (action === "cancel") cancelRequested = false;
-        return;
-      }
-      if (action === "cancel") {
-        cancelling = true;
-        paused = false;
-        if (pauseStartedAtMs > 0) {
-          pausedMsAccumulated += Math.max(0, Date.now() - pauseStartedAtMs);
-          pauseStartedAtMs = 0;
-        }
-      } else if (action === "pause") {
-        paused = true;
-        if (pauseStartedAtMs === 0) pauseStartedAtMs = Date.now();
-      } else {
-        paused = false;
-        if (pauseStartedAtMs > 0) {
-          pausedMsAccumulated += Math.max(0, Date.now() - pauseStartedAtMs);
-          pauseStartedAtMs = 0;
-        }
-      }
-    } catch (error) {
-      if (action === "cancel") cancelRequested = false;
-      if (!disposed && activeOperation === operationId) {
+    const accepted = await dispatchOperationControl({
+      action,
+      operationId: activeOperation,
+      getCurrentOperationId: () => activeOperation,
+      isDisposed: () => disposed,
+      isControlling: () => controlling,
+      isCancelling: () => cancelling,
+      setControlling: (v) => (controlling = v),
+      setCancelling: (v) => (cancelling = v),
+      setPaused: (v) => (paused = v),
+      clock: runClock,
+      pauseOp: () => api.pauseOperation("photomaster"),
+      resumeOp: () => api.resumeOperation("photomaster"),
+      cancelOp: () => api.cancelOperation("photomaster"),
+      onError: (error) => {
         errorMessage = t("photoMaster.controlError", { error: String(error) });
-      }
-    } finally {
-      if (!disposed && activeOperation === operationId) controlling = false;
-    }
+      },
+    });
+    if (!accepted && action === "cancel") cancelRequested = false;
   }
 
   function handleKey(event: KeyboardEvent) {
     if (
       !isActive ||
       disabled ||
+      isTextInputTarget(event.target) ||
       !(event.ctrlKey || (osFamily === "macos" && event.metaKey)) ||
       event.key.toLowerCase() !== "o"
     ) {
@@ -728,19 +669,8 @@
   }
 
   function handlePaste(event: ClipboardEvent) {
-    if (
-      !isActive ||
-      disabled ||
-      /^(INPUT|TEXTAREA|SELECT)$/.test((event.target as HTMLElement | null)?.tagName ?? "")
-    ) {
-      return;
-    }
-    const paths =
-      event.clipboardData
-        ?.getData("text")
-        .split(/\r?\n/)
-        .map((line) => line.trim().replace(/^"(.*)"$/, "$1"))
-        .filter(Boolean) ?? [];
+    if (!isActive || disabled || isTextInputTarget(event.target)) return;
+    const paths = parseClipboardPaths(event.clipboardData?.getData("text"));
     if (paths.length) void addPaths(paths);
   }
 </script>
@@ -781,8 +711,8 @@
             type="button"
             class="seg-btn icon-seg-btn"
             class:active={pane === "guide"}
-            title={t("photoMaster.tabGuide")}
-            aria-label={t("photoMaster.tabGuide")}
+            title={t("common.tabGuide")}
+            aria-label={t("common.tabGuide")}
             onclick={() => (pane = "guide")}
           >
             <SvgIcon name="Guide" size={18} strokeWidth={2.5} />
@@ -804,6 +734,7 @@
               bind:selectedPaths={selected}
               {osFamily}
               {disabled}
+              shortcutsActive={isActive && pane === "files"}
               emptyTitle={t("photoMaster.emptyTitle")}
               emptyHint={t("photoMaster.emptyHint")}
               singleActionLabel={t("photoMaster.start")}
@@ -853,11 +784,16 @@
           active={running || scanning > 0}
           indeterminate={scanning > 0}
           {progress}
+          oninput={() => {
+            if (effectiveScope !== "selected") {
+              outputDirManual = Boolean(options.outputDirectory.trim());
+            }
+          }}
           statusText={
             scanning > 0
               ? t("photoMaster.scanning")
               : paused
-                ? t("transcoder.statusPaused")
+                ? t("common.statusPaused")
                 : running
                   ? etaText !== "--"
                     ? `${t("photoMaster.running")} · ${t("common.remaining")}: ${etaText}`

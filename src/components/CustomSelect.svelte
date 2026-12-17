@@ -1,31 +1,39 @@
-<script lang="ts">
-  import { prefersReducedMotion } from "../lib/motion";
-  import { fly } from "svelte/transition";
-  import { portal } from "../lib/portal";
-  import SvgIcon from "./SvgIcon.svelte";
-
-  export interface SelectOption {
-    value: number;
+<script module lang="ts">
+  export interface SelectOption<V extends string | number = number> {
+    value: V;
     label: string;
     note?: string;
   }
+</script>
+
+<script lang="ts" generics="T extends string | number = number">
+  import { onMount } from "svelte";
+  import { fly } from "svelte/transition";
+  import { bindFloatingDismiss, computeAnchoredPlacement } from "../lib/floatingMenu";
+  import { prefersReducedMotion } from "../lib/motion";
+  import { portal } from "../lib/portal";
+  import SvgIcon from "./SvgIcon.svelte";
 
   let {
     id,
     ariaLabel,
-    value = $bindable(0),
+    value = $bindable<T>(),
     options = [],
     disabled = false,
+    compact = false,
     width = "148px",
+    onopen,
     onchange,
   }: {
     id?: string;
     ariaLabel?: string;
-    value?: number;
-    options?: SelectOption[];
+    value?: T;
+    options?: readonly SelectOption<T>[];
     disabled?: boolean;
+    compact?: boolean;
     width?: string;
-    onchange?: (value: number) => void;
+    onopen?: () => void;
+    onchange?: (value: T) => void;
   } = $props();
 
   let isOpen = $state(false);
@@ -36,7 +44,7 @@
   let highlightedIndex = $state(0);
 
   let selectedOption = $derived(
-    options.find((opt) => opt.value === value) ?? options[0] ?? { value: 0, label: "-" },
+    options.find((opt) => opt.value === value) ?? options[0] ?? ({ value: 0 as T, label: "-" }),
   );
 
   function updateMenuPosition() {
@@ -47,15 +55,18 @@
     }
 
     const rect = triggerEl.getBoundingClientRect();
-    const spaceBelow = window.innerHeight - rect.bottom;
-    const estimatedHeight = Math.min(320, options.length * 32 + 12);
-    const upward = spaceBelow < estimatedHeight && rect.top > estimatedHeight;
-    openUpward = upward;
+    const minMenuWidth = Math.max(rect.width, compact ? 132 : rect.width);
+    const placement = computeAnchoredPlacement(rect, options.length, {
+      estimatedWidth: minMenuWidth,
+      rowHeight: compact ? 28 : 32,
+    });
+    openUpward = placement.openUp;
 
-    if (upward) {
-      menuStyle = `left: ${rect.left}px; width: ${rect.width}px; bottom: ${window.innerHeight - rect.top + 4}px;`;
+    const widthRule = compact ? `min-width: ${minMenuWidth}px;` : `width: ${rect.width}px;`;
+    if (placement.openUp && placement.bottom !== undefined) {
+      menuStyle = `left: ${placement.left}px; ${widthRule} bottom: ${placement.bottom}px; max-height: ${placement.maxHeight}px;`;
     } else {
-      menuStyle = `left: ${rect.left}px; width: ${rect.width}px; top: ${rect.bottom + 4}px;`;
+      menuStyle = `left: ${placement.left}px; ${widthRule} top: ${placement.top ?? rect.bottom + 4}px; max-height: ${placement.maxHeight}px;`;
     }
   }
 
@@ -69,30 +80,27 @@
     updateMenuPosition();
     const activeIdx = options.findIndex((opt) => opt.value === value);
     highlightedIndex = activeIdx >= 0 ? activeIdx : 0;
+    onopen?.();
     isOpen = true;
   }
 
-  function selectOption(opt: SelectOption) {
+  function selectOption(opt: SelectOption<T>) {
     value = opt.value;
     isOpen = false;
     triggerEl?.focus();
     onchange?.(opt.value);
   }
 
-  function handleWindowPointerDown(event: PointerEvent) {
-    if (!isOpen) return;
-    const target = event.target as Node | null;
-    if (!target) return;
-    if (triggerEl?.contains(target) || menuEl?.contains(target)) return;
-    isOpen = false;
-  }
-
-  function handleWindowScroll(event: Event) {
-    if (!isOpen) return;
-    const target = event.target as Node | null;
-    if (target && menuEl?.contains(target)) return;
-    isOpen = false;
-  }
+  onMount(() =>
+    bindFloatingDismiss({
+      isOpen: () => isOpen,
+      getElements: () => [triggerEl, menuEl],
+      getScrollContainer: () => menuEl,
+      onClose: () => {
+        isOpen = false;
+      },
+    }),
+  );
 
   function handleKeyDown(event: KeyboardEvent) {
     if (disabled || options.length === 0) return;
@@ -132,19 +140,13 @@
   }
 </script>
 
-<svelte:window
-  onpointerdown={handleWindowPointerDown}
-  onscrollcapture={handleWindowScroll}
-  onresize={() => (isOpen = false)}
-  onblur={() => (isOpen = false)}
-/>
-
-<div class="custom-select" style:width={width}>
+<div class="custom-select" class:compact style:width={width}>
   <button
     bind:this={triggerEl}
     {id}
     type="button"
     class="select-trigger"
+    class:compact
     class:open={isOpen}
     {disabled}
     aria-label={ariaLabel}
@@ -212,6 +214,13 @@
     font-size: 12.5px;
     color: var(--text-primary);
     text-align: left;
+  }
+
+  .select-trigger.compact {
+    height: 26px;
+    padding: 0 7px;
+    gap: 4px;
+    font-size: 12px;
   }
 
   .select-trigger:hover:not(:disabled),

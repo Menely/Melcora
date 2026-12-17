@@ -166,6 +166,8 @@ pub struct AppSettings {
     pub downloader_pack_subs_into_mkv: bool,
     /// Active info panel tab in Downloader (`"info"` or `"logs"`).
     pub downloader_info_tab: String,
+    /// Active left pane tab in Downloader (`"formats"`, `"logs"`, or `"guide"`).
+    pub downloader_left_pane: String,
     /// Last output directory in Downloader.
     pub downloader_output_directory: String,
 
@@ -285,6 +287,7 @@ impl Default for AppSettings {
             is_auth_enabled: false,
             downloader_pack_subs_into_mkv: true,
             downloader_info_tab: "info".to_owned(),
+            downloader_left_pane: "formats".to_owned(),
             downloader_output_directory: String::new(),
             extract_video: true,
             extract_audio: true,
@@ -397,6 +400,9 @@ impl AppSettings {
         }
         if self.downloader_info_tab != "info" && self.downloader_info_tab != "logs" {
             self.downloader_info_tab = "info".to_owned();
+        }
+        if !["formats", "logs", "guide"].contains(&self.downloader_left_pane.as_str()) {
+            self.downloader_left_pane = "formats".to_owned();
         }
         if !["files", "tree", "logs", "guide"].contains(&self.extractor_left_pane.as_str()) {
             self.extractor_left_pane = "tree".to_owned();

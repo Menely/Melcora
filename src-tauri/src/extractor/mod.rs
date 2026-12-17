@@ -189,6 +189,12 @@ pub struct ExtractionResult {
     pub is_success: bool,
     /// Error message (empty string on success).
     pub error_message: String,
+    /// Original source file path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_file_path: Option<String>,
+    /// Representative output file path for opening/revealing in file manager.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_path: Option<String>,
 }
 
 impl ExtractionResult {
@@ -199,6 +205,8 @@ impl ExtractionResult {
             job_id,
             is_success: true,
             error_message: String::new(),
+            input_file_path: None,
+            output_path: None,
         }
     }
 
@@ -209,7 +217,23 @@ impl ExtractionResult {
             job_id,
             is_success: false,
             error_message: error_message.into(),
+            input_file_path: None,
+            output_path: None,
         }
+    }
+
+    /// Attaches the source input file path to this extraction result.
+    #[must_use]
+    pub fn with_input_path(mut self, input_path: &Path) -> Self {
+        self.input_file_path = Some(input_path.to_string_lossy().into_owned());
+        self
+    }
+
+    /// Attaches the output file path to this extraction result.
+    #[must_use]
+    pub fn with_output_path(mut self, output_path: &Path) -> Self {
+        self.output_path = Some(output_path.to_string_lossy().into_owned());
+        self
     }
 }
 

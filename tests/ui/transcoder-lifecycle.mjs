@@ -11,18 +11,23 @@ const script = view
 const batchHelpers = stripModuleSyntax(
   await readFile(new URL('../../src/lib/batchProgress.ts', import.meta.url), 'utf8'),
 );
-const helpers = `${batchHelpers}\n${stripModuleSyntax(
-  await readFile(new URL('../../src/lib/transcoder.ts', import.meta.url), 'utf8'),
-)}`;
+const sharedHelpers = [
+  batchHelpers,
+  stripModuleSyntax(await readFile(new URL('../../src/lib/settingsDraft.ts', import.meta.url), 'utf8')),
+  stripModuleSyntax(await readFile(new URL('../../src/lib/settingsAutosave.ts', import.meta.url), 'utf8')),
+  stripModuleSyntax(await readFile(new URL('../../src/lib/toolQueue.ts', import.meta.url), 'utf8')),
+  stripModuleSyntax(await readFile(new URL('../../src/lib/toolRunController.ts', import.meta.url), 'utf8')),
+  stripModuleSyntax(await readFile(new URL('../../src/lib/toolStatusSummary.ts', import.meta.url), 'utf8')),
+  stripModuleSyntax(await readFile(new URL('../../src/lib/transcoder.ts', import.meta.url), 'utf8')),
+].join('\n');
 
 const source = `
 import { untrack } from 'svelte';
-${helpers}
+${sharedHelpers}
 export function createHarness(deps) {
   const { api, events, props } = deps;
   const normalizePathKey = (path, os) => (os === 'windows' ? path.toLowerCase() : path);
   const t = (key) => key;
-  const mergeSettingsDraft = (_p, incoming, draft) => incoming ?? draft;
   const pickFilesDialog = async () => [];
   const pickDirectoryDialog = async () => null;
   let unmount = () => {};
@@ -32,21 +37,25 @@ export function createHarness(deps) {
     ${script}
     controller = {
       addPaths,
+      removeFiles,
+      clearQueue,
       start,
       control,
       receiveProgress,
+      setPane: (nextPane) => { pane = nextPane; },
       configure: (patch) => { options = { ...options, ...patch }; },
       dispose: () => unmount(),
       snapshot: () => ({
         files,
+        pane,
+        outputDirectory: options.outputDirectory,
         statuses,
         activeOperation,
         paused,
         controlling,
         message,
         progress,
-        completed,
-        total,
+        queueCounts,
       }),
     };
   });
@@ -75,6 +84,19 @@ await withCompiledSvelteModule(source, 'transcoder.svelte.js', async ({ createHa
   });
   await Promise.resolve();
   flushSync();
+  harness.setPane('guide');
+  flushSync();
+  await harness.addPaths(['D:\\Videos\\A.mp4', 'D:\\Videos\\B.mp4']);
+  flushSync();
+  assert.equal(harness.snapshot().files.length, 2);
+  assert.equal(harness.snapshot().pane, 'files', 'Adding files must return left pane to files');
+  assert.equal(harness.snapshot().outputDirectory, 'D:\\Videos', 'Output directory must auto-fill from first added file');
+
+  harness.removeFiles(['D:\\Videos\\A.mp4', 'D:\\Videos\\B.mp4']);
+  flushSync();
+  assert.equal(harness.snapshot().files.length, 0);
+  assert.equal(harness.snapshot().outputDirectory, '', 'Removing last file must clear auto-filled output directory');
+
   await harness.addPaths(['A.mp4', 'B.mp4']);
   flushSync();
   assert.equal(harness.snapshot().files.length, 2);

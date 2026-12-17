@@ -13,13 +13,13 @@ import type {
   BgRemovalProgress,
   BootstrapState,
   ConversionOptions,
-  ConversionProgress,
+  ConversionProgressEvent,
   ConversionResult,
   TranscoderOptions,
   TranscoderProgress,
-  DownloadProgress,
+  DownloadProgressEvent,
   ExtractionFlags,
-  ExtractionProgress,
+  ExtractionProgressEvent,
   ExtractionResult,
   ExtractorTreeNode,
   FilterRuleInput,
@@ -194,8 +194,8 @@ export const api = {
     invoke<void>("window_toggle_maximize_cmd", { windowLabel }),
   windowClose: (windowLabel: string) => invoke<void>("window_close_cmd", { windowLabel }),
 
-  startConversion: (files: string[], options: ConversionOptions) =>
-    runOperation<ConversionResult[]>("converter", "start_conversion_cmd", { files, options }),
+  startConversion: (files: string[], options: ConversionOptions, operationId?: string) =>
+    runOperation<ConversionResult[]>("converter", "start_conversion_cmd", { files, options }, operationId),
 
   probeExtractorFile: (filePath: string) =>
     runOperation<ProbedExtractorFile>("extractor-probe", "probe_extractor_file_cmd", { filePath }),
@@ -216,13 +216,19 @@ export const api = {
     outputDirectory: string,
     flags: ExtractionFlags,
     saveAlongsideOriginal?: boolean,
+    operationId?: string,
   ) =>
-    runOperation<ExtractionResult[]>("extractor", "start_extraction_cmd", {
-      nodes,
-      outputDirectory,
-      flags,
-      saveAlongsideOriginal: Boolean(saveAlongsideOriginal),
-    }),
+    runOperation<ExtractionResult[]>(
+      "extractor",
+      "start_extraction_cmd",
+      {
+        nodes,
+        outputDirectory,
+        flags,
+        saveAlongsideOriginal: Boolean(saveAlongsideOriginal),
+      },
+      operationId,
+    ),
 
   analyzeDownloadUrl: (
     url: string,
@@ -236,21 +242,24 @@ export const api = {
       useBrowserCookies,
       selectedBrowserIndex,
     }),
-  startDownload: (request: {
-    url: string;
-    outputDirectory: string;
-    formatSelector: string;
-    downloadTypeIndex: number;
-    audioFormatIndex: number;
-    videoExtension: string | null;
-    subtitleLanguage: string | null;
-    subtitleIsAuto: boolean;
-    packSubsIntoMkv: boolean;
-    embedMetadata: boolean;
-    isAuthEnabled: boolean;
-    useBrowserCookies: boolean;
-    selectedBrowserIndex: number;
-  }) => runOperation<void>("downloader", "start_download_cmd", { request }),
+  startDownload: (
+    request: {
+      url: string;
+      outputDirectory: string;
+      formatSelector: string;
+      downloadTypeIndex: number;
+      audioFormatIndex: number;
+      videoExtension: string | null;
+      subtitleLanguage: string | null;
+      subtitleIsAuto: boolean;
+      packSubsIntoMkv: boolean;
+      embedMetadata: boolean;
+      isAuthEnabled: boolean;
+      useBrowserCookies: boolean;
+      selectedBrowserIndex: number;
+    },
+    operationId?: string,
+  ) => runOperation<void>("downloader", "start_download_cmd", { request }, operationId),
   getAuthState: () => invoke<AuthStateDto>("get_auth_state_cmd"),
   saveAuthState: (payload: AuthStateDto) => invoke<void>("save_auth_state_cmd", { payload }),
   formatDownloadSummary: (
@@ -296,12 +305,12 @@ export const events = {
     listen<NativeFileDropPayload>("melcora://file-drop", (e) => cb(e.payload)),
   onReattachTab: (cb: (tag: string) => void): Promise<UnlistenFn> =>
     listen<string>("melcora://reattach-tab", (e) => cb(e.payload)),
-  onConversionProgress: (cb: (progress: ConversionProgress) => void): Promise<UnlistenFn> =>
-    listen<ConversionProgress>("melcora://conversion-progress", (e) => cb(e.payload)),
-  onExtractionProgress: (cb: (progress: ExtractionProgress) => void): Promise<UnlistenFn> =>
-    listen<ExtractionProgress>("melcora://extraction-progress", (e) => cb(e.payload)),
-  onDownloadProgress: (cb: (progress: DownloadProgress) => void): Promise<UnlistenFn> =>
-    listen<DownloadProgress>("melcora://download-progress", (e) => cb(e.payload)),
+  onConversionProgress: (cb: (progress: ConversionProgressEvent) => void): Promise<UnlistenFn> =>
+    listen<ConversionProgressEvent>("melcora://conversion-progress", (e) => cb(e.payload)),
+  onExtractionProgress: (cb: (progress: ExtractionProgressEvent) => void): Promise<UnlistenFn> =>
+    listen<ExtractionProgressEvent>("melcora://extraction-progress", (e) => cb(e.payload)),
+  onDownloadProgress: (cb: (progress: DownloadProgressEvent) => void): Promise<UnlistenFn> =>
+    listen<DownloadProgressEvent>("melcora://download-progress", (e) => cb(e.payload)),
   onBackdropImageChanged: (cb: (payload: unknown) => void): Promise<UnlistenFn> =>
     listen("melcora://backdrop-image-changed", (e) => cb(e.payload)),
 };

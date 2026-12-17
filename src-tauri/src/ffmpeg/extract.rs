@@ -6,6 +6,7 @@ use crate::ffmpeg::parser::{
 };
 use crate::ffmpeg::runner_base::probe_duration;
 use crate::portable::output_path::{ensure_directory, ensure_rooted, truncate_text};
+use crate::process::{current_pause_controller, with_pause_controller};
 use crate::{
     ExtractionJob, ExtractionProgress, ExtractionResult, MediaStreamInfo, MelcoraError,
     ProcessRequest, ProcessRunner, ProgressCallback, Result, StreamExtractor, ToolLocator,
@@ -60,12 +61,18 @@ impl FfmpegStreamExtractor {
         if cancellation_token.is_cancelled() {
             return Err(MelcoraError::Cancelled);
         }
+        if let Some(ctrl) = current_pause_controller() {
+            ctrl.wait_if_paused(&cancellation_token).await?;
+        }
+
+        let input_path = job.input_file_path.clone();
 
         if !job.input_file_path.is_file() {
             return Ok(ExtractionResult::failure(
                 job.id,
                 format!("File not found: {}", job.input_file_path.display()),
-            ));
+            )
+            .with_input_path(&input_path));
         }
 
         let base_name = job
@@ -78,7 +85,11 @@ impl FfmpegStreamExtractor {
 
         let output_dir = match prepare_output_directory(&job, &base_name) {
             Ok(dir) => dir,
-            Err(err) => return Ok(ExtractionResult::failure(job.id, err.to_string())),
+            Err(err) => {
+                return Ok(
+                    ExtractionResult::failure(job.id, err.to_string()).with_input_path(&input_path)
+                );
+            }
         };
 
         let streams = self.resolve_streams(&job, &cancellation_token).await?;
@@ -88,7 +99,8 @@ impl FfmpegStreamExtractor {
             return Ok(ExtractionResult::failure(
                 job.id,
                 "No streams matched the selected extraction options.",
-            ));
+            )
+            .with_input_path(&input_path));
         }
 
         let has_timed_streams = targets.iter().any(|stream| stream.kind != "t");
@@ -106,25 +118,7 @@ impl FfmpegStreamExtractor {
 
         let (mut args, expected_outputs) =
             build_ffmpeg_arguments(&job, &base_name, &output_dir, &targets);
-        let mut reserved_outputs = Vec::new();
-        let mut temporary_outputs = Vec::new();
-        let mut temporary_guards = Vec::new();
-        for path in &expected_outputs {
-            let reservation =
-                crate::portable::output_path::OutputReservation::acquire(path.clone(), false)?;
-            let temporary = crate::portable::build_temp_output_path(reservation.path());
-            let original_arg = ensure_rooted(path);
-            for argument in &mut args {
-                if *argument == original_arg {
-                    *argument = ensure_rooted(&temporary);
-                }
-            }
-            temporary_guards.push(crate::portable::output_path::TempFileGuard::new(
-                temporary.clone(),
-            ));
-            temporary_outputs.push(temporary);
-            reserved_outputs.push(reservation);
-        }
+        let mut staging = reserve_extraction_outputs(&expected_outputs, &mut args)?;
         info!(
             "Extracting tracks from \"{base_name}\" (selected: {})",
             targets.len()
@@ -132,41 +126,13 @@ impl FfmpegStreamExtractor {
 
         let mut req = ProcessRequest::new(ffmpeg_path, args);
         req.timeout = Some(EXTRACTION_TIMEOUT);
-
-        let job_id = job.id;
-        let cb_name = base_name.clone();
-        let started = Instant::now();
-        let last_emit = Arc::new(Mutex::new((
-            started
-                .checked_sub(Duration::from_secs(1))
-                .unwrap_or(started),
-            -1.0_f64,
-        )));
-        let output_cb = on_progress.as_ref().map(|progress| {
-            let cb = Arc::clone(progress);
-            let throttle = Arc::clone(&last_emit);
-            let completed_ref = Arc::clone(completed_counter);
-            Arc::new(move |line: &str| {
-                let Some(percent) = parse_progress(line, source_duration) else {
-                    return;
-                };
-                if let Ok(mut guard) = throttle.lock() {
-                    let (prev_time, prev_pct) = *guard;
-                    let enough_time = prev_time.elapsed() >= Duration::from_millis(50);
-                    let enough_delta = (percent - prev_pct).abs() >= 0.5;
-                    if percent < 99.9 && (!enough_time || !enough_delta) {
-                        return;
-                    }
-                    *guard = (Instant::now(), percent);
-                }
-                cb(ExtractionProgress {
-                    job_id,
-                    file_name: cb_name.clone(),
-                    percent_complete: percent,
-                    completed_jobs: completed_ref.load(Ordering::Acquire),
-                });
-            }) as Arc<dyn Fn(&str) + Send + Sync>
-        });
+        let output_cb = build_extraction_output_cb(
+            job.id,
+            &base_name,
+            source_duration,
+            on_progress.as_ref(),
+            completed_counter,
+        );
 
         let proc_result = match self
             .process_runner
@@ -180,37 +146,29 @@ impl FfmpegStreamExtractor {
                 return Ok(ExtractionResult::failure(
                     job.id,
                     format!("Extraction timed out after {timeout_secs} s."),
-                ));
+                )
+                .with_input_path(&input_path));
             }
             Err(err) => {
                 error!(error = %err, file = %base_name, "Error extracting streams");
-                return Ok(ExtractionResult::failure(job.id, err.to_string()));
+                return Ok(
+                    ExtractionResult::failure(job.id, err.to_string()).with_input_path(&input_path)
+                );
             }
         };
 
         let result =
-            validate_extraction_result(job.id, &base_name, &proc_result, &temporary_outputs);
-        if result.is_success {
-            for ((reservation, temporary), guard) in reserved_outputs
-                .iter()
-                .zip(&temporary_outputs)
-                .zip(&mut temporary_guards)
-            {
-                if let Err(err) = reservation.commit(temporary) {
-                    error!(
-                        error = %err,
-                        path = %reservation.path().display(),
-                        "Failed to save extracted stream"
-                    );
-                    return Ok(ExtractionResult::failure(
-                        job.id,
-                        format!("Failed to save output: {err}"),
-                    ));
-                }
-                guard.disarm();
-            }
+            validate_extraction_result(job.id, &base_name, &proc_result, &staging.temporaries)
+                .with_input_path(&input_path);
+        if !result.is_success {
+            return Ok(result);
         }
-        Ok(result)
+        Ok(commit_extraction_outputs(
+            job.id,
+            &input_path,
+            &mut staging,
+            result,
+        ))
     }
 
     async fn resolve_streams(
@@ -333,10 +291,22 @@ impl StreamExtractor for FfmpegStreamExtractor {
         }
 
         let semaphore = Arc::new(Semaphore::new(MAX_PARALLEL_JOBS));
+        let pause = current_pause_controller();
         let mut join_set = JoinSet::new();
         let mut results: Vec<Option<ExtractionResult>> = vec![None; total];
 
         for (idx, job) in jobs.into_iter().enumerate() {
+            if let Some(ctrl) = &pause
+                && let Err(err) = ctrl.wait_if_paused(&cancellation_token).await
+            {
+                join_set.abort_all();
+                return Err(err);
+            }
+            if cancellation_token.is_cancelled() {
+                join_set.abort_all();
+                return Err(MelcoraError::Cancelled);
+            }
+
             let permit = semaphore
                 .clone()
                 .acquire_owned()
@@ -349,35 +319,43 @@ impl StreamExtractor for FfmpegStreamExtractor {
             let progress_cb = on_progress.clone();
             let counter = Arc::clone(&completed_counter);
             let token = cancellation_token.clone();
+            let task_pause = pause.clone();
 
             let current_span = Span::current();
             join_set.spawn(
                 async move {
                     let _permit = permit;
-                    let extractor = FfmpegStreamExtractor::new(tool_locator, process_runner);
-                    let job_id = job.id;
-                    let file_name = job
-                        .input_file_path
-                        .file_stem()
-                        .and_then(|s| s.to_str())
-                        .unwrap_or("file")
-                        .to_owned();
+                    let future = async {
+                        let extractor = FfmpegStreamExtractor::new(tool_locator, process_runner);
+                        let job_id = job.id;
+                        let file_name = job
+                            .input_file_path
+                            .file_stem()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or("file")
+                            .to_owned();
 
-                    let result = extractor
-                        .process_single_job(job, &ffmpeg, progress_cb.clone(), &counter, token)
-                        .await?;
-                    let done = counter.fetch_add(1, Ordering::AcqRel) + 1;
+                        let result = extractor
+                            .process_single_job(job, &ffmpeg, progress_cb.clone(), &counter, token)
+                            .await?;
+                        let done = counter.fetch_add(1, Ordering::AcqRel) + 1;
 
-                    if let Some(cb) = progress_cb {
-                        cb(ExtractionProgress {
-                            job_id,
-                            file_name,
-                            percent_complete: 100.0,
-                            completed_jobs: done,
-                        });
+                        if let Some(cb) = progress_cb {
+                            cb(ExtractionProgress {
+                                job_id,
+                                file_name,
+                                percent_complete: 100.0,
+                                completed_jobs: done,
+                            });
+                        }
+
+                        Ok::<(usize, ExtractionResult), MelcoraError>((idx, result))
+                    };
+                    if let Some(ctrl) = task_pause {
+                        with_pause_controller(ctrl, future).await
+                    } else {
+                        future.await
                     }
-
-                    Ok::<(usize, ExtractionResult), MelcoraError>((idx, result))
                 }
                 .instrument(current_span),
             );
@@ -441,6 +419,116 @@ impl StreamExtractor for FfmpegStreamExtractor {
             Ok(_) => Ok(Vec::new()),
         }
     }
+}
+
+struct ReservedExtractionOutputs {
+    reservations: Vec<crate::portable::output_path::OutputReservation>,
+    temporaries: Vec<PathBuf>,
+    guards: Vec<crate::portable::output_path::TempFileGuard>,
+}
+
+fn reserve_extraction_outputs(
+    expected_outputs: &[PathBuf],
+    args: &mut [String],
+) -> Result<ReservedExtractionOutputs> {
+    let mut reservations = Vec::with_capacity(expected_outputs.len());
+    let mut temporaries = Vec::with_capacity(expected_outputs.len());
+    let mut guards = Vec::with_capacity(expected_outputs.len());
+
+    for path in expected_outputs {
+        let reservation =
+            crate::portable::output_path::OutputReservation::acquire(path.clone(), false)?;
+        let temporary = crate::portable::build_temp_output_path(reservation.path());
+        let original_arg = ensure_rooted(path);
+        for argument in args.iter_mut() {
+            if *argument == original_arg {
+                *argument = ensure_rooted(&temporary);
+            }
+        }
+        guards.push(crate::portable::output_path::TempFileGuard::new(
+            temporary.clone(),
+        ));
+        temporaries.push(temporary);
+        reservations.push(reservation);
+    }
+
+    Ok(ReservedExtractionOutputs {
+        reservations,
+        temporaries,
+        guards,
+    })
+}
+
+type OutputLineCallback = Arc<dyn Fn(&str) + Send + Sync>;
+
+fn build_extraction_output_cb(
+    job_id: uuid::Uuid,
+    base_name: &str,
+    source_duration: Duration,
+    on_progress: Option<&ProgressCallback<ExtractionProgress>>,
+    completed_counter: &Arc<AtomicUsize>,
+) -> Option<OutputLineCallback> {
+    let progress = on_progress?;
+    let cb = Arc::clone(progress);
+    let cb_name = base_name.to_owned();
+    let started = Instant::now();
+    let throttle = Arc::new(Mutex::new((
+        started
+            .checked_sub(Duration::from_secs(1))
+            .unwrap_or(started),
+        -1.0_f64,
+    )));
+    let completed_ref = Arc::clone(completed_counter);
+
+    Some(Arc::new(move |line: &str| {
+        let Some(percent) = parse_progress(line, source_duration) else {
+            return;
+        };
+        if let Ok(mut guard) = throttle.lock() {
+            let (prev_time, prev_pct) = *guard;
+            let enough_time = prev_time.elapsed() >= Duration::from_millis(50);
+            let enough_delta = (percent - prev_pct).abs() >= 0.5;
+            if percent < 99.9 && (!enough_time || !enough_delta) {
+                return;
+            }
+            *guard = (Instant::now(), percent);
+        }
+        cb(ExtractionProgress {
+            job_id,
+            file_name: cb_name.clone(),
+            percent_complete: percent,
+            completed_jobs: completed_ref.load(Ordering::Acquire),
+        });
+    }))
+}
+
+fn commit_extraction_outputs(
+    job_id: uuid::Uuid,
+    input_path: &Path,
+    staging: &mut ReservedExtractionOutputs,
+    mut result: ExtractionResult,
+) -> ExtractionResult {
+    for ((reservation, temporary), guard) in staging
+        .reservations
+        .iter()
+        .zip(&staging.temporaries)
+        .zip(&mut staging.guards)
+    {
+        if let Err(err) = reservation.commit(temporary) {
+            error!(
+                error = %err,
+                path = %reservation.path().display(),
+                "Failed to save extracted stream"
+            );
+            return ExtractionResult::failure(job_id, format!("Failed to save output: {err}"))
+                .with_input_path(input_path);
+        }
+        guard.disarm();
+    }
+    if let Some(first_output) = staging.reservations.first() {
+        result = result.with_output_path(first_output.path());
+    }
+    result
 }
 
 fn prepare_output_directory(job: &ExtractionJob, base_name: &str) -> Result<PathBuf> {
@@ -718,5 +806,116 @@ mod regression_tests {
         assert!(args.iter().any(|a| a == "-stats"));
         assert_eq!(outputs[0], PathBuf::from("out").join("episode_a_1_rus.m4a"));
         assert_eq!(outputs[1], PathBuf::from("out").join("DejaVuSans.ttf"));
+    }
+
+    #[tokio::test]
+    async fn extraction_respects_pause_controller_and_reports_paths() -> Result<()> {
+        use crate::{OutputCallback, ProcessOutput, StreamExtractor};
+        use async_trait::async_trait;
+        use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
+        use tempfile::TempDir;
+
+        struct StubLocator {
+            tool: PathBuf,
+        }
+        impl ToolLocator for StubLocator {
+            fn ffmpeg_path(&self) -> Result<PathBuf> {
+                Ok(self.tool.clone())
+            }
+            fn ffprobe_path(&self) -> Result<PathBuf> {
+                Ok(self.tool.clone())
+            }
+            fn qaac_path(&self) -> Result<PathBuf> {
+                Ok(self.tool.clone())
+            }
+            fn refalac_path(&self) -> Result<PathBuf> {
+                Ok(self.tool.clone())
+            }
+            fn mkvmerge_path(&self) -> Result<PathBuf> {
+                Ok(self.tool.clone())
+            }
+            fn image_magick_path(&self) -> Result<PathBuf> {
+                Ok(self.tool.clone())
+            }
+            fn libre_office_path(&self) -> Result<PathBuf> {
+                Ok(self.tool.clone())
+            }
+            fn ytdlp_path(&self) -> Result<PathBuf> {
+                Ok(self.tool.clone())
+            }
+            fn deno_path(&self) -> Result<PathBuf> {
+                Ok(self.tool.clone())
+            }
+        }
+        struct FakeRunner {
+            started: AtomicBool,
+        }
+        #[async_trait]
+        impl ProcessRunner for FakeRunner {
+            async fn run(
+                &self,
+                request: ProcessRequest,
+                _token: CancellationToken,
+                _on_line: Option<OutputCallback>,
+            ) -> Result<ProcessOutput> {
+                self.started.store(true, AtomicOrdering::Release);
+                if let Some(last) = request.arguments.last() {
+                    let _ = std::fs::write(last, b"stream");
+                }
+                Ok(ProcessOutput {
+                    exit_code: 0,
+                    standard_output: String::new(),
+                    standard_error: String::new(),
+                    is_output_truncated: false,
+                })
+            }
+        }
+
+        let dir = TempDir::new()?;
+        let src = dir.path().join("clip.mkv");
+        let out_dir = dir.path().join("out");
+        std::fs::write(&src, b"source")?;
+
+        let pause = crate::process::PauseController::new();
+        assert!(pause.pause());
+
+        let locator = Arc::new(StubLocator { tool: src.clone() });
+        let runner = Arc::new(FakeRunner {
+            started: AtomicBool::new(false),
+        });
+        let extractor = FfmpegStreamExtractor::new(locator, runner.clone());
+        let job = ExtractionJob::create(
+            &src,
+            &out_dir,
+            crate::ExtractionFlags::default(),
+            Some(vec![1]),
+            Some(vec![MediaStreamInfo {
+                index: 1,
+                stream_type: "audio".to_owned(),
+                codec: "aac".to_owned(),
+                language: "rus".to_owned(),
+                ..MediaStreamInfo::default()
+            }]),
+        );
+
+        let token = CancellationToken::new();
+        let pause_task = Arc::clone(&pause);
+        let resumer = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(40)).await;
+            pause_task.resume();
+        });
+        let results =
+            with_pause_controller(pause, extractor.extract(vec![job], None, token)).await?;
+        let _ = resumer.await;
+
+        assert!(runner.started.load(AtomicOrdering::Acquire));
+        assert_eq!(results.len(), 1);
+        assert!(results[0].is_success);
+        assert_eq!(
+            results[0].input_file_path.as_deref(),
+            Some(src.to_string_lossy().as_ref())
+        );
+        assert!(results[0].output_path.is_some());
+        Ok(())
     }
 }

@@ -17,6 +17,7 @@ use crate::portable::{
     load_portable_backdrop_data_url, remove_portable_backdrop_images, store_portable_backdrop_image,
 };
 use crate::state::AppState;
+use crate::tools::{TaskbarProgress, TaskbarProgressState};
 use crate::window::{apply_appearance_to_all_windows, apply_window_appearance};
 use crate::{
     AppSettings, StatisticsData, ToolCategoryInfo, ToolDefinition, all_tools, home_categories,
@@ -25,8 +26,92 @@ use crate::{LogEntry, ToolLocator};
 use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::Arc;
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 use tracing::{info, warn};
+
+/// Unified window-scoped progress envelope emitted by all tool commands.
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct OperationProgressEvent<P> {
+    pub(crate) operation_id: String,
+    pub(crate) progress: P,
+}
+
+/// Parses and validates an operation identifier provided by the UI.
+pub(crate) fn parse_operation_uuid(raw: &str, tool: &str) -> Result<uuid::Uuid, String> {
+    uuid::Uuid::parse_str(raw).map_err(|_| format!("Invalid {tool} operation identifier"))
+}
+
+/// Emits a progress event exclusively to the calling window wrapped with `operationId`.
+pub(crate) fn emit_window_progress<P: Serialize + Clone>(
+    window: &WebviewWindow,
+    event: &str,
+    operation_id: &str,
+    progress: P,
+) {
+    let payload = OperationProgressEvent {
+        operation_id: operation_id.to_owned(),
+        progress,
+    };
+    if let Err(error) = window.app_handle().emit_to(window.label(), event, payload) {
+        warn!(%error, event, window = %window.label(), "Failed to deliver operation progress");
+    }
+}
+
+/// Builds a shared progress callback updating OS taskbar progress and emitting to the owner window.
+pub(crate) fn batch_progress_callback(
+    window: WebviewWindow,
+    taskbar: Arc<TaskbarRunGuard>,
+    event: &'static str,
+    operation_id: String,
+) -> crate::ProgressCallback<crate::ConversionProgress> {
+    Arc::new(move |progress| {
+        taskbar.update(
+            progress
+                .overall_percent
+                .unwrap_or(progress.percent_complete),
+        );
+        emit_window_progress(&window, event, &operation_id, progress);
+    })
+}
+
+/// RAII guard that binds OS taskbar progress to the lifetime of a tool run.
+pub(crate) struct TaskbarRunGuard {
+    taskbar: Arc<dyn TaskbarProgress>,
+}
+
+impl TaskbarRunGuard {
+    pub(crate) fn start(taskbar: Arc<dyn TaskbarProgress>) -> Self {
+        taskbar.set_progress_state(TaskbarProgressState::Normal);
+        taskbar.set_progress_percent(0.0);
+        Self { taskbar }
+    }
+
+    pub(crate) fn update(&self, percent: f64) {
+        if percent.is_finite() {
+            self.taskbar.set_progress_percent(percent.clamp(0.0, 100.0));
+        }
+    }
+}
+
+impl Drop for TaskbarRunGuard {
+    fn drop(&mut self) {
+        self.taskbar.reset();
+    }
+}
+
+fn is_taskbar_operation(key: &str) -> bool {
+    [
+        "::converter:",
+        "::extractor:",
+        "::downloader:",
+        "::transcoder:",
+        "::photomaster:",
+        "::bgremover:",
+    ]
+    .iter()
+    .any(|segment| key.contains(segment))
+}
 
 /// Initial application state snapshot captured when launching a UI window.
 #[derive(Debug, Clone, Serialize)]
@@ -216,11 +301,10 @@ pub fn pause_operation_cmd(
     operation_id: String,
 ) -> bool {
     let key = format!("{}::{key}:{operation_id}", window.label());
-    use crate::tools::{TaskbarProgress, TaskbarProgressState};
 
     let paused = state.operations.pause_operation(&key);
     if paused {
-        if key.contains("::converter:") {
+        if is_taskbar_operation(&key) {
             state
                 .taskbar
                 .set_progress_state(TaskbarProgressState::Paused);
@@ -239,11 +323,10 @@ pub fn resume_operation_cmd(
     operation_id: String,
 ) -> bool {
     let key = format!("{}::{key}:{operation_id}", window.label());
-    use crate::tools::{TaskbarProgress, TaskbarProgressState};
 
     let resumed = state.operations.resume_operation(&key);
     if resumed {
-        if key.contains("::converter:") {
+        if is_taskbar_operation(&key) {
             state
                 .taskbar
                 .set_progress_state(TaskbarProgressState::Normal);
@@ -294,7 +377,9 @@ pub async fn set_backdrop_image_cmd(
     .map_err(|error| format!("Settings worker failed: {error}"))?
     .map_err(|error| error.to_string())?;
 
-    let _ = app.emit("melcora://backdrop-image-changed", ());
+    if let Err(err) = app.emit("melcora://backdrop-image-changed", ()) {
+        warn!(error = %err, "Failed to broadcast backdrop image change event");
+    }
     info!(file = %stored_name, "Custom backdrop image set");
     Ok((updated, data_url))
 }
@@ -335,7 +420,94 @@ pub async fn clear_backdrop_image_cmd(
             .map_err(|error| format!("Settings worker failed: {error}"))?
             .map_err(|error| error.to_string())?;
 
-    let _ = app.emit("melcora://backdrop-image-changed", ());
+    if let Err(err) = app.emit("melcora://backdrop-image-changed", ()) {
+        warn!(error = %err, "Failed to broadcast backdrop image removal event");
+    }
     info!("Custom backdrop image removed");
     Ok(updated)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    #[derive(Default)]
+    struct RecordingTaskbar {
+        events: Mutex<Vec<String>>,
+    }
+
+    impl TaskbarProgress for RecordingTaskbar {
+        fn set_progress_value(&self, current: u64, total: u64) {
+            if let Ok(mut guard) = self.events.lock() {
+                guard.push(format!("value:{current}/{total}"));
+            }
+        }
+
+        fn set_progress_percent(&self, percent: f64) {
+            if let Ok(mut guard) = self.events.lock() {
+                guard.push(format!("percent:{percent:.0}"));
+            }
+        }
+
+        fn set_progress_state(&self, state: TaskbarProgressState) {
+            if let Ok(mut guard) = self.events.lock() {
+                guard.push(format!("state:{state:?}"));
+            }
+        }
+
+        fn reset(&self) {
+            if let Ok(mut guard) = self.events.lock() {
+                guard.push("reset".to_owned());
+            }
+        }
+    }
+
+    #[test]
+    fn parse_operation_uuid_accepts_uuid_and_rejects_garbage() {
+        let raw = uuid::Uuid::new_v4().to_string();
+        assert!(parse_operation_uuid(&raw, "extractor").is_ok());
+        let err = parse_operation_uuid("not-a-uuid", "extractor").err();
+        assert_eq!(
+            err.as_deref(),
+            Some("Invalid extractor operation identifier")
+        );
+    }
+
+    #[test]
+    fn taskbar_operation_filter_covers_all_tools_and_excludes_probes() {
+        assert!(is_taskbar_operation("main::converter:id"));
+        assert!(is_taskbar_operation("main::extractor:id"));
+        assert!(is_taskbar_operation("main::downloader:id"));
+        assert!(is_taskbar_operation("tool-a::transcoder:id"));
+        assert!(is_taskbar_operation("main::photomaster:id"));
+        assert!(is_taskbar_operation("main::bgremover:id"));
+        assert!(!is_taskbar_operation("main::extractor-probe:id"));
+        assert!(!is_taskbar_operation("main::mediainfo:id"));
+    }
+
+    #[test]
+    fn taskbar_run_guard_starts_updates_and_resets_on_drop() {
+        let taskbar = Arc::new(RecordingTaskbar::default());
+        {
+            let guard = TaskbarRunGuard::start(taskbar.clone());
+            guard.update(140.0);
+            guard.update(-5.0);
+        }
+        let recorded = taskbar
+            .events
+            .lock()
+            .map(|guard| guard.clone())
+            .unwrap_or_default();
+        assert_eq!(
+            recorded,
+            vec![
+                "state:Normal",
+                "percent:0",
+                "percent:100",
+                "percent:0",
+                "reset"
+            ]
+        );
+    }
 }

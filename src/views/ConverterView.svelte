@@ -1,6 +1,5 @@
 <script lang="ts">
-  import { mergeSettingsDraft } from "../lib/settingsDraft";
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import ConverterPlanCard, {
     type CategoryPathLine,
     type CategorySummaryItem,
@@ -12,15 +11,32 @@
   import ToolGuidePanel from "../components/ToolGuidePanel.svelte";
   import ToolLogsPanel from "../components/ToolLogsPanel.svelte";
   import ToolStatusCard from "../components/ToolStatusCard.svelte";
-  import { api, events, normalizePathKey, pickDirectoryDialog, pickFilesDialog, subscribeSafe } from "../lib/ipc";
-  import { formatQueueMbLocalized, t } from "../lib/i18n/index.svelte";
-  import { moveArrayItem } from "../lib/motion";
+  import { api, events, normalizePathKey, pickDirectoryDialog, pickFilesDialog } from "../lib/ipc";
+  import { formatBytesLocalized, t } from "../lib/i18n/index.svelte";
+  import { computeWeightedBatchProgress } from "../lib/batchProgress";
+  import { ToolSettingsSync } from "../lib/settingsAutosave";
   import { slidingPill } from "../lib/slidingPill";
-  import { computeQueueStatusCounts } from "../lib/toolStatusSummary";
+  import {
+    isTextInputTarget,
+    mergeScannedQueue,
+    parentDirectoryOf,
+    parseClipboardPaths,
+    reorderQueueByPath,
+    resolveAutoOutputDirectory,
+  } from "../lib/toolQueue";
+  import {
+    BatchRunClock,
+    bindToolProgressListener,
+    cancelOperationBestEffort,
+    dispatchOperationControl,
+    isOperationCancelledError,
+  } from "../lib/toolRunController";
+  import { computeQueueStatusCounts, resolveQueueSummaryKind } from "../lib/toolStatusSummary";
+  import { progressBelongsToRun } from "../lib/transcoder";
   import type {
     AppSettings,
     ConversionOptions,
-    ConversionProgress,
+    ConversionProgressEvent,
     ConversionResult,
     FileCategory,
     LogEntry,
@@ -59,7 +75,7 @@
     onSettingsChanged?: (s: AppSettings) => void;
   } = $props();
 
-  let files = $state<ScannedFileEntry[]>([]);
+  let files = $state.raw<ScannedFileEntry[]>([]);
   let targetDirectory = $state("");
   let targetDirectoryManual = $state(false);
   let leftPane = $state<"files" | "logs" | "guide">("files");
@@ -102,14 +118,15 @@
   let categoryOutputDirs = $state<Partial<Record<FileCategory, string>>>({});
   let fileOutputDirs = $state<Record<string, string>>({});
   let selectedFilePaths = $state<string[]>([]);
-  let syncedSettings = false;
-  let previousSettings: AppSettings | null = null;
-  let lastSavedSig = "";
-  let autoSaveTimer: ReturnType<typeof setTimeout> | null = null;
-  let pendingSettingsToSave: AppSettings | null = null;
 
-  let isConverting = $state(false);
+  let activeOperation = $state<string | null>(null);
+  let isConverting = $derived(activeOperation !== null);
   let isPaused = $state(false);
+  let cancelling = $state(false);
+  let controlling = $state(false);
+  let scanning = $state(0);
+  let progressReady = $state(false);
+  let disabled = $derived(isConverting || scanning > 0);
   let progressPercent = $state(0);
   let currentFileKind = $state<
     "idle" | "preparing" | "paused" | "processing" | "done" | "doneWithErrors" | "cancelled" | "failed" | "file"
@@ -142,9 +159,24 @@
   let scanError = $state("");
   let results = $state<ConversionResult[]>([]);
   let fileStatuses = $state<Record<string, FileQueueStatus>>({});
+  let cancelRequested = false;
+  let disposed = false;
+  let scanTail: Promise<void> = Promise.resolve();
+  // Operation-local caches; not reactive state.
   let activeJobProgress = new Map<string, number>();
-  let startedAtMs = 0;
-  let pauseStartedAtMs = 0;
+  let runPaths = new Set<string>();
+  let runWeights = new Map<string, number>();
+  const runClock = new BatchRunClock();
+  const settingsSync = new ToolSettingsSync(
+    api,
+    (saved) => onSettingsChanged(saved),
+    (err) => {
+      statusText = t("converter.saveSettingsError", { error: String(err) });
+    },
+  );
+  const flushPendingSettings = () => settingsSync.flush();
+
+  const key = (path: string) => normalizePathKey(path, osFamily);
 
   function selectCategory(nextIdx: number) {
     activeCategory = nextIdx;
@@ -152,14 +184,6 @@
 
   function selectLeftPane(nextPane: "files" | "logs" | "guide") {
     leftPane = nextPane;
-  }
-
-  function parentDirectoryOf(filePath: string): string {
-    const slash = Math.max(filePath.lastIndexOf("\\"), filePath.lastIndexOf("/"));
-    if (slash < 0) return "";
-    if (slash === 0) return filePath.slice(0, 1);
-    if (slash === 2 && filePath[1] === ":") return filePath.slice(0, 3);
-    return filePath.slice(0, slash);
   }
 
   function buildConverterSettings(): AppSettings {
@@ -216,15 +240,7 @@
   }
 
   $effect(() => {
-    if (settings !== previousSettings) {
-      const effectiveSettings = mergeSettingsDraft(previousSettings, settings, buildConverterSettings());
-      if (autoSaveTimer !== null) {
-        clearTimeout(autoSaveTimer);
-        autoSaveTimer = null;
-      }
-      pendingSettingsToSave = null;
-      previousSettings = settings;
-
+    settingsSync.syncIncoming(settings, buildConverterSettings(), (effectiveSettings) => {
       videoFormatIndex = effectiveSettings.VideoFormatIndex;
       videoAudioCopyIndex = effectiveSettings.VideoAudioCopyIndex;
       videoAudioFormatIndex = effectiveSettings.VideoAudioFormatIndex ?? 0;
@@ -268,115 +284,118 @@
       targetDirectory = effectiveSettings.ConverterTargetDirectory ?? "";
       targetDirectoryManual = false;
       saveAlongsideOriginal = effectiveSettings.ConverterSaveAlongsideOriginal ?? false;
-      syncedSettings = true;
-      lastSavedSig = JSON.stringify(settings);
-    }
+    });
   });
 
   $effect(() => {
-    if (!syncedSettings) return;
-    const next = buildConverterSettings();
-    const sig = JSON.stringify(next);
-    if (sig === lastSavedSig) return;
-    pendingSettingsToSave = next;
-    if (autoSaveTimer !== null) clearTimeout(autoSaveTimer);
-    autoSaveTimer = setTimeout(() => {
-      autoSaveTimer = null;
-      pendingSettingsToSave = null;
-      lastSavedSig = sig;
-      api.saveSettings(next).then(([saved]) => onSettingsChanged(saved)).catch((err) => { statusText = t("converter.saveSettingsError", { error: String(err) }); lastSavedSig = ""; });
-    }, 150);
+    settingsSync.scheduleSave(buildConverterSettings());
   });
 
-  function flushPendingSettings() {
-    if (autoSaveTimer !== null) {
-      clearTimeout(autoSaveTimer);
-      autoSaveTimer = null;
+  $effect(() => {
+    if (!isActive || isConverting || incomingPaths.length === 0) return;
+    const batch = [...incomingPaths];
+    onConsumeIncoming();
+    untrack(() => {
+      void addPaths(batch);
+    });
+  });
+
+  function receiveProgress(event: ConversionProgressEvent) {
+    if (disposed || !progressBelongsToRun(activeOperation, event)) return;
+    const report = event.progress;
+    const prevJobPct = activeJobProgress.get(report.JobId) ?? 0;
+    const nextJobPct = Math.max(prevJobPct, report.PercentComplete);
+    activeJobProgress.set(report.JobId, nextJobPct);
+
+    let overall: number;
+    if (typeof report.OverallPercent === "number" && Number.isFinite(report.OverallPercent)) {
+      overall = Math.min(100, Math.max(progressPercent, report.OverallPercent));
+    } else if (report.TotalJobs > 0) {
+      let sum = 0;
+      for (const val of activeJobProgress.values()) {
+        sum += val;
+      }
+      overall = Math.min(100, Math.max(progressPercent, sum / report.TotalJobs));
+    } else {
+      overall = 0;
     }
-    if (!pendingSettingsToSave) return;
-    const toSave = pendingSettingsToSave;
-    pendingSettingsToSave = null;
-    lastSavedSig = JSON.stringify(toSave);
-    void api.saveSettings(toSave).then(([saved]) => onSettingsChanged(saved)).catch(() => { lastSavedSig = ""; });
+
+    progressPercent = overall;
+    if (isPaused) {
+      currentFileKind = "paused";
+      currentFileName = "";
+    } else if (report.FileName) {
+      currentFileKind = "file";
+      currentFileName = report.FileName;
+    } else {
+      currentFileKind = "processing";
+      currentFileName = "";
+    }
+    const filePart = report.FileName ? ` (${report.FileName})` : "";
+    statusText = t("converter.jobProgress", {
+      done: report.CompletedJobs,
+      total: report.TotalJobs,
+      pct: Math.round(nextJobPct),
+      file: filePart,
+    });
+
+    let nextStatuses = fileStatuses;
+    if (report.InputFilePath) {
+      const pathKey = key(report.InputFilePath);
+      const current = fileStatuses[pathKey];
+      if (!current || current.state === "pending" || current.state === "running") {
+        nextStatuses = {
+          ...fileStatuses,
+          [pathKey]: {
+            state: "running",
+            percent: Math.min(100, Math.max(0, nextJobPct)),
+          },
+        };
+        fileStatuses = nextStatuses;
+      }
+    }
+
+    if (!isPaused) {
+      const weightedPct =
+        runPaths.size > 0
+          ? computeWeightedBatchProgress(runPaths, runWeights, nextStatuses)
+          : overall;
+      const nextEta = runClock.estimateEtaText(weightedPct, isPaused);
+      if (nextEta !== null) {
+        etaText = nextEta;
+      }
+    }
   }
-
-  $effect(() => {
-    if (isActive && incomingPaths.length > 0) {
-      const batch = [...incomingPaths];
-      onConsumeIncoming();
-      addPaths(batch);
-    }
-  });
 
   onMount(() => {
     if (typeof window !== "undefined") {
       window.addEventListener("beforeunload", flushPendingSettings);
     }
-    const unProg = subscribeSafe(events.onConversionProgress, (report: ConversionProgress) => {
-      if (!isConverting) return;
-      const prevJobPct = activeJobProgress.get(report.JobId) ?? 0;
-      const nextJobPct = Math.max(prevJobPct, report.PercentComplete);
-      activeJobProgress.set(report.JobId, nextJobPct);
-
-      let overall: number;
-      if (typeof report.OverallPercent === "number" && Number.isFinite(report.OverallPercent)) {
-        overall = Math.min(100, Math.max(progressPercent, report.OverallPercent));
-      } else if (report.TotalJobs > 0) {
-        let sum = 0;
-        for (const val of activeJobProgress.values()) {
-          sum += val;
-        }
-        overall = Math.min(100, Math.max(progressPercent, sum / report.TotalJobs));
-      } else {
-        overall = 0;
-      }
-
-      progressPercent = overall;
-      if (isPaused) {
-        currentFileKind = "paused";
-        currentFileName = "";
-      } else if (report.FileName) {
-        currentFileKind = "file";
-        currentFileName = report.FileName;
-      } else {
-        currentFileKind = "processing";
-        currentFileName = "";
-      }
-      const filePart = report.FileName ? ` (${report.FileName})` : "";
-      statusText = t("converter.jobProgress", {
-        done: report.CompletedJobs,
-        total: report.TotalJobs,
-        pct: Math.round(nextJobPct),
-        file: filePart,
-      });
-
-      if (report.InputFilePath) {
-        const key = normalizePathKey(report.InputFilePath, osFamily);
-        const current = fileStatuses[key];
-        if (!current || current.state === "pending" || current.state === "running") {
-          fileStatuses = {
-            ...fileStatuses,
-            [key]: {
-              state: "running",
-              percent: nextJobPct,
-            },
-          };
-        }
-      }
-
-      if (overall > 1 && startedAtMs > 0) {
-        const elapsed = (Date.now() - startedAtMs) / 1000;
-        const remaining = Math.max(0, (elapsed / overall) * 100 - elapsed);
-        etaText = formatEta(remaining);
-      }
+    const stopProgress = bindToolProgressListener({
+      subscribe: events.onConversionProgress,
+      handler: receiveProgress,
+      isDisposed: () => disposed,
+      onReady: () => {
+        progressReady = true;
+      },
+      onError: (error) => {
+        scanError = t("converter.scanError", { error: String(error) });
+      },
     });
 
     return () => {
+      disposed = true;
       if (typeof window !== "undefined") {
         window.removeEventListener("beforeunload", flushPendingSettings);
       }
-      flushPendingSettings();
-      unProg();
+      settingsSync.dispose();
+      stopProgress();
+      activeJobProgress.clear();
+      runPaths.clear();
+      runWeights.clear();
+      if (activeOperation) {
+        cancelOperationBestEffort(() => api.cancelOperation("converter"), "Converter unmount");
+      }
     };
   });
 
@@ -513,7 +532,7 @@
   let showPlanOutputPaths = $derived(planOutputState.showPaths);
 
   let canStartConversion = $derived(
-    files.length > 0 && files.every((file) => Boolean(resolveEffectiveOutputDir(file))),
+    progressReady && !disabled && files.length > 0 && files.every((file) => Boolean(resolveEffectiveOutputDir(file))),
   );
   let openableBottomFolder = $derived(
     saveAlongsideOriginal
@@ -522,19 +541,19 @@
   );
 
   let totalBytes = $derived(files.reduce((sum, item) => sum + item.sizeBytes, 0));
-  let formattedTotalSize = $derived(formatQueueMbLocalized(totalBytes));
+  let formattedTotalSize = $derived(formatBytesLocalized(totalBytes));
 
   let queueCounts = $derived(
     computeQueueStatusCounts(
       files.map((f) => f.path),
       fileStatuses,
-      (p) => normalizePathKey(p, osFamily),
+      key,
     ),
   );
   let failedMessages = $derived.by(() => {
     const msgs: string[] = [];
     for (const f of files) {
-      const st = fileStatuses[normalizePathKey(f.path, osFamily)];
+      const st = fileStatuses[key(f.path)];
       if (st?.state === "error") {
         msgs.push(`${f.name}: ${st.errorMessage || t("converter.unknownError")}`);
       }
@@ -549,104 +568,142 @@
     return msgs;
   });
   let allErrors = $derived(scanError ? [scanError, ...failedMessages] : failedMessages);
+  const STATUS_LABELS = {
+    paused: "common.statusPaused",
+    running: "common.statusRunning",
+    error: "common.statusError",
+    success: "common.statusDone",
+    ready: "common.statusReady",
+    idle: "common.statusIdle",
+  } as const;
+
   let summaryStatus = $derived.by(() => {
-    if (isConverting && isPaused) return { label: t("common.pause"), kind: "paused" as const };
-    if (isConverting) return { label: t("converter.inProgress"), kind: "running" as const };
-    if (allErrors.length > 0) return { label: t("converter.withErrors"), kind: "error" as const };
-    if (results.length > 0 && queueCounts.failed === 0) return { label: t("common.ready"), kind: "success" as const };
-    return { label: t("common.idle"), kind: "idle" as const };
+    const kind = resolveQueueSummaryKind({
+      running: isConverting,
+      paused: isPaused,
+      hasErrors: allErrors.length > 0,
+      counts: queueCounts,
+    });
+    return { label: t(STATUS_LABELS[kind]), kind };
   });
 
   async function addPaths(rawPaths: string[]) {
-    if (rawPaths.length === 0) return;
+    if (isConverting || rawPaths.length === 0) return;
     scanError = "";
-    const wasEmpty = files.length === 0;
-    try {
-      const scanned = await api.scanPathsForFiles(rawPaths);
-      const existing = new Set(files.map((f) => normalizePathKey(f.path, osFamily)));
-      const merged = [...files];
-      for (const item of scanned) {
-        const key = normalizePathKey(item.path, osFamily);
-        if (!existing.has(key)) {
-          merged.push(item);
-          existing.add(key);
+    scanning++;
+    const task = scanTail.then(async () => {
+      try {
+        const scanned = await api.scanPathsForFiles(rawPaths);
+        if (disposed) return;
+        const wasEmpty = files.length === 0;
+        const merged = mergeScannedQueue(files, scanned, osFamily);
+        files = merged.files;
+        if (leftPane !== "files" && merged.files.length > 0) {
+          leftPane = "files";
         }
-      }
-      files = merged;
 
-      if (files.length > 0 && activeCategory < 4) {
-        const firstCat = files[0].category;
-        const matched = CATEGORIES.find((c) => c.key === firstCat);
-        if (matched && !presentCategories.has(CATEGORIES[activeCategory].key)) {
-          selectCategory(matched.idx);
-        } else if (merged.length === scanned.length && matched) {
-          selectCategory(matched.idx);
+        if (files.length > 0 && activeCategory < 4) {
+          const firstCat = files[0].category;
+          const matched = CATEGORIES.find((c) => c.key === firstCat);
+          if (matched && !presentCategories.has(CATEGORIES[activeCategory].key)) {
+            selectCategory(matched.idx);
+          } else if (wasEmpty && matched) {
+            selectCategory(matched.idx);
+          }
         }
-      }
 
-      if (files.length > 0 && ((wasEmpty && !targetDirectoryManual) || !targetDirectory.trim())) {
-        const autoDir = parentDirectoryOf(files[0].path);
+        const autoDir = resolveAutoOutputDirectory({
+          firstFilePath: files[0]?.path,
+          currentOutputDir: targetDirectory,
+          manualOutputDir: targetDirectoryManual,
+          wasEmpty,
+        });
         if (autoDir) targetDirectory = autoDir;
+        statusText = files.length > 0 ? t("statusCard.inQueue", { count: files.length }) : "";
+      } catch (err) {
+        if (!disposed) {
+          scanError = t("converter.scanError", { error: String(err) });
+          statusText = scanError;
+        }
+      } finally {
+        if (!disposed) scanning--;
       }
-      statusText = t("statusCard.inQueue", { count: files.length });
-    } catch (err) {
-      scanError = t("converter.scanError", { error: String(err) });
-      statusText = scanError;
-    }
+    });
+    scanTail = task;
+    await task;
   }
 
   async function pickFiles() {
-    const picked = await pickFilesDialog();
-    await addPaths(picked);
+    try {
+      await addPaths(await pickFilesDialog());
+    } catch (err) {
+      if (!disposed) scanError = t("converter.scanError", { error: String(err) });
+    }
   }
 
   async function pickFolder() {
-    const folder = await pickDirectoryDialog();
-    if (folder) await addPaths([folder]);
+    try {
+      const folder = await pickDirectoryDialog();
+      if (folder) await addPaths([folder]);
+    } catch (err) {
+      if (!disposed) scanError = t("converter.scanError", { error: String(err) });
+    }
   }
 
   async function pickOutDir() {
-    const folder = await pickDirectoryDialog();
-    if (folder) {
-      targetDirectory = folder;
-      targetDirectoryManual = true;
+    try {
+      const folder = await pickDirectoryDialog();
+      if (folder && !disposed) {
+        targetDirectory = folder;
+        targetDirectoryManual = true;
+      }
+    } catch (err) {
+      if (!disposed) scanError = t("converter.scanError", { error: String(err) });
     }
   }
 
   async function setCategoryOutputDir(category: FileCategory) {
-    if (isConverting) return;
-    const folder = await pickDirectoryDialog();
-    if (folder) {
-      categoryOutputDirs = { ...categoryOutputDirs, [category]: folder };
+    if (disabled) return;
+    try {
+      const folder = await pickDirectoryDialog();
+      if (folder && !disposed) {
+        categoryOutputDirs = { ...categoryOutputDirs, [category]: folder };
+      }
+    } catch (err) {
+      if (!disposed) scanError = t("converter.scanError", { error: String(err) });
     }
   }
 
   function clearCategoryOutputDir(category: FileCategory) {
-    if (isConverting || !(category in categoryOutputDirs)) return;
+    if (disabled || !(category in categoryOutputDirs)) return;
     const next = { ...categoryOutputDirs };
     delete next[category];
     categoryOutputDirs = next;
   }
 
   async function setFilesOutputDir(paths: string[]) {
-    if (isConverting || paths.length === 0) return;
-    const folder = await pickDirectoryDialog();
-    if (!folder) return;
-    const next = { ...fileOutputDirs };
-    for (const path of paths) {
-      next[normalizePathKey(path, osFamily)] = folder;
+    if (disabled || paths.length === 0) return;
+    try {
+      const folder = await pickDirectoryDialog();
+      if (!folder || disposed) return;
+      const next = { ...fileOutputDirs };
+      for (const path of paths) {
+        next[key(path)] = folder;
+      }
+      fileOutputDirs = next;
+    } catch (err) {
+      if (!disposed) scanError = t("converter.scanError", { error: String(err) });
     }
-    fileOutputDirs = next;
   }
 
   function clearFilesOutputDir(paths: string[]) {
-    if (isConverting || paths.length === 0) return;
+    if (disabled || paths.length === 0) return;
     const next = { ...fileOutputDirs };
     let changed = false;
     for (const path of paths) {
-      const key = normalizePathKey(path, osFamily);
-      if (key in next) {
-        delete next[key];
+      const pathKey = key(path);
+      if (pathKey in next) {
+        delete next[pathKey];
         changed = true;
       }
     }
@@ -656,12 +713,10 @@
   }
 
   function removeQueuePaths(paths: string[]) {
-    if (isConverting || paths.length === 0) return;
-    const removedKeys = new Set(paths.map((p) => normalizePathKey(p, osFamily)));
-    files = files.filter((f) => !removedKeys.has(normalizePathKey(f.path, osFamily)));
-    selectedFilePaths = selectedFilePaths.filter(
-      (p) => !removedKeys.has(normalizePathKey(p, osFamily)),
-    );
+    if (disabled || paths.length === 0) return;
+    const removedKeys = new Set(paths.map(key));
+    files = files.filter((f) => !removedKeys.has(key(f.path)));
+    selectedFilePaths = selectedFilePaths.filter((p) => !removedKeys.has(key(p)));
 
     const nextStatuses: Record<string, FileQueueStatus> = {};
     for (const [k, v] of Object.entries(fileStatuses)) {
@@ -695,12 +750,13 @@
   }
 
   function removeCategory(category: FileCategory) {
-    if (isConverting) return;
+    if (disabled) return;
     const paths = files.filter((f) => f.category === category).map((f) => f.path);
     removeQueuePaths(paths);
   }
 
   function clearQueueState() {
+    if (disabled) return;
     files = [];
     results = [];
     fileStatuses = {};
@@ -711,6 +767,9 @@
     targetDirectory = "";
     targetDirectoryManual = false;
     activeJobProgress.clear();
+    runClock.reset();
+    runPaths.clear();
+    runWeights.clear();
     progressPercent = 0;
     currentFileKind = "idle";
     currentFileName = "";
@@ -718,47 +777,47 @@
     etaText = "--";
   }
 
-  async function persistFormatPreferences() {
-    if (autoSaveTimer !== null) {
-      clearTimeout(autoSaveTimer);
-      autoSaveTimer = null;
-    }
-    const updated = buildConverterSettings();
-    lastSavedSig = JSON.stringify(updated);
-    try {
-      const [saved] = await api.saveSettings(updated);
-      onSettingsChanged(saved);
-    } catch {
-      // Do not block conversion launch if saving preferences fails
-    }
+  function reorderQueue(fromPath: string, toPath: string) {
+    if (disabled) return;
+    const next = reorderQueueByPath(files, (item) => item.path, fromPath, toPath);
+    if (next) files = next;
   }
 
-  async function togglePauseConversion() {
-    if (!isConverting) return;
-    if (!isPaused) {
-      const ok = await api.pauseOperation("converter");
-      if (ok) {
-        isPaused = true;
-        pauseStartedAtMs = Date.now();
-        currentFileKind = "paused";
-        currentFileName = "";
-      }
-    } else {
-      const ok = await api.resumeOperation("converter");
-      if (ok) {
-        isPaused = false;
-        if (pauseStartedAtMs > 0) {
-          startedAtMs += Date.now() - pauseStartedAtMs;
-          pauseStartedAtMs = 0;
+  async function control(action: "pause" | "resume" | "cancel") {
+    if (action === "cancel") cancelRequested = true;
+    const accepted = await dispatchOperationControl({
+      action,
+      operationId: activeOperation,
+      getCurrentOperationId: () => activeOperation,
+      isDisposed: () => disposed,
+      isControlling: () => controlling,
+      isCancelling: () => cancelling,
+      setControlling: (v) => (controlling = v),
+      setCancelling: (v) => (cancelling = v),
+      setPaused: (v) => {
+        isPaused = v;
+        if (action === "pause" && v) {
+          currentFileKind = "paused";
+          currentFileName = "";
+        } else if (action === "resume" && !v) {
+          currentFileKind = "processing";
+          currentFileName = "";
         }
-        currentFileKind = "processing";
-        currentFileName = "";
-      }
-    }
+      },
+      clock: runClock,
+      pauseOp: () => api.pauseOperation("converter"),
+      resumeOp: () => api.resumeOperation("converter"),
+      cancelOp: () => api.cancelOperation("converter"),
+      onError: (err) => {
+        scanError = String(err);
+        statusText = t("converter.stoppedStatus", { msg: scanError });
+      },
+    });
+    if (!accepted && action === "cancel") cancelRequested = false;
   }
 
   async function runConversion(targetPaths: string[], isSingle = false) {
-    if (targetPaths.length === 0 || isConverting) return;
+    if (targetPaths.length === 0 || isConverting || scanning > 0 || !progressReady) return;
     const targetEntries = targetPaths
       .map((p) => files.find((f) => f.path === p))
       .filter((item): item is ScannedFileEntry => Boolean(item));
@@ -767,11 +826,13 @@
         ? targetEntries.every((item) => Boolean(resolveEffectiveOutputDir(item)))
         : Boolean(saveAlongsideOriginal || targetDirectory.trim());
     if (!hasAllDirs) return;
-    await persistFormatPreferences();
+    await settingsSync.persistNow(buildConverterSettings());
 
-    isConverting = true;
+    const operationId = crypto.randomUUID();
+    activeOperation = operationId;
     isPaused = false;
-    pauseStartedAtMs = 0;
+    cancelling = false;
+    cancelRequested = false;
     scanError = "";
     progressPercent = 0;
     activeJobProgress.clear();
@@ -780,15 +841,21 @@
     }
     const nextStatuses: Record<string, FileQueueStatus> = isSingle ? { ...fileStatuses } : {};
     for (const p of targetPaths) {
-      nextStatuses[normalizePathKey(p, osFamily)] = { state: "pending", percent: 0 };
+      nextStatuses[key(p)] = { state: "pending", percent: 0 };
     }
     fileStatuses = nextStatuses;
+
+    runPaths = new Set(targetPaths.map(key));
+    const sizeByKey = new Map(
+      files.map((file) => [key(file.path), file.sizeBytes > 0 ? file.sizeBytes : 1]),
+    );
+    runWeights = new Map(targetPaths.map((p) => [key(p), sizeByKey.get(key(p)) ?? 1]));
 
     etaText = "--";
     currentFileKind = "preparing";
     currentFileName = "";
     statusText = `0 / ${targetPaths.length}`;
-    startedAtMs = Date.now();
+    runClock.start();
 
     const effSuffixFor = (enabled: boolean, raw: string) => {
       if (sharedSuffixEnabled) {
@@ -851,13 +918,14 @@
     };
 
     try {
-      const list = await api.startConversion(targetPaths, options);
+      const list = await api.startConversion(targetPaths, options, operationId);
+      if (disposed || activeOperation !== operationId) return;
       const updatedStatuses: Record<string, FileQueueStatus> = { ...fileStatuses };
       list.forEach((res, idx) => {
         const raw = res.InputFilePath ?? targetPaths[idx] ?? "";
-        const key = raw ? normalizePathKey(raw, osFamily) : "";
-        if (!key) return;
-        updatedStatuses[key] = {
+        const pathKey = raw ? key(raw) : "";
+        if (!pathKey) return;
+        updatedStatuses[pathKey] = {
           state: res.IsSuccess ? "success" : "error",
           percent: 100,
           outputPath: res.OutputFilePath,
@@ -868,85 +936,87 @@
 
       if (isSingle) {
         const replaced = new Set(
-          list
-            .map((r) => (r.InputFilePath ? normalizePathKey(r.InputFilePath, osFamily) : ""))
-            .filter(Boolean),
+          list.map((r) => (r.InputFilePath ? key(r.InputFilePath) : "")).filter(Boolean),
         );
         results = [
-          ...results.filter(
-            (r) => !r.InputFilePath || !replaced.has(normalizePathKey(r.InputFilePath, osFamily)),
-          ),
+          ...results.filter((r) => !r.InputFilePath || !replaced.has(key(r.InputFilePath))),
           ...list,
         ];
       } else {
         results = list;
       }
 
+      const wasCancelled = cancelling || cancelRequested;
       const errCnt = list.filter((r) => !r.IsSuccess).length;
-      progressPercent = 100;
-      currentFileKind = errCnt > 0 ? "doneWithErrors" : "done";
-      currentFileName = "";
-      statusText =
-        errCnt > 0
-          ? t("converter.doneWithErrors", { total: list.length, errors: errCnt })
-          : t("converter.doneOk", { total: list.length });
-      etaText = formatEta((Date.now() - startedAtMs) / 1000);
+      if (wasCancelled) {
+        currentFileKind = "cancelled";
+        currentFileName = "";
+        statusText = t("converter.stoppedByUser");
+        etaText = "--";
+      } else {
+        progressPercent = 100;
+        currentFileKind = errCnt > 0 ? "doneWithErrors" : "done";
+        currentFileName = "";
+        statusText =
+          errCnt > 0
+            ? t("converter.doneWithErrors", { total: list.length, errors: errCnt })
+            : t("converter.doneOk", { total: list.length });
+        etaText = runClock.formatElapsedText();
+      }
     } catch (err) {
-      const msg = String(err);
-      const lowerMsg = msg.toLowerCase();
-      const isCancelled = lowerMsg.includes("cancel") || lowerMsg.includes("отмен");
-      const cancelledStatuses: Record<string, FileQueueStatus> = { ...fileStatuses };
-      for (const p of targetPaths) {
-        const key = normalizePathKey(p, osFamily);
-        if (cancelledStatuses[key]?.state === "pending" || cancelledStatuses[key]?.state === "running") {
-          if (isCancelled) {
-            delete cancelledStatuses[key];
-          } else {
-            cancelledStatuses[key] = { state: "error", errorMessage: msg };
+      if (!disposed) {
+        etaText = "--";
+        const msg = String(err);
+        const isCancelled = isOperationCancelledError(err, cancelling || cancelRequested);
+        const cancelledStatuses: Record<string, FileQueueStatus> = { ...fileStatuses };
+        for (const p of targetPaths) {
+          const pathKey = key(p);
+          if (
+            cancelledStatuses[pathKey]?.state === "pending" ||
+            cancelledStatuses[pathKey]?.state === "running"
+          ) {
+            if (isCancelled) {
+              delete cancelledStatuses[pathKey];
+            } else {
+              cancelledStatuses[pathKey] = { state: "error", errorMessage: msg };
+            }
           }
         }
+        fileStatuses = cancelledStatuses;
+        if (!isCancelled) {
+          scanError = msg;
+        }
+        statusText = isCancelled ? t("converter.stoppedByUser") : t("converter.stoppedStatus", { msg });
+        currentFileKind = isCancelled ? "cancelled" : "failed";
+        currentFileName = "";
       }
-      fileStatuses = cancelledStatuses;
-      if (!isCancelled) {
-        scanError = msg;
-      }
-      statusText = t("converter.stoppedStatus", { msg });
-      currentFileKind = isCancelled ? "cancelled" : "failed";
-      currentFileName = "";
     } finally {
-      isConverting = false;
-      isPaused = false;
-      pauseStartedAtMs = 0;
+      if (!disposed && activeOperation === operationId) {
+        activeOperation = null;
+        isPaused = false;
+        cancelling = false;
+        cancelRequested = false;
+        controlling = false;
+        activeJobProgress.clear();
+        runPaths.clear();
+        runWeights.clear();
+        runClock.reset();
+      }
     }
   }
 
-  function formatEta(secs: number): string {
-    const s = Math.max(0, Math.floor(secs));
-    const h = Math.floor(s / 3600);
-    const m = Math.floor((s % 3600) / 60);
-    const rem = s % 60;
-    return [h, m, rem].map((v) => String(v).padStart(2, "0")).join(":");
-  }
-
   function handlePaste(event: ClipboardEvent) {
-    if (!isActive || isConverting) return;
-    const tag = (event.target as HTMLElement | null)?.tagName;
-    if (tag === "INPUT" || tag === "TEXTAREA") return;
-    const text = event.clipboardData?.getData("text")?.trim();
-    if (!text) return;
-    const lines = text
-      .split(/\r?\n/)
-      .map((line) => line.trim().replace(/^"(.*)"$/, "$1"))
-      .filter(Boolean);
-    if (lines.length > 0) addPaths(lines);
+    if (!isActive || disabled || isTextInputTarget(event.target)) return;
+    const lines = parseClipboardPaths(event.clipboardData?.getData("text"));
+    if (lines.length > 0) void addPaths(lines);
   }
 
   function handleKeyDown(event: KeyboardEvent) {
-    if (!isActive || isConverting) return;
+    if (!isActive || disabled || isTextInputTarget(event.target)) return;
     const isPrimaryMod = event.ctrlKey || (osFamily === "macos" && event.metaKey);
     if (isPrimaryMod && event.key.toLowerCase() === "o") {
       event.preventDefault();
-      pickFiles();
+      void pickFiles();
     }
   }
 </script>
@@ -987,8 +1057,8 @@
             type="button"
             class="seg-btn icon-seg-btn"
             class:active={leftPane === "guide"}
-            title={t("transcoder.tabGuide")}
-            aria-label={t("transcoder.tabGuide")}
+            title={t("common.tabGuide")}
+            aria-label={t("common.tabGuide")}
             onclick={() => selectLeftPane("guide")}
           >
             <SvgIcon name="Guide" size={18} strokeWidth={2.5} />
@@ -1007,18 +1077,12 @@
               {fileOutputDirs}
               bind:selectedPaths={selectedFilePaths}
               {osFamily}
-              disabled={isConverting}
+              {disabled}
+              shortcutsActive={isActive && leftPane === "files"}
               onPickFiles={pickFiles}
               onPickFolder={pickFolder}
               onClearQueue={clearQueueState}
-              onReorder={(fromPath, toPath) => {
-                if (isConverting || fromPath === toPath) return;
-                const fromIdx = files.findIndex((f) => f.path === fromPath);
-                const toIdx = files.findIndex((f) => f.path === toPath);
-                if (fromIdx >= 0 && toIdx >= 0) {
-                  files = moveArrayItem(files, fromIdx, toIdx);
-                }
-              }}
+              onReorder={reorderQueue}
               onRemove={(path) => removeQueuePaths([path])}
               onRemoveMany={removeQueuePaths}
               onConvertSingle={(item) => runConversion([item.path], true)}
@@ -1056,17 +1120,18 @@
           bind:value={targetDirectory}
           displayValueOverride={saveAlongsideOriginal ? t("converter.alongsideOverride") : undefined}
           placeholder={t("converter.outDirPlaceholder")}
-          disabled={isConverting || saveAlongsideOriginal}
-          active={isConverting}
+          disabled={disabled || saveAlongsideOriginal}
+          active={isConverting || scanning > 0}
+          indeterminate={scanning > 0}
           progress={progressPercent}
-          {statusText}
+          statusText={scanning > 0 ? t("common.scanning") : isPaused ? t("common.statusPaused") : statusText}
           oninput={() => {
             targetDirectoryManual = Boolean(targetDirectory.trim());
           }}
         />
         <button
           class="btn"
-          disabled={isConverting || saveAlongsideOriginal}
+          disabled={disabled || saveAlongsideOriginal}
           title={saveAlongsideOriginal ? t("converter.alongsideDisableHint") : undefined}
           onclick={pickOutDir}
         >
@@ -1089,7 +1154,8 @@
             type="button"
             class="btn btn-lg action-main"
             class:btn-primary={isPaused}
-            onclick={togglePauseConversion}
+            disabled={controlling || cancelling}
+            onclick={() => control(isPaused ? "resume" : "pause")}
           >
             <SvgIcon name={isPaused ? "Play" : "Pause"} size={15} strokeWidth={2.2} />
             <span>{isPaused ? t("common.resume") : t("common.pause")}</span>
@@ -1097,10 +1163,8 @@
           <button
             type="button"
             class="btn btn-lg btn-danger action-main"
-            onclick={() => {
-              isPaused = false;
-              api.cancelOperation("converter");
-            }}
+            disabled={controlling || cancelling}
+            onclick={() => control("cancel")}
           >
             <SvgIcon name="Close" size={15} strokeWidth={2.2} />
             <span>{t("common.finish")}</span>
@@ -1154,7 +1218,7 @@
           {activeCategory}
           {hasQaac}
           {osFamily}
-          disabled={isConverting}
+          {disabled}
           bind:videoFormatIndex
           bind:videoAudioCopyIndex
           bind:videoAudioFormatIndex
@@ -1197,7 +1261,7 @@
           {queueSummary}
           {activeCategory}
           showOutputPaths={showPlanOutputPaths}
-          disabled={isConverting}
+          {disabled}
           onSelectCategory={selectCategory}
           onRemoveCategory={removeCategory}
           onSetCategoryOutputDir={setCategoryOutputDir}
@@ -1226,108 +1290,6 @@
 </div>
 
 <style>
-  .tool-grid {
-    height: 100%;
-    padding: var(--layout-top) var(--layout-inset) var(--layout-inset);
-    display: grid;
-    grid-template-columns: minmax(0, 1.85fr) minmax(332px, 1fr);
-    gap: var(--card-gap);
-    min-height: 0;
-  }
-
-  .left-col,
-  .right-col {
-    display: flex;
-    flex-direction: column;
-    gap: var(--card-gap);
-    min-width: 0;
-    min-height: 0;
-  }
-
-  .col-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    height: var(--header-row-height);
-    min-height: var(--header-row-height);
-    flex-shrink: 0;
-  }
-
-  .title-wrap {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-
-  h2 {
-    margin: 0;
-    font-size: 24px;
-    font-weight: 700;
-    line-height: 1.05;
-    letter-spacing: -0.02em;
-  }
-
-  .header-actions {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-  }
-
-  .work-area {
-    flex: 1;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-  }
-
-  .bottom-bar {
-    padding: 12px 14px;
-    height: var(--bottom-card-height);
-    display: flex;
-    flex-direction: column;
-    justify-content: space-between;
-    gap: 8px;
-    flex-shrink: 0;
-  }
-
-  .dir-line,
-  .actions-line {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-
-  .action-main {
-    flex: 1;
-  }
-
-  .cat-switcher-wrap {
-    display: flex;
-    justify-content: center;
-    height: var(--header-row-height);
-    min-height: var(--header-row-height);
-    align-items: center;
-    flex-shrink: 0;
-  }
-
-  .pane-segmented .icon-seg-btn {
-    width: 34px;
-    padding: 0;
-  }
-
-  .cat-segmented {
-    width: 100%;
-    justify-content: space-between;
-  }
-
-  .cat-segmented .seg-btn {
-    flex: 1 1 auto;
-    padding: 0 7px;
-    gap: 4px;
-    white-space: nowrap;
-  }
-
   .cat-segmented .cat-settings-btn {
     flex: 0 0 30px;
     width: 30px;
@@ -1336,34 +1298,5 @@
 
   .muted-cat {
     opacity: 0.48;
-  }
-
-  .right-cards-scroll {
-    flex: 0 1 auto;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-    gap: var(--card-gap);
-    overflow-y: auto;
-    overflow-x: hidden;
-  }
-
-  .settings-panel {
-    flex-shrink: 0;
-    padding: 12px 16px;
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-  }
-
-  @media (max-width: 900px) {
-    .tool-grid {
-      grid-template-columns: 1fr;
-      overflow-y: auto;
-    }
-
-    .left-col {
-      min-height: 360px;
-    }
   }
 </style>

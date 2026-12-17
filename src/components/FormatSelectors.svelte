@@ -1,4 +1,5 @@
 <script lang="ts">
+  import CustomSelect from "./CustomSelect.svelte";
   import SvgIcon from "./SvgIcon.svelte";
   import { t } from "../lib/i18n/index.svelte";
   import type { GroupedMediaFormats } from "../lib/types";
@@ -93,27 +94,23 @@
                 ></button>
                 <span class="cell-quality">{g.Quality}</span>
                 <span class="cell-select-wrap">
-                  <select
-                    class="cell-select"
-                    aria-label={t("downloader.videoFormatForQualityAria", { quality: g.Quality })}
+                  <CustomSelect
+                    compact={true}
+                    width="100%"
+                    ariaLabel={t("downloader.videoFormatForQualityAria", { quality: g.Quality })}
                     value={idx === selectedVideoGroupIdx ? selectedVideoFormatIdx : (g.SelectedIndex ?? 0)}
-                    onfocus={() => {
+                    options={g.Formats.map((f, fIdx) => ({
+                      value: fIdx,
+                      label: `${f.Extension.toUpperCase()}${f.Hdr ? ` (${f.Hdr})` : ""}`,
+                    }))}
+                    onopen={() => {
                       if (idx !== selectedVideoGroupIdx) selectVideoGroup(idx);
                     }}
-                    onclick={() => {
-                      if (idx !== selectedVideoGroupIdx) selectVideoGroup(idx);
-                    }}
-                    onchange={(e) => {
+                    onchange={(val) => {
                       selectedVideoGroupIdx = idx;
-                      selectedVideoFormatIdx = Number(e.currentTarget.value);
+                      selectedVideoFormatIdx = val;
                     }}
-                  >
-                    {#each g.Formats as f, fIdx (f.FormatId)}
-                      <option value={fIdx}>
-                        {f.Extension.toUpperCase()}{f.Hdr ? ` (${f.Hdr})` : ""}
-                      </option>
-                    {/each}
-                  </select>
+                  />
                 </span>
                 <span class="cell-primary tabular">{curFmt?.Resolution || "-"}</span>
                 <span class="cell-muted tabular">{curFmt?.FileSize || "-"}</span>
@@ -166,25 +163,23 @@
                 ></button>
                 <span class="cell-audio">{g.Quality}</span>
                 <span class="cell-select-wrap">
-                  <select
-                    class="cell-select"
-                    aria-label={t("downloader.audioFormatForAria", { quality: g.Quality })}
+                  <CustomSelect
+                    compact={true}
+                    width="100%"
+                    ariaLabel={t("downloader.audioFormatForAria", { quality: g.Quality })}
                     value={idx === selectedAudioGroupIdx ? selectedAudioFormatIdx : (g.SelectedIndex ?? 0)}
-                    onfocus={() => {
+                    options={g.Formats.map((f, fIdx) => ({
+                      value: fIdx,
+                      label: f.Extension.toUpperCase(),
+                    }))}
+                    onopen={() => {
                       if (idx !== selectedAudioGroupIdx) selectAudioGroup(idx);
                     }}
-                    onclick={() => {
-                      if (idx !== selectedAudioGroupIdx) selectAudioGroup(idx);
-                    }}
-                    onchange={(e) => {
+                    onchange={(val) => {
                       selectedAudioGroupIdx = idx;
-                      selectedAudioFormatIdx = Number(e.currentTarget.value);
+                      selectedAudioFormatIdx = val;
                     }}
-                  >
-                    {#each g.Formats as f, fIdx (f.FormatId)}
-                      <option value={fIdx}>{f.Extension.toUpperCase()}</option>
-                    {/each}
-                  </select>
+                  />
                 </span>
                 <span class="cell-muted tabular">{curFmt?.FileSize || "-"}</span>
                 <span class="cell-status">{curFmt?.AudioStatus || curFmt?.AudioCodec || "-"}</span>
@@ -231,25 +226,23 @@
               ></button>
               <span class="cell-sub">{sg.LanguageCode}</span>
               <span class="cell-select-wrap">
-                <select
-                  class="cell-select"
-                  aria-label={t("downloader.subFormatForAria", { lang: sg.LanguageCode })}
+                <CustomSelect
+                  compact={true}
+                  width="100%"
+                  ariaLabel={t("downloader.subFormatForAria", { lang: sg.LanguageCode })}
                   value={idx === selectedSubGroupIdx ? selectedSubFormatIdx : (sg.SelectedIndex ?? 0)}
-                  onfocus={() => {
+                  options={sg.Formats.map((sf, sIdx) => ({
+                    value: sIdx,
+                    label: sf.Ext.toUpperCase(),
+                  }))}
+                  onopen={() => {
                     if (idx !== selectedSubGroupIdx) selectSubGroup(idx);
                   }}
-                  onclick={() => {
-                    if (idx !== selectedSubGroupIdx) selectSubGroup(idx);
-                  }}
-                  onchange={(e) => {
+                  onchange={(val) => {
                     selectedSubGroupIdx = idx;
-                    selectedSubFormatIdx = Number(e.currentTarget.value);
+                    selectedSubFormatIdx = val;
                   }}
-                >
-                  {#each sg.Formats as sf, sIdx (`${sf.Ext}-${sIdx}`)}
-                    <option value={sIdx}>{sf.Ext.toUpperCase()}</option>
-                  {/each}
-                </select>
+                />
               </span>
               <span class="cell-primary">{curSub?.Name || "-"}</span>
               <span class="cell-muted">{curSub?.IsAutoGenerated ? t("downloader.colAuto") : t("downloader.subAuthor")}</span>
@@ -446,21 +439,5 @@
 
   .cell-muted {
     color: var(--text-secondary);
-  }
-
-  .cell-select {
-    width: 100%;
-    height: 24px;
-    padding: 0 4px;
-    font-size: 12px;
-    border-radius: var(--radius-xs);
-    background: var(--surface-input);
-    border: 1px solid var(--border-subtle);
-    color: var(--text-primary);
-  }
-
-  .cell-select option {
-    background: var(--surface-overlay);
-    color: var(--text-primary);
   }
 </style>

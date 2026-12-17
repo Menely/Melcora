@@ -40,3 +40,31 @@ export function computeQueueStatusCounts(
     failed,
   };
 }
+
+export type QueueSummaryKind = "idle" | "ready" | "running" | "paused" | "success" | "error";
+
+/**
+ * Derives high-level tool status badge kind from runtime state and per-file queue counters.
+ * Returns `"success"` only when every queued file is finished without failures, so adding
+ * new files after a finished batch transitions back to `"ready"`.
+ */
+export function resolveQueueSummaryKind(params: {
+  running: boolean;
+  paused: boolean;
+  hasErrors: boolean;
+  counts: QueueStatusCounts;
+  readyCheck?: boolean;
+}): QueueSummaryKind {
+  if (params.running && params.paused) return "paused";
+  if (params.running) return "running";
+  if (params.hasErrors) return "error";
+  if (
+    params.counts.total > 0 &&
+    params.counts.done === params.counts.total &&
+    params.counts.failed === 0
+  ) {
+    return "success";
+  }
+  if (params.counts.total > 0 && (params.readyCheck ?? true)) return "ready";
+  return "idle";
+}

@@ -1,6 +1,7 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import ExtractorFilterSidebar from "../components/ExtractorFilterSidebar.svelte";
+  import ExtractorPlanCard from "../components/ExtractorPlanCard.svelte";
   import FileQueue, { type FileQueueStatus } from "../components/FileQueue.svelte";
   import PathProgressField from "../components/PathProgressField.svelte";
   import StreamTree from "../components/StreamTree.svelte";
@@ -8,22 +9,31 @@
   import ToolGuidePanel from "../components/ToolGuidePanel.svelte";
   import ToolLogsPanel from "../components/ToolLogsPanel.svelte";
   import ToolStatusCard from "../components/ToolStatusCard.svelte";
-  import {
-    api,
-    events,
-    normalizePathKey,
-    pickDirectoryDialog,
-    pickFilesDialog,
-    subscribeSafe,
-  } from "../lib/ipc";
-  import { mergeSettingsDraft } from "../lib/settingsDraft";
+  import { api, events, normalizePathKey, pickDirectoryDialog, pickFilesDialog } from "../lib/ipc";
+  import { computeWeightedBatchProgress } from "../lib/batchProgress";
   import { formatBytesLocalized, t } from "../lib/i18n/index.svelte";
+  import { ToolSettingsSync } from "../lib/settingsAutosave";
   import { slidingPill } from "../lib/slidingPill";
-  import { computeQueueStatusCounts } from "../lib/toolStatusSummary";
+  import {
+    isTextInputTarget,
+    parentDirectoryOf,
+    parseClipboardPaths,
+    reorderQueueByPath,
+    resolveAutoOutputDirectory,
+  } from "../lib/toolQueue";
+  import {
+    BatchRunClock,
+    bindToolProgressListener,
+    cancelOperationBestEffort,
+    dispatchOperationControl,
+    isOperationCancelledError,
+  } from "../lib/toolRunController";
+  import { computeQueueStatusCounts, resolveQueueSummaryKind } from "../lib/toolStatusSummary";
+  import { progressBelongsToRun } from "../lib/transcoder";
   import type {
     AppSettings,
     ExtractionFlags,
-    ExtractionProgress,
+    ExtractionProgressEvent,
     ExtractionResult,
     ExtractorTreeNode,
     FilterRuleInput,
@@ -66,19 +76,20 @@
   let packToContainers = $state(false);
   let createSubfolder = $state(true);
   let saveAlongsideOriginal = $state(false);
-  let syncedSettings = false;
-  let previousSettings: AppSettings | null = null;
-  let lastSavedSig = "";
-  let autoSaveTimer: ReturnType<typeof setTimeout> | null = null;
-  let pendingSettingsToSave: AppSettings | null = null;
+  let outputDirManual = $state(false);
 
-  let isScanning = $state(false);
-  let isExtracting = $state(false);
+  let scanning = $state(0);
+  let isScanning = $derived(scanning > 0);
+  let activeOperation = $state<string | null>(null);
+  let isExtracting = $derived(activeOperation !== null);
+  let disabled = $derived(isExtracting || isScanning);
   let isPaused = $state(false);
+  let cancelling = $state(false);
+  let controlling = $state(false);
+  let progressReady = $state(false);
   let activeJobCount = $state(1);
-  let activeJobPathsById = new Map<string, string>();
-  let activeBatchPaths: string[] = [];
   let completedJobs = $state(0);
+  let etaText = $state("--");
   let currentFileKind = $state<
     "idle" | "scanning" | "paused" | "extracting" | "queue" | "addFiles" | "doneWithErrors" | "done" | "stopped" | "file"
   >("idle");
@@ -111,32 +122,65 @@
   let statusText = $state("");
   let results = $state<ExtractionResult[]>([]);
   let scanCancelled = false;
+  let cancelRequested = false;
+  let disposed = false;
+  let scanTail: Promise<void> = Promise.resolve();
+  // Operation-local caches; not reactive state.
+  let activeJobPathsById = new Map<string, string>();
+  let activeBatchPaths: string[] = [];
+  let runPaths = new Set<string>();
+  let runWeights = new Map<string, number>();
+  const runClock = new BatchRunClock();
+  const settingsSync = new ToolSettingsSync(
+    api,
+    (saved) => onSettingsChanged(saved),
+    (err) => {
+      console.warn("Failed to persist extractor settings:", err);
+      statusText = t("converter.saveSettingsError", { error: String(err) });
+    },
+  );
+  const flushPendingSettings = () => settingsSync.flush();
+
+  const key = (path: string) => normalizePathKey(path, osFamily);
 
   let PLAN_META = $derived([
-    { key: "video", label: t("extractor.kind.video"), icon: "Video", catClass: "Video", targetRaw: "RAW", targetPacked: "MP4" },
-    { key: "audio", label: t("extractor.kind.audio"), icon: "Audio", catClass: "Audio", targetRaw: "RAW", targetPacked: "M4A" },
-    { key: "subtitle", label: t("extractor.kind.subtitle"), icon: "Subtitle", catClass: "Image", targetRaw: "MKS", targetPacked: "MKS" },
-    { key: "attachment", label: t("extractor.kind.attachment"), icon: "Font", catClass: "Document", targetRaw: "FILE", targetPacked: "FILE" },
+    {
+      key: "video" as const,
+      label: t("extractor.kind.video"),
+      icon: "Video",
+      catClass: "Video" as const,
+      targetRaw: "RAW",
+      targetPacked: "MP4",
+    },
+    {
+      key: "audio" as const,
+      label: t("extractor.kind.audio"),
+      icon: "Audio",
+      catClass: "Audio" as const,
+      targetRaw: "RAW",
+      targetPacked: "M4A",
+    },
+    {
+      key: "subtitle" as const,
+      label: t("extractor.kind.subtitle"),
+      icon: "Subtitle",
+      catClass: "Image" as const,
+      targetRaw: "MKS",
+      targetPacked: "MKS",
+    },
+    {
+      key: "attachment" as const,
+      label: t("extractor.kind.attachment"),
+      icon: "Font",
+      catClass: "Document" as const,
+      targetRaw: "FILE",
+      targetPacked: "FILE",
+    },
   ]);
 
   function fileNameFromPath(path: string): string {
     const slash = Math.max(path.lastIndexOf("\\"), path.lastIndexOf("/"));
     return slash >= 0 ? path.slice(slash + 1) : path;
-  }
-
-  function fileDirFromPath(path: string): string {
-    const slash = Math.max(path.lastIndexOf("\\"), path.lastIndexOf("/"));
-    return slash > 0 ? path.slice(0, slash) : "";
-  }
-
-  function moveArrayItem<T>(arr: T[], fromIdx: number, toIdx: number): T[] {
-    if (fromIdx === toIdx || fromIdx < 0 || toIdx < 0 || fromIdx >= arr.length || toIdx >= arr.length) {
-      return arr;
-    }
-    const next = [...arr];
-    const [moved] = next.splice(fromIdx, 1);
-    next.splice(toIdx, 0, moved);
-    return next;
   }
 
   let queueEntries = $derived<ScannedFileEntry[]>(
@@ -216,7 +260,7 @@
   let openableBottomFolder = $derived.by(() => {
     if (saveAlongsideOriginal) {
       const first = nodes[0]?.FilePath;
-      return first ? fileDirFromPath(first) : "";
+      return first ? parentDirectoryOf(first) : "";
     }
     return outputDirectory.trim();
   });
@@ -225,7 +269,7 @@
     computeQueueStatusCounts(
       nodes.map((n) => n.FilePath),
       fileStatuses,
-      (p) => normalizePathKey(p, osFamily),
+      key,
     ),
   );
 
@@ -235,13 +279,24 @@
 
   let errorCount = $derived(results.filter((r) => !r.IsSuccess).length);
 
+  const STATUS_LABELS = {
+    paused: "common.statusPaused",
+    running: "common.statusRunning",
+    error: "common.statusError",
+    success: "common.statusDone",
+    ready: "common.statusReady",
+    idle: "common.statusIdle",
+  } as const;
+
   let summaryStatus = $derived.by(() => {
     if (isScanning) return { label: t("extractor.analyzingBadge"), kind: "running" as const };
-    if (isExtracting && isPaused) return { label: t("common.pause"), kind: "paused" as const };
-    if (isExtracting) return { label: t("extractor.extractingBadge"), kind: "running" as const };
-    if (results.length > 0 && failedMessages.length > 0) return { label: t("common.error"), kind: "error" as const };
-    if (results.length > 0) return { label: t("common.ready"), kind: "success" as const };
-    return { label: t("common.idle"), kind: "idle" as const };
+    const kind = resolveQueueSummaryKind({
+      running: isExtracting,
+      paused: isPaused,
+      hasErrors: failedMessages.length > 0,
+      counts: queueCounts,
+    });
+    return { label: t(STATUS_LABELS[kind]), kind };
   });
 
   function buildExtractorSettings(): AppSettings {
@@ -255,15 +310,7 @@
   }
 
   $effect(() => {
-    if (settings !== previousSettings) {
-      const effectiveSettings = mergeSettingsDraft(previousSettings, settings, buildExtractorSettings());
-      if (autoSaveTimer !== null) {
-        clearTimeout(autoSaveTimer);
-        autoSaveTimer = null;
-      }
-      pendingSettingsToSave = null;
-      previousSettings = settings;
-
+    settingsSync.syncIncoming(settings, buildExtractorSettings(), (effectiveSettings) => {
       extractVideo = effectiveSettings.ExtractVideo;
       extractAudio = effectiveSettings.ExtractAudio;
       extractSubtitles = effectiveSettings.ExtractSubtitles;
@@ -278,130 +325,133 @@
           ? effectiveSettings.ExtractorLeftPane
           : "tree";
       outputDirectory = effectiveSettings.ExtractorOutputDirectory ?? "";
-      syncedSettings = true;
-      lastSavedSig = JSON.stringify(settings);
-    }
+      outputDirManual = false;
+    });
   });
 
   $effect(() => {
-    if (!syncedSettings) return;
-    const next = buildExtractorSettings();
-    const sig = JSON.stringify(next);
-    if (sig === lastSavedSig) return;
-    pendingSettingsToSave = next;
-    if (autoSaveTimer !== null) clearTimeout(autoSaveTimer);
-    autoSaveTimer = setTimeout(() => {
-      autoSaveTimer = null;
-      pendingSettingsToSave = null;
-      lastSavedSig = sig;
-      api
-        .saveSettings(next)
-        .then(([saved]) => onSettingsChanged(saved))
-        .catch((err) => {
-          statusText = t("converter.saveSettingsError", { error: String(err) });
-          lastSavedSig = "";
+    settingsSync.scheduleSave(buildExtractorSettings());
+  });
+
+  $effect(() => {
+    if (!isActive || isExtracting || incomingPaths.length === 0) return;
+    const batch = [...incomingPaths];
+    onConsumeIncoming();
+    untrack(() => {
+      void addFiles(batch);
+    });
+  });
+
+  function receiveProgress(event: ExtractionProgressEvent) {
+    if (disposed || !progressBelongsToRun(activeOperation, event)) return;
+    const report = event.progress;
+    const total = Math.max(1, activeJobCount);
+    const jobPct = Math.round(Math.min(100, Math.max(0, report.PercentComplete)));
+    const pct = Math.min(
+      100,
+      Math.max(0, (report.CompletedJobs * 100 + report.PercentComplete) / total),
+    );
+    progressPercent = pct;
+    completedJobs = Math.min(total, report.CompletedJobs);
+    if (isPaused) {
+      currentFileKind = "paused";
+      currentFileName = "";
+    } else if (report.FileName) {
+      currentFileKind = "file";
+      currentFileName = report.FileName;
+    } else {
+      currentFileKind = "extracting";
+      currentFileName = "";
+    }
+    statusText = isPaused
+      ? t("extractor.pausedProgress", { done: completedJobs, total })
+      : t("extractor.jobProgress", {
+          done: completedJobs,
+          total,
+          pct: jobPct,
+          file: report.FileName,
         });
-    }, 150);
-  });
 
-  function flushPendingSettings() {
-    if (autoSaveTimer !== null) {
-      clearTimeout(autoSaveTimer);
-      autoSaveTimer = null;
+    let matchPath = activeJobPathsById.get(report.JobId);
+    if (!matchPath && report.FileName) {
+      const assigned = new Set(activeJobPathsById.values());
+      matchPath =
+        activeBatchPaths.find((p) => {
+          if (assigned.has(p)) return false;
+          const name = fileNameFromPath(p);
+          const dot = name.lastIndexOf(".");
+          const stem = dot > 0 ? name.slice(0, dot) : name;
+          return stem === report.FileName;
+        }) ??
+        activeBatchPaths.find((p) => {
+          const name = fileNameFromPath(p);
+          const dot = name.lastIndexOf(".");
+          const stem = dot > 0 ? name.slice(0, dot) : name;
+          return stem === report.FileName;
+        });
+      if (matchPath) {
+        activeJobPathsById.set(report.JobId, matchPath);
+      }
     }
-    if (!pendingSettingsToSave) return;
-    const toSave = pendingSettingsToSave;
-    pendingSettingsToSave = null;
-    lastSavedSig = JSON.stringify(toSave);
-    void api
-      .saveSettings(toSave)
-      .then(([saved]) => onSettingsChanged(saved))
-      .catch((err) => {
-        console.warn("Failed to flush pending extractor settings:", err);
-        lastSavedSig = "";
-      });
+    let nextStatuses = fileStatuses;
+    if (matchPath) {
+      nextStatuses = {
+        ...fileStatuses,
+        [key(matchPath)]: {
+          state: "running",
+          percent: jobPct,
+        },
+      };
+      fileStatuses = nextStatuses;
+    }
+    if (!isPaused) {
+      const weightedPct =
+        runPaths.size > 0
+          ? computeWeightedBatchProgress(runPaths, runWeights, nextStatuses)
+          : pct;
+      const nextEta = runClock.estimateEtaText(weightedPct, isPaused);
+      if (nextEta !== null) {
+        etaText = nextEta;
+      }
+    }
   }
-
-  $effect(() => {
-    if (isActive && incomingPaths.length > 0) {
-      const batch = [...incomingPaths];
-      onConsumeIncoming();
-      addFiles(batch);
-    }
-  });
 
   onMount(() => {
     if (typeof window !== "undefined") {
       window.addEventListener("beforeunload", flushPendingSettings);
     }
-    const unProg = subscribeSafe(events.onExtractionProgress, (report: ExtractionProgress) => {
-      if (!isExtracting) return;
-      const total = Math.max(1, activeJobCount);
-      const jobPct = Math.round(Math.min(100, Math.max(0, report.PercentComplete)));
-      const pct = Math.min(
-        100,
-        Math.max(0, (report.CompletedJobs * 100 + report.PercentComplete) / total),
-      );
-      progressPercent = pct;
-      completedJobs = Math.min(total, report.CompletedJobs);
-      if (isPaused) {
-        currentFileKind = "paused";
-        currentFileName = "";
-      } else if (report.FileName) {
-        currentFileKind = "file";
-        currentFileName = report.FileName;
-      } else {
-        currentFileKind = "extracting";
-        currentFileName = "";
-      }
-      statusText = isPaused
-        ? t("extractor.pausedProgress", { done: completedJobs, total })
-        : t("extractor.jobProgress", {
-            done: completedJobs,
-            total,
-            pct: jobPct,
-            file: report.FileName,
-          });
-
-      let matchPath = activeJobPathsById.get(report.JobId);
-      if (!matchPath && report.FileName) {
-        const assigned = new Set(activeJobPathsById.values());
-        matchPath =
-          activeBatchPaths.find((p) => {
-            if (assigned.has(p)) return false;
-            const name = fileNameFromPath(p);
-            const dot = name.lastIndexOf(".");
-            const stem = dot > 0 ? name.slice(0, dot) : name;
-            return stem === report.FileName;
-          }) ??
-          activeBatchPaths.find((p) => {
-            const name = fileNameFromPath(p);
-            const dot = name.lastIndexOf(".");
-            const stem = dot > 0 ? name.slice(0, dot) : name;
-            return stem === report.FileName;
-          });
-        if (matchPath) {
-          activeJobPathsById.set(report.JobId, matchPath);
-        }
-      }
-      if (matchPath) {
-        const key = normalizePathKey(matchPath, osFamily);
-        fileStatuses = {
-          ...fileStatuses,
-          [key]: {
-            state: jobPct >= 100 ? "success" : "running",
-            percent: jobPct,
-          },
-        };
-      }
+    const stopProgress = bindToolProgressListener({
+      subscribe: events.onExtractionProgress,
+      handler: receiveProgress,
+      isDisposed: () => disposed,
+      onReady: () => {
+        progressReady = true;
+      },
+      onError: (err) => {
+        statusText = t("extractor.analyzeError", { error: String(err) });
+      },
     });
 
     return () => {
+      disposed = true;
       if (typeof window !== "undefined") {
         window.removeEventListener("beforeunload", flushPendingSettings);
       }
-      flushPendingSettings();
-      unProg();
+      settingsSync.dispose();
+      stopProgress();
+      activeJobPathsById.clear();
+      runPaths.clear();
+      runWeights.clear();
+      if (activeOperation) {
+        cancelOperationBestEffort(() => api.cancelOperation("extractor"), "Extractor unmount");
+      }
+      if (isScanning) {
+        scanCancelled = true;
+        cancelOperationBestEffort(
+          () => api.cancelOperation("extractor-probe"),
+          "Extractor probe unmount",
+        );
+      }
     };
   });
 
@@ -417,73 +467,92 @@
   }
 
   async function persistExtractorSettings() {
-    if (autoSaveTimer !== null) {
-      clearTimeout(autoSaveTimer);
-      autoSaveTimer = null;
-    }
-    pendingSettingsToSave = null;
-    const updated = buildExtractorSettings();
-    lastSavedSig = JSON.stringify(updated);
-    try {
-      const [saved] = await api.saveSettings(updated);
-      onSettingsChanged(saved);
-    } catch (err) {
-      console.warn("Failed to persist extractor settings:", err);
-      lastSavedSig = "";
-      statusText = t("converter.saveSettingsError", { error: String(err) });
-    }
+    await settingsSync.persistNow(buildExtractorSettings());
   }
 
   async function addFiles(rawPaths: string[]) {
-    if (rawPaths.length === 0) return;
-    isScanning = true;
+    if (isExtracting || rawPaths.length === 0) return;
+    scanning++;
     scanCancelled = false;
     currentFileKind = "scanning";
     currentFileName = "";
     statusText = t("extractor.scanningProbe");
-    try {
-      const scanned = await api.scanPathsForFiles(rawPaths);
-      const existing = new Set(nodes.map((n) => normalizePathKey(n.FilePath, osFamily)));
-      const candidates = scanned.filter((item) => {
-        const key = normalizePathKey(item.path, osFamily);
-        if (existing.has(key)) return false;
-        existing.add(key);
-        return true;
-      });
+    const task = scanTail.then(async () => {
+      try {
+        const scanned = await api.scanPathsForFiles(rawPaths);
+        if (disposed) return;
+        const wasEmpty = nodes.length === 0;
+        const existing = new Set(nodes.map((n) => key(n.FilePath)));
+        const candidates = scanned.filter((item) => {
+          const pathKey = key(item.path);
+          if (existing.has(pathKey)) return false;
+          existing.add(pathKey);
+          return true;
+        });
 
-      const nextScanned = { ...scannedByKey };
-      for (const entry of candidates) {
-        nextScanned[normalizePathKey(entry.path, osFamily)] = entry;
-      }
-      scannedByKey = nextScanned;
+        const nextScanned = { ...scannedByKey };
+        for (const entry of candidates) {
+          nextScanned[key(entry.path)] = entry;
+        }
+        scannedByKey = nextScanned;
 
-      const probedNodes: ExtractorTreeNode[] = [];
-      for (let i = 0; i < candidates.length; i += 3) {
-        if (scanCancelled) break;
-        const chunk = candidates.slice(i, i + 3);
-        const batch = await Promise.all(chunk.map((item) => api.probeExtractorFile(item.path)));
-        for (const item of batch) probedNodes.push(item.node);
-      }
+        const probedNodes: ExtractorTreeNode[] = [];
+        let probeError: unknown = null;
+        for (let i = 0; i < candidates.length; i += 3) {
+          if (scanCancelled || disposed) break;
+          const chunk = candidates.slice(i, i + 3);
+          const settled = await Promise.allSettled(
+            chunk.map((item) => api.probeExtractorFile(item.path)),
+          );
+          if (disposed) return;
+          for (const outcome of settled) {
+            if (outcome.status === "fulfilled") {
+              probedNodes.push(outcome.value.node);
+            } else if (!isOperationCancelledError(outcome.reason, scanCancelled)) {
+              probeError ??= outcome.reason;
+            }
+          }
+          if (scanCancelled || probeError !== null) break;
+        }
 
-      nodes = [...nodes, ...probedNodes];
-      rebuildAvailableOptions();
-      if (!outputDirectory && nodes.length > 0) {
-        const dir = fileDirFromPath(nodes[0].FilePath);
-        if (dir) outputDirectory = dir;
+        if (probedNodes.length > 0) {
+          nodes = [...nodes, ...probedNodes];
+          if (leftPane === "logs" || leftPane === "guide") {
+            leftPane = "tree";
+          }
+          rebuildAvailableOptions();
+          const autoDir = resolveAutoOutputDirectory({
+            firstFilePath: nodes[0]?.FilePath,
+            currentOutputDir: outputDirectory,
+            manualOutputDir: outputDirManual,
+            wasEmpty,
+          });
+          if (autoDir) outputDirectory = autoDir;
+          await applyFilters(null);
+          if (disposed) return;
+        }
+        if (probeError !== null) {
+          throw probeError;
+        }
+        statusText = scanCancelled
+          ? t("extractor.scanStopped", { count: nodes.length })
+          : t("extractor.scanDone", { count: nodes.length });
+        currentFileKind = nodes.length > 0 ? "queue" : "addFiles";
+        currentFileName = "";
+      } catch (err) {
+        if (!disposed) {
+          statusText = isOperationCancelledError(err, scanCancelled)
+            ? t("extractor.scanStopped", { count: nodes.length })
+            : t("extractor.analyzeError", { error: String(err) });
+          currentFileKind = nodes.length > 0 ? "queue" : "addFiles";
+          currentFileName = "";
+        }
+      } finally {
+        if (!disposed) scanning--;
       }
-      await applyFilters(null);
-      statusText = scanCancelled
-        ? t("extractor.scanStopped", { count: nodes.length })
-        : t("extractor.scanDone", { count: nodes.length });
-      currentFileKind = nodes.length > 0 ? "queue" : "addFiles";
-      currentFileName = "";
-    } catch (err) {
-      statusText = scanCancelled
-        ? t("extractor.scanStopped", { count: nodes.length })
-        : t("extractor.analyzeError", { error: String(err) });
-    } finally {
-      isScanning = false;
-    }
+    });
+    scanTail = task;
+    await task;
   }
 
   function rebuildAvailableOptions() {
@@ -511,7 +580,13 @@
 
   async function applyFilters(targetCategory: string | null) {
     if (nodes.length === 0) return;
-    nodes = await api.applyExtractorFilters(nodes, selectedRules, currentFlags(), targetCategory);
+    const filtered = await api.applyExtractorFilters(
+      nodes,
+      selectedRules,
+      currentFlags(),
+      targetCategory,
+    );
+    if (!disposed) nodes = filtered;
   }
 
   async function onTypeFlagChange() {
@@ -647,21 +722,19 @@
   }
 
   function removeFiles(paths: string[]) {
-    if (paths.length === 0) return;
-    const removeSet = new Set(paths.map((p) => normalizePathKey(p, osFamily)));
-    nodes = nodes.filter((n) => !removeSet.has(normalizePathKey(n.FilePath, osFamily)));
+    if (disabled || paths.length === 0) return;
+    const removeSet = new Set(paths.map(key));
+    nodes = nodes.filter((n) => !removeSet.has(key(n.FilePath)));
 
     const nextScanned = { ...scannedByKey };
     const nextStatuses = { ...fileStatuses };
-    for (const key of removeSet) {
-      delete nextScanned[key];
-      delete nextStatuses[key];
+    for (const pathKey of removeSet) {
+      delete nextScanned[pathKey];
+      delete nextStatuses[pathKey];
     }
     scannedByKey = nextScanned;
     fileStatuses = nextStatuses;
-    selectedFilePaths = selectedFilePaths.filter(
-      (p) => !removeSet.has(normalizePathKey(p, osFamily)),
-    );
+    selectedFilePaths = selectedFilePaths.filter((p) => !removeSet.has(key(p)));
 
     rebuildAvailableOptions();
     selectedRules = selectedRules.filter((rule) => {
@@ -680,6 +753,7 @@
   }
 
   function clearQueueState() {
+    if (disabled) return;
     nodes = [];
     scannedByKey = {};
     fileStatuses = {};
@@ -687,40 +761,88 @@
     selectedRules = [];
     availableOptions = {};
     results = [];
+    outputDirectory = "";
+    outputDirManual = false;
     completedJobs = 0;
     progressPercent = 0;
+    etaText = "--";
+    runClock.reset();
+    runPaths.clear();
+    runWeights.clear();
+    activeJobPathsById.clear();
+    activeBatchPaths = [];
     currentFileKind = "addFiles";
     currentFileName = "";
     statusText = "";
   }
 
+  function reorderQueue(fromPath: string, toPath: string) {
+    if (disabled) return;
+    const next = reorderQueueByPath(nodes, (node) => node.FilePath, fromPath, toPath);
+    if (next) nodes = next;
+  }
+
   async function pickFiles() {
-    const picked = await pickFilesDialog();
-    await addFiles(picked);
+    try {
+      await addFiles(await pickFilesDialog());
+    } catch (err) {
+      if (!disposed) statusText = t("extractor.analyzeError", { error: String(err) });
+    }
   }
 
   async function pickFolder() {
-    const folder = await pickDirectoryDialog();
-    if (folder) await addFiles([folder]);
+    try {
+      const folder = await pickDirectoryDialog();
+      if (folder) await addFiles([folder]);
+    } catch (err) {
+      if (!disposed) statusText = t("extractor.analyzeError", { error: String(err) });
+    }
   }
 
   async function pickOutDir() {
-    const folder = await pickDirectoryDialog();
-    if (folder) {
-      outputDirectory = folder;
-      await persistExtractorSettings();
+    if (disabled) return;
+    try {
+      const folder = await pickDirectoryDialog();
+      if (folder && !disposed) {
+        outputDirectory = folder;
+        outputDirManual = true;
+        await persistExtractorSettings();
+      }
+    } catch (err) {
+      if (!disposed) statusText = t("extractor.analyzeError", { error: String(err) });
     }
   }
 
-  async function togglePause() {
-    if (!isExtracting) return;
-    if (!isPaused) {
-      const ok = await api.pauseOperation("extractor");
-      if (ok) isPaused = true;
-    } else {
-      const ok = await api.resumeOperation("extractor");
-      if (ok) isPaused = false;
-    }
+  async function control(action: "pause" | "resume" | "cancel") {
+    if (action === "cancel") cancelRequested = true;
+    const accepted = await dispatchOperationControl({
+      action,
+      operationId: activeOperation,
+      getCurrentOperationId: () => activeOperation,
+      isDisposed: () => disposed,
+      isControlling: () => controlling,
+      isCancelling: () => cancelling,
+      setControlling: (v) => (controlling = v),
+      setCancelling: (v) => (cancelling = v),
+      setPaused: (v) => {
+        isPaused = v;
+        if (action === "pause" && v) {
+          currentFileKind = "paused";
+          currentFileName = "";
+        } else if (action === "resume" && !v) {
+          currentFileKind = "extracting";
+          currentFileName = "";
+        }
+      },
+      clock: runClock,
+      pauseOp: () => api.pauseOperation("extractor"),
+      resumeOp: () => api.resumeOperation("extractor"),
+      cancelOp: () => api.cancelOperation("extractor"),
+      onError: (err) => {
+        statusText = t("extractor.stoppedError", { error: String(err) });
+      },
+    });
+    if (!accepted && action === "cancel") cancelRequested = false;
   }
 
   async function runExtraction(targetNodes: ExtractorTreeNode[]) {
@@ -731,14 +853,19 @@
     const activeNodes = targetNodes.filter((file) =>
       file.Children.some((ch) => ch.IsVisible && ch.CheckState === true),
     );
-    if (activeNodes.length === 0 || !hasOutDir || isExtracting) return;
+    if (activeNodes.length === 0 || !hasOutDir || disabled || !progressReady) return;
 
     await persistExtractorSettings();
-    isExtracting = true;
+    const operationId = crypto.randomUUID();
+    activeOperation = operationId;
     isPaused = false;
+    cancelling = false;
+    cancelRequested = false;
     activeJobCount = activeNodes.length;
     completedJobs = 0;
     progressPercent = 0;
+    etaText = "--";
+    runClock.start();
     currentFileKind = "file";
     currentFileName = fileNameFromPath(activeNodes[0].FilePath);
     results = [];
@@ -747,10 +874,15 @@
     const nextStatuses = { ...fileStatuses };
     activeBatchPaths = [];
     activeJobPathsById.clear();
+    runPaths = new Set();
+    runWeights = new Map();
     for (const node of activeNodes) {
-      const key = normalizePathKey(node.FilePath, osFamily);
-      nextStatuses[key] = { state: "pending", percent: 0 };
+      const pathKey = key(node.FilePath);
+      nextStatuses[pathKey] = { state: "pending", percent: 0 };
       activeBatchPaths.push(node.FilePath);
+      runPaths.add(pathKey);
+      const size = scannedByKey[pathKey]?.sizeBytes ?? 0;
+      runWeights.set(pathKey, size > 0 ? size : 1);
     }
     fileStatuses = nextStatuses;
 
@@ -760,59 +892,96 @@
         targetOutputDirectory,
         targetFlags,
         targetAlongside,
+        operationId,
       );
+      if (disposed || activeOperation !== operationId) return;
       results = list;
       completedJobs = list.length;
-      progressPercent = 100;
-      const errCount = list.filter((r) => !r.IsSuccess).length;
-      currentFileKind = errCount > 0 ? "doneWithErrors" : "done";
-      currentFileName = "";
-      statusText =
-        errCount > 0
-          ? t("extractor.extractDoneWithErrors", { count: errCount })
-          : t("extractor.extractDoneOk", { count: list.length });
 
       const updatedStatuses = { ...fileStatuses };
       list.forEach((res, idx) => {
-        const path = activeBatchPaths[idx];
+        const path = res.InputFilePath ?? activeBatchPaths[idx];
         if (!path) return;
-        const key = normalizePathKey(path, osFamily);
-        updatedStatuses[key] = {
+        const pathKey = key(path);
+        updatedStatuses[pathKey] = {
           state: res.IsSuccess ? "success" : "error",
           percent: res.IsSuccess ? 100 : 0,
+          outputPath: res.OutputPath ?? null,
           errorMessage: res.ErrorMessage,
         };
       });
       fileStatuses = updatedStatuses;
+
+      const wasCancelled = cancelling || cancelRequested;
+      const errCount = list.filter((r) => !r.IsSuccess).length;
+      if (wasCancelled) {
+        currentFileKind = "stopped";
+        currentFileName = "";
+        statusText = t("extractor.stopped");
+        etaText = "--";
+      } else {
+        progressPercent = 100;
+        currentFileKind = errCount > 0 ? "doneWithErrors" : "done";
+        currentFileName = "";
+        statusText =
+          errCount > 0
+            ? t("extractor.extractDoneWithErrors", { count: errCount })
+            : t("extractor.extractDoneOk", { count: list.length });
+        etaText = runClock.formatElapsedText();
+      }
     } catch (err) {
-      statusText = t("extractor.stoppedError", { error: String(err) });
-      currentFileKind = "stopped";
-      currentFileName = "";
+      if (!disposed) {
+        etaText = "--";
+        const isCancelled = isOperationCancelledError(err, cancelling || cancelRequested);
+        const cancelledStatuses = { ...fileStatuses };
+        for (const p of activeBatchPaths) {
+          const pathKey = key(p);
+          if (
+            cancelledStatuses[pathKey]?.state === "pending" ||
+            cancelledStatuses[pathKey]?.state === "running"
+          ) {
+            if (isCancelled) {
+              delete cancelledStatuses[pathKey];
+            } else {
+              cancelledStatuses[pathKey] = { state: "error", errorMessage: String(err) };
+            }
+          }
+        }
+        fileStatuses = cancelledStatuses;
+        statusText = isCancelled
+          ? t("extractor.stopped")
+          : t("extractor.stoppedError", { error: String(err) });
+        currentFileKind = "stopped";
+        currentFileName = "";
+      }
     } finally {
-      isExtracting = false;
-      isPaused = false;
+      if (!disposed && activeOperation === operationId) {
+        activeOperation = null;
+        isPaused = false;
+        cancelling = false;
+        cancelRequested = false;
+        controlling = false;
+        runClock.reset();
+        runPaths.clear();
+        runWeights.clear();
+        activeJobPathsById.clear();
+        activeBatchPaths = [];
+      }
     }
   }
 
   function handlePaste(event: ClipboardEvent) {
-    if (!isActive || isScanning || isExtracting) return;
-    const tag = (event.target as HTMLElement | null)?.tagName;
-    if (tag === "INPUT" || tag === "TEXTAREA") return;
-    const text = event.clipboardData?.getData("text")?.trim();
-    if (!text) return;
-    const lines = text
-      .split(/\r?\n/)
-      .map((line) => line.trim().replace(/^"(.*)"$/, "$1"))
-      .filter(Boolean);
-    if (lines.length > 0) addFiles(lines);
+    if (!isActive || disabled || isTextInputTarget(event.target)) return;
+    const lines = parseClipboardPaths(event.clipboardData?.getData("text"));
+    if (lines.length > 0) void addFiles(lines);
   }
 
   function handleKeyDown(event: KeyboardEvent) {
-    if (!isActive || isScanning || isExtracting) return;
+    if (!isActive || disabled || isTextInputTarget(event.target)) return;
     const isPrimaryMod = event.ctrlKey || (osFamily === "macos" && event.metaKey);
     if (isPrimaryMod && event.key.toLowerCase() === "o") {
       event.preventDefault();
-      pickFiles();
+      void pickFiles();
     }
   }
 </script>
@@ -863,8 +1032,8 @@
             type="button"
             class="seg-btn icon-seg-btn"
             class:active={leftPane === "guide"}
-            title={t("transcoder.tabGuide")}
-            aria-label={t("transcoder.tabGuide")}
+            title={t("common.tabGuide")}
+            aria-label={t("common.tabGuide")}
             onclick={() => (leftPane = "guide")}
           >
             <SvgIcon name="Guide" size={18} strokeWidth={2.5} />
@@ -895,7 +1064,8 @@
               {fileBadges}
               bind:selectedPaths={selectedFilePaths}
               {osFamily}
-              disabled={isScanning || isExtracting}
+              {disabled}
+              shortcutsActive={isActive && leftPane === "files"}
               emptyTitle={t("extractor.emptyTitle")}
               emptyHint={t("extractor.emptyHint")}
               singleActionLabel={t("extractor.extractSingle")}
@@ -903,14 +1073,7 @@
               onPickFiles={pickFiles}
               onPickFolder={pickFolder}
               onClearQueue={clearQueueState}
-              onReorder={(fromPath, toPath) => {
-                if (isScanning || isExtracting || fromPath === toPath) return;
-                const fromIdx = nodes.findIndex((n) => n.FilePath === fromPath);
-                const toIdx = nodes.findIndex((n) => n.FilePath === toPath);
-                if (fromIdx >= 0 && toIdx >= 0) {
-                  nodes = moveArrayItem(nodes, fromIdx, toIdx);
-                }
-              }}
+              onReorder={reorderQueue}
               onRemove={(path) => removeFiles([path])}
               onRemoveMany={removeFiles}
               onConvertSingle={(item) => {
@@ -918,17 +1081,20 @@
                 if (target) void runExtraction([target]);
               }}
               onConvertSelected={(items) => {
-                const set = new Set(items.map((i) => normalizePathKey(i.path, osFamily)));
-                const targets = nodes.filter((n) => set.has(normalizePathKey(n.FilePath, osFamily)));
+                const set = new Set(items.map((i) => key(i.path)));
+                const targets = nodes.filter((n) => set.has(key(n.FilePath)));
                 if (targets.length > 0) void runExtraction(targets);
               }}
             />
           {:else}
             <StreamTree
               {nodes}
+              {fileStatuses}
+              bind:selectedPaths={selectedFilePaths}
               {osFamily}
-              disabled={isScanning || isExtracting}
+              {disabled}
               canExtract={saveAlongsideOriginal || Boolean(outputDirectory.trim())}
+              shortcutsActive={isActive && leftPane === "tree"}
               onPickFiles={pickFiles}
               onPickFolder={pickFolder}
               onClearQueue={clearQueueState}
@@ -945,8 +1111,13 @@
               onSelectTracksByLanguage={selectTracksByLanguage}
               onSelectAllTracks={selectAllTracks}
               onExtractFile={(fileNode) => void runExtraction([fileNode])}
+              onExtractSelected={(items) => {
+                if (items.length > 0) void runExtraction(items);
+              }}
               onExtractSingleTrack={extractSingleTrack}
               onRemoveFile={(path) => removeFiles([path])}
+              onRemoveMany={removeFiles}
+              onReorder={reorderQueue}
             />
           {/if}
         </div>
@@ -961,15 +1132,18 @@
           bind:value={outputDirectory}
           displayValueOverride={saveAlongsideOriginal ? t("extractor.alongsideOverride") : undefined}
           placeholder={t("extractor.outDirPlaceholder")}
-          disabled={isExtracting || saveAlongsideOriginal}
+          disabled={disabled || saveAlongsideOriginal}
           active={isExtracting || isScanning}
           indeterminate={isScanning}
           progress={progressPercent}
+          oninput={() => {
+            outputDirManual = Boolean(outputDirectory.trim());
+          }}
           {statusText}
         />
         <button
           class="btn"
-          disabled={isExtracting || saveAlongsideOriginal}
+          disabled={disabled || saveAlongsideOriginal}
           title={saveAlongsideOriginal ? t("extractor.alongsideDisableHint") : undefined}
           onclick={pickOutDir}
         >
@@ -992,7 +1166,8 @@
             type="button"
             class="btn btn-lg action-main"
             class:btn-primary={isPaused}
-            onclick={togglePause}
+            disabled={controlling || cancelling}
+            onclick={() => control(isPaused ? "resume" : "pause")}
           >
             <SvgIcon name={isPaused ? "Play" : "Pause"} size={15} strokeWidth={2.2} />
             <span>{isPaused ? t("common.resume") : t("common.pause")}</span>
@@ -1000,10 +1175,8 @@
           <button
             type="button"
             class="btn btn-lg btn-danger action-main"
-            onclick={() => {
-              isPaused = false;
-              void api.cancelOperation("extractor");
-            }}
+            disabled={controlling || cancelling}
+            onclick={() => control("cancel")}
           >
             <SvgIcon name="Close" size={15} strokeWidth={2.2} />
             <span>{t("common.finish")}</span>
@@ -1023,10 +1196,11 @@
         {:else}
           <button
             class="btn btn-lg btn-primary action-main"
-            disabled={nodes.length === 0 ||
+            disabled={!progressReady ||
+              disabled ||
+              nodes.length === 0 ||
               selectedTrackCount === 0 ||
-              (!saveAlongsideOriginal && !outputDirectory.trim()) ||
-              isScanning}
+              (!saveAlongsideOriginal && !outputDirectory.trim())}
             onclick={() => runExtraction(nodes)}
           >
             {t("extractor.start")}
@@ -1073,7 +1247,7 @@
         bind:packToContainers
         bind:createSubfolder
         bind:saveAlongsideOriginal
-        disabled={isScanning || isExtracting}
+        {disabled}
         onTypeFlagChange={onTypeFlagChange}
         onOptionFlagChange={persistExtractorSettings}
         onToggleRule={toggleRule}
@@ -1083,42 +1257,12 @@
         }}
       />
 
-      {#if planCategories.length > 0}
-        <div class="plan-card panel">
-          <div class="plan-head">
-            <span>{t("extractor.planTitle")}</span>
-            {#if selectedTrackCount > 0}
-              <span class="plan-sub tabular">{t("extractor.planSelected", { count: selectedTrackCount })}</span>
-            {/if}
-          </div>
-
-          <div class="plan-list">
-            {#each planCategories as item (item.key)}
-              <div class="plan-row" class:plan-active={item.selected > 0}>
-                <span class="plan-ico cat-{item.catClass}">
-                  <SvgIcon name={item.icon} size={15} strokeWidth={2.1} />
-                </span>
-                <span class="plan-label">{item.label}</span>
-                <span class="plan-count tabular">{item.selected}/{item.visible}</span>
-                <span class="plan-arrow" aria-hidden="true">→</span>
-                <span class="plan-target">{item.targetLabel}</span>
-                {#if item.selected > 0}
-                  <button
-                    type="button"
-                    class="plan-clear"
-                    title={t("extractor.planClearCatTitle", { label: item.label })}
-                    aria-label={t("extractor.planClearCatAria", { label: item.label })}
-                    disabled={isScanning || isExtracting}
-                    onclick={() => clearCategorySelection(item.key)}
-                  >
-                    <SvgIcon name="Close" size={12} strokeWidth={2.2} />
-                  </button>
-                {/if}
-              </div>
-            {/each}
-          </div>
-        </div>
-      {/if}
+      <ExtractorPlanCard
+        categories={planCategories}
+        {selectedTrackCount}
+        {disabled}
+        onClearCategory={clearCategorySelection}
+      />
     </div>
 
     <ToolStatusCard
@@ -1137,6 +1281,7 @@
       sizeText={formattedTotalSize}
       extraLabel={t("extractor.tracksLabel")}
       extraValue={`${selectedTrackCount} / ${totalTrackCount}`}
+      timeText={isExtracting || etaText !== "--" ? etaText : ""}
       errorMessages={failedMessages}
       onOpenLogs={() => (leftPane = "logs")}
     />
@@ -1144,230 +1289,9 @@
 </div>
 
 <style>
-  .tool-grid {
-    height: 100%;
-    padding: var(--layout-top) var(--layout-inset) var(--layout-inset);
-    display: grid;
-    grid-template-columns: minmax(0, 1.85fr) minmax(332px, 1fr);
-    gap: var(--card-gap);
-    min-height: 0;
-  }
-
-  .left-col,
-  .right-col {
-    display: flex;
-    flex-direction: column;
-    gap: var(--card-gap);
-    min-width: 0;
-    min-height: 0;
-  }
-
-  .col-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    height: var(--header-row-height);
-    min-height: var(--header-row-height);
-    flex-shrink: 0;
-  }
-
-  .title-wrap {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-
-  h2 {
-    margin: 0;
-    font-size: 24px;
-    font-weight: 700;
-    line-height: 1.05;
-    letter-spacing: -0.02em;
-  }
-
-  .header-actions {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-  }
-
-  .pane-segmented .icon-seg-btn {
-    width: 34px;
-    padding: 0;
-  }
-
-  .work-area {
-    flex: 1;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-  }
-
-  .bottom-bar {
-    padding: 12px 14px;
-    height: var(--bottom-card-height);
-    display: flex;
-    flex-direction: column;
-    justify-content: space-between;
-    gap: 8px;
-    flex-shrink: 0;
-  }
-
-  .dir-line,
-  .actions-line {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-
-  .action-main {
-    flex: 1;
-  }
-
-  .cat-switcher-wrap {
-    display: flex;
-    justify-content: center;
-    height: var(--header-row-height);
-    min-height: var(--header-row-height);
-    align-items: center;
-    flex-shrink: 0;
-  }
-
-  .cat-segmented {
-    width: 100%;
-    justify-content: space-between;
-  }
-
   .cat-segmented .seg-btn {
     flex: 1 1 0;
     padding: 0 10px;
     gap: 6px;
-    white-space: nowrap;
-  }
-
-  .right-cards-scroll {
-    flex: 0 1 auto;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-    gap: var(--card-gap);
-    overflow-y: auto;
-    overflow-x: hidden;
-  }
-
-  .plan-card {
-    flex-shrink: 0;
-    padding: 12px 14px;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-  }
-
-  .plan-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    font-size: 13px;
-    font-weight: 600;
-  }
-
-  .plan-sub {
-    font-size: 12px;
-    font-weight: 600;
-    color: var(--accent-ink);
-  }
-
-  .plan-list {
-    display: flex;
-    flex-direction: column;
-    gap: 5px;
-  }
-
-  .plan-row {
-    display: flex;
-    align-items: center;
-    gap: 7px;
-    padding: 6px 9px;
-    border-radius: var(--radius-sm);
-    background: var(--surface-input);
-    font-size: 12px;
-    color: var(--text-secondary);
-  }
-
-  .plan-row.plan-active {
-    background: var(--surface-queue-card);
-    color: var(--text-primary);
-  }
-
-  .plan-ico {
-    display: inline-flex;
-    align-items: center;
-    flex-shrink: 0;
-  }
-
-  .cat-Video { color: var(--cat-video, #aba0d4); }
-  .cat-Audio { color: var(--cat-audio, #7fb4b6); }
-  .cat-Image { color: var(--cat-images, #c9b086); }
-  .cat-Document { color: var(--cat-documents, #7fae98); }
-
-  .plan-label {
-    font-weight: 600;
-    flex: 1;
-    min-width: 0;
-  }
-
-  .plan-count {
-    font-size: 12px;
-    padding: 1px 6px;
-    border-radius: 999px;
-    background: var(--surface-elevated);
-    color: var(--text-secondary);
-  }
-
-  .plan-row.plan-active .plan-count {
-    background: var(--accent-soft);
-    color: var(--accent-ink);
-  }
-
-  .plan-arrow {
-    color: var(--text-muted);
-    font-size: 12px;
-  }
-
-  .plan-target {
-    font-size: 12px;
-    font-weight: 600;
-    color: var(--text-secondary);
-    min-width: 34px;
-    text-align: right;
-  }
-
-  .plan-clear {
-    width: 20px;
-    height: 20px;
-    padding: 0;
-    border: none;
-    border-radius: var(--radius-xs);
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    color: var(--text-muted);
-  }
-
-  .plan-clear:hover:not(:disabled) {
-    background: var(--danger-soft);
-    color: var(--danger-ink);
-  }
-
-  @media (max-width: 900px) {
-    .tool-grid {
-      grid-template-columns: 1fr;
-      overflow-y: auto;
-    }
-
-    .left-col {
-      min-height: 360px;
-    }
   }
 </style>
