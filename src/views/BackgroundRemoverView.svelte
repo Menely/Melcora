@@ -948,7 +948,6 @@
         onDeleteModel={handleDeleteModel}
         onPickBgImage={pickBgImage}
         onOpenModelsFolder={handleOpenModelsFolder}
-        onRefreshModels={refreshModels}
       />
     </div>
 

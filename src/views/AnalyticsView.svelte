@@ -310,7 +310,8 @@
     const dl = statistics.TotalDownloads || 0;
     const transcoder = statistics.TotalTranscodes ?? 0;
     const photoMaster = statistics.TotalPhotoMasters ?? 0;
-    const total = conv + ext + dl + transcoder + photoMaster;
+    const bgRemover = statistics.TotalBgRemovals ?? 0;
+    const total = conv + ext + dl + transcoder + photoMaster + bgRemover;
     return {
       total,
       items: [
@@ -318,6 +319,8 @@
           pct: total > 0 ? Math.round((transcoder / total) * 100) : 0 },
         { id: "photomaster", label: localizeToolTitle("PhotoMaster"), count: photoMaster,
           pct: total > 0 ? Math.round((photoMaster / total) * 100) : 0 },
+        { id: "backgroundremover", label: localizeToolTitle("BackgroundRemover"), count: bgRemover,
+          pct: total > 0 ? Math.round((bgRemover / total) * 100) : 0 },
         {
           id: "converter",
           label: localizeToolTitle("Converter"),

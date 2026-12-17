@@ -26,7 +26,6 @@
     onDeleteModel = (_id: string) => {},
     onPickBgImage = () => {},
     onOpenModelsFolder = () => {},
-    onRefreshModels = () => {},
   }: {
     options: BackgroundRemoverOptions;
     activeTab?: "model" | "output" | "edges";
@@ -41,7 +40,6 @@
     onDeleteModel?: (id: string) => void;
     onPickBgImage?: () => void;
     onOpenModelsFolder?: () => void;
-    onRefreshModels?: () => void;
   } = $props();
 
   const OUTPUT_MODES: BackgroundRemoverOutputMode[] = [
@@ -128,22 +126,23 @@
   }
 </script>
 
-{#if activeTab === "model"}
-  <BgModelList
-    selectedModel={options.model}
-    {models}
-    {disabled}
-    {downloadingModelId}
-    {downloadProgress}
-    {modelError}
-    onSelectModel={(id) => patch({ model: id })}
-    {onDownloadModel}
-    {onCancelDownload}
-    {onDeleteModel}
-    {onOpenModelsFolder}
-    {onRefreshModels}
-  />
-{:else if activeTab === "output"}
+{#key activeTab}
+  <div class="tab-cards-enter">
+    {#if activeTab === "model"}
+      <BgModelList
+        selectedModel={options.model}
+        {models}
+        {disabled}
+        {downloadingModelId}
+        {downloadProgress}
+        {modelError}
+        onSelectModel={(id) => patch({ model: id })}
+        {onDownloadModel}
+        {onCancelDownload}
+        {onDeleteModel}
+        {onOpenModelsFolder}
+      />
+    {:else if activeTab === "output"}
   <div class="settings-panel panel">
     <div class="cfg-section-label">{t("bgRemover.cardBackground")}</div>
 
@@ -521,10 +520,20 @@
         <span class="switch-track"></span>
       </label>
     </div>
+    </div>
+  {/if}
   </div>
-{/if}
+{/key}
 
 <style>
+  .tab-cards-enter {
+    display: flex;
+    flex-direction: column;
+    gap: var(--card-gap);
+    flex-shrink: 0;
+    animation: melcora-sub-pane-in 220ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  }
+
   .card-head-row {
     display: flex;
     align-items: center;
@@ -533,9 +542,9 @@
   }
 
   .cfg-section-label {
-    font-size: 11px;
+    font-size: 11.5px;
     font-weight: 600;
-    letter-spacing: 0.02em;
+    letter-spacing: 0.015em;
     color: var(--text-muted);
   }
 
@@ -557,6 +566,11 @@
   .mini-link-btn:hover:not(:disabled) {
     color: var(--text-primary);
     background: var(--surface-panel);
+  }
+
+  .mini-link-btn:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 2px var(--accent-edge);
   }
 
   .mini-link-btn:disabled {
@@ -602,6 +616,16 @@
     border: 1px solid var(--border-subtle);
     background: var(--surface-input);
     cursor: pointer;
+    transition: border-color 140ms var(--ease-standard);
+  }
+
+  .color-picker:hover:not(:disabled) {
+    border-color: var(--border-strong);
+  }
+
+  .color-picker:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 2px var(--accent-edge);
   }
 
   .hex-field {
@@ -637,6 +661,19 @@
     font-weight: 600;
     cursor: pointer;
     transition: background-color 140ms var(--ease-standard), color 140ms var(--ease-standard), border-color 140ms var(--ease-standard);
+  }
+
+  .swatch-chip:hover:not(:disabled):not(.active),
+  .preset-chip:hover:not(:disabled):not(.active) {
+    background: var(--surface-panel);
+    color: var(--text-primary);
+    border-color: var(--border-strong);
+  }
+
+  .swatch-chip:focus-visible,
+  .preset-chip:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 2px var(--accent-edge);
   }
 
   .swatch-chip.active,
@@ -734,6 +771,11 @@
 
   .slider-row input[type="range"]:hover:not(:disabled)::-webkit-slider-thumb {
     transform: scale(1.14);
+  }
+
+  .slider-row input[type="range"]:active:not(:disabled)::-webkit-slider-thumb {
+    transform: scale(1.06);
+    box-shadow: 0 0 0 3px var(--accent-soft);
   }
 
   .slider-row input[type="range"]:focus-visible::-webkit-slider-thumb {

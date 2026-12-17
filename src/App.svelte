@@ -346,7 +346,7 @@
     const unDrop = subscribeSafe(events.onFileDrop, (payload) => {
       if (payload.windowLabel !== winLabel || payload.paths.length === 0) return;
       if (!detachedTag && !mediaInfoPath) {
-        if (!["Converter", "Extractor", "Transcoder", "PhotoMaster"].includes(activeTab?.tag ?? "")) {
+        if (!["Converter", "Extractor", "Transcoder", "PhotoMaster", "BackgroundRemover"].includes(activeTab?.tag ?? "")) {
           openTool("Converter");
         }
       }

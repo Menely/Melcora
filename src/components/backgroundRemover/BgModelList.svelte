@@ -1,4 +1,5 @@
 <script lang="ts">
+  import LiquidProgressFill from "../LiquidProgressFill.svelte";
   import SvgIcon from "../SvgIcon.svelte";
   import { formatBytesLocalized, t, type TranslationKey } from "../../lib/i18n/index.svelte";
   import { formatModelDownloadPercent } from "../../lib/backgroundRemover";
@@ -16,7 +17,6 @@
     onCancelDownload = () => {},
     onDeleteModel = (_id: string) => {},
     onOpenModelsFolder = () => {},
-    onRefreshModels = () => {},
   }: {
     selectedModel: string;
     models?: BgModelInfo[];
@@ -29,7 +29,6 @@
     onCancelDownload?: () => void;
     onDeleteModel?: (id: string) => void;
     onOpenModelsFolder?: () => void;
-    onRefreshModels?: () => void;
   } = $props();
 
   function modelDescKey(category: string): TranslationKey {
@@ -44,26 +43,15 @@
 <div class="settings-panel panel">
   <div class="card-head-row">
     <div class="cfg-section-label">{t("bgRemover.cardModels")}</div>
-    <div class="head-actions">
-      <button
-        type="button"
-        class="icon-action-btn compact"
-        disabled={downloadingModelId !== null}
-        title={t("bgRemover.refreshModels")}
-        aria-label={t("bgRemover.refreshModels")}
-        onclick={onRefreshModels}
-      >
-        <SvgIcon name="Reset" size={12} />
-      </button>
-      <button
-        type="button"
-        class="mini-link-btn"
-        onclick={onOpenModelsFolder}
-      >
-        <SvgIcon name="Folder" size={12} />
-        <span>{t("bgRemover.openModelsFolder")}</span>
-      </button>
-    </div>
+    <button
+      type="button"
+      class="folder-icon-btn"
+      title={t("bgRemover.openModelsFolder")}
+      aria-label={t("bgRemover.openModelsFolder")}
+      onclick={onOpenModelsFolder}
+    >
+      <SvgIcon name="Folder" size={18} strokeWidth={2.25} />
+    </button>
   </div>
 
   {#if modelError}
@@ -78,7 +66,15 @@
         isDownloading && downloadProgress
           ? formatModelDownloadPercent(downloadProgress.downloadedBytes, downloadProgress.totalBytes)
           : 0}
-      <div class={["model-card", isSelected && "is-selected"]}>
+      {@const isVerifying = isDownloading && downloadProgress?.phase === "verify"}
+      <div
+        class={[
+          "model-card",
+          isSelected && "is-selected",
+          model.downloaded && !isSelected && "is-installed",
+          isDownloading && "is-downloading",
+        ]}
+      >
         <button
           type="button"
           class="model-select-area"
@@ -88,17 +84,22 @@
         >
           <div class="model-title-row">
             <span class="model-name">{model.id}</span>
-            <span class={["model-status-pill", model.downloaded && "is-installed"]}>
-              {model.downloaded ? t("bgRemover.modelInstalled") : t("bgRemover.modelMissing")}
-            </span>
+            {#if isDownloading}
+              <span class="model-status-pill is-downloading">
+                {isVerifying ? t("bgRemover.modelVerifying") : t("packages.phase.download")}
+              </span>
+            {:else if model.downloaded}
+              <span class="model-status-pill is-installed">
+                <SvgIcon name="Check" size={11} strokeWidth={2.7} />
+                <span>{t("bgRemover.modelInstalled")}</span>
+              </span>
+            {/if}
           </div>
           <div class="model-meta-row">
             <span class="model-desc">{t(modelDescKey(model.category))}</span>
-            <span class="model-size tabular">
-              {model.sizeBytes
-                ? formatBytesLocalized(model.sizeBytes)
-                : `~${formatBytesLocalized(model.estimatedSizeBytes)}`}
-            </span>
+            {#if !model.downloaded && !isDownloading}
+              <span class="model-size tabular">~{formatBytesLocalized(model.estimatedSizeBytes)}</span>
+            {/if}
           </div>
         </button>
 
@@ -112,15 +113,18 @@
               {t("bgRemover.cancelDownload")}
             </button>
           {:else if model.downloaded}
+            <span class="model-size tabular">
+              {formatBytesLocalized(model.sizeBytes ?? model.estimatedSizeBytes)}
+            </span>
             <button
               type="button"
-              class="icon-action-btn"
+              class="trash-icon-btn"
               disabled={disabled || downloadingModelId !== null}
               title={t("bgRemover.deleteModel")}
               aria-label={t("bgRemover.deleteModel")}
               onclick={() => onDeleteModel(model.id)}
             >
-              <SvgIcon name="Trash" size={13} />
+              <SvgIcon name="Trash" size={16} strokeWidth={2.1} />
             </button>
           {:else}
             <button
@@ -129,29 +133,36 @@
               disabled={downloadingModelId !== null}
               onclick={() => onDownloadModel(model.id)}
             >
-              <SvgIcon name="Downloader" size={12} />
+              <SvgIcon name="Downloader" size={14} strokeWidth={2.25} />
               <span>{t("bgRemover.downloadModel")}</span>
             </button>
           {/if}
         </div>
 
         {#if isDownloading && downloadProgress}
-          <div class="model-progress-wrap">
-            <div
-              class="model-progress-track"
-              role="progressbar"
-              aria-label={model.id}
-              aria-valuemin="0"
-              aria-valuemax="100"
-              aria-valuenow={pct}
-            >
-              <div class="model-progress-fill" style={`width: ${pct}%`}></div>
+          <div
+            class="model-liquid-progress"
+            role="progressbar"
+            aria-label={model.id}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={isVerifying ? undefined : pct}
+          >
+            <LiquidProgressFill
+              progress={pct}
+              status="running"
+              indeterminate={isVerifying}
+            />
+            <div class="model-liquid-foreground">
+              <span class="model-liquid-status">
+                {isVerifying
+                  ? t("bgRemover.modelVerifying")
+                  : downloadProgress.totalBytes > 0
+                    ? `${t("packages.phase.download")} · ${formatBytesLocalized(downloadProgress.downloadedBytes)} / ${formatBytesLocalized(downloadProgress.totalBytes)}`
+                    : `${t("packages.phase.download")} · ${formatBytesLocalized(downloadProgress.downloadedBytes)}`}
+              </span>
+              <span class="model-liquid-pct tabular">{isVerifying ? "…" : `${pct}%`}</span>
             </div>
-            <span class="model-progress-text tabular">
-              {downloadProgress.phase === "verify"
-                ? t("bgRemover.modelVerifying")
-                : `${pct}% · ${formatBytesLocalized(downloadProgress.downloadedBytes)}`}
-            </span>
           </div>
         {/if}
       </div>
@@ -165,40 +176,49 @@
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-  }
-
-  .head-actions {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    flex-shrink: 0;
+    min-height: 30px;
   }
 
   .cfg-section-label {
-    font-size: 11px;
+    font-size: 11.5px;
     font-weight: 600;
-    letter-spacing: 0.02em;
+    letter-spacing: 0.015em;
     color: var(--text-muted);
   }
 
-  .mini-link-btn {
+  .folder-icon-btn {
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    border-radius: var(--radius-xs);
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-secondary);
     display: inline-flex;
     align-items: center;
-    gap: 4px;
-    padding: 2px 7px;
-    border-radius: var(--radius-xs);
-    border: 1px solid var(--border-subtle);
-    background: var(--surface-input);
-    color: var(--text-secondary);
-    font-size: 11px;
-    font-weight: 600;
+    justify-content: center;
+    flex-shrink: 0;
     cursor: pointer;
-    transition: background-color 140ms var(--ease-standard), color 140ms var(--ease-standard);
+    transition:
+      background-color 150ms var(--ease-standard),
+      border-color 150ms var(--ease-standard),
+      color 150ms var(--ease-standard),
+      transform 120ms var(--ease-standard);
   }
 
-  .mini-link-btn:hover:not(:disabled) {
+  .folder-icon-btn:hover {
     color: var(--text-primary);
-    background: var(--surface-panel);
+    background: var(--surface-input);
+    border-color: var(--border-subtle);
+  }
+
+  .folder-icon-btn:active {
+    transform: scale(0.94);
+  }
+
+  .folder-icon-btn:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 2px var(--accent-edge);
   }
 
   .model-error-banner {
@@ -221,17 +241,37 @@
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
-    gap: 6px 8px;
-    padding: 8px 9px;
-    border-radius: var(--radius-sm);
+    gap: 8px 10px;
+    padding: 9px 11px;
+    border-radius: var(--radius-md);
     border: 1px solid var(--border-subtle);
-    background: color-mix(in srgb, var(--surface-input) 58%, transparent);
-    transition: border-color 140ms var(--ease-standard), background-color 140ms var(--ease-standard);
+    background: var(--surface-queue-card);
+    transition:
+      border-color 160ms var(--ease-standard),
+      background-color 160ms var(--ease-standard),
+      box-shadow 160ms var(--ease-standard);
+  }
+
+  .model-card:hover:not(.is-selected) {
+    border-color: var(--border-strong);
+    background: var(--surface-queue-card-hover);
+  }
+
+  .model-card.is-installed {
+    background: color-mix(in srgb, var(--success-soft) 16%, var(--surface-queue-card));
+  }
+
+  .model-card.is-installed:hover {
+    background: color-mix(in srgb, var(--success-soft) 24%, var(--surface-queue-card-hover));
   }
 
   .model-card.is-selected {
-    border-color: var(--accent);
-    background: color-mix(in srgb, var(--accent-soft) 45%, var(--surface-input));
+    border-color: color-mix(in srgb, var(--accent) 72%, transparent);
+    background: color-mix(in srgb, var(--accent) 14%, var(--surface-queue-card));
+  }
+
+  .model-card.is-downloading {
+    border-color: color-mix(in srgb, var(--accent) 45%, var(--border-subtle));
   }
 
   .model-select-area {
@@ -242,9 +282,15 @@
     text-align: left;
     background: transparent;
     border: 0;
+    border-radius: var(--radius-xs);
     padding: 0;
     cursor: pointer;
     color: inherit;
+  }
+
+  .model-select-area:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 2px var(--accent-edge);
   }
 
   .model-select-area:disabled {
@@ -255,12 +301,12 @@
   .model-title-row {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 7px;
     min-width: 0;
   }
 
   .model-name {
-    font-size: 12.5px;
+    font-size: 13px;
     font-weight: 700;
     color: var(--text-primary);
     white-space: nowrap;
@@ -269,11 +315,14 @@
   }
 
   .model-status-pill {
-    padding: 1px 6px;
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 1px 7px;
     border-radius: var(--radius-pill);
     font-size: 11px;
     font-weight: 600;
-    background: var(--surface-panel);
+    background: color-mix(in srgb, var(--surface-input) 85%, transparent);
     color: var(--text-muted);
     white-space: nowrap;
     flex-shrink: 0;
@@ -284,23 +333,30 @@
     color: var(--success-ink);
   }
 
+  .model-status-pill.is-downloading {
+    background: var(--accent-soft);
+    color: var(--accent-ink);
+  }
+
   .model-meta-row {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 6px;
+    gap: 8px;
     min-width: 0;
-    font-size: 11px;
-    color: var(--text-secondary);
   }
 
   .model-desc {
+    font-size: 11.5px;
+    color: var(--text-secondary);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
   }
 
   .model-size {
+    font-size: 11.5px;
+    font-weight: 500;
     color: var(--text-muted);
     white-space: nowrap;
     flex-shrink: 0;
@@ -309,80 +365,102 @@
   .model-actions {
     display: flex;
     align-items: center;
+    gap: 8px;
     flex-shrink: 0;
   }
 
   .btn-sm {
-    height: 26px;
-    padding: 0 9px;
-    font-size: 11.5px;
+    height: 28px;
+    padding: 0 10px;
+    font-size: 12px;
     display: inline-flex;
     align-items: center;
-    gap: 4px;
+    gap: 5px;
+    transition:
+      background-color 140ms var(--ease-standard),
+      border-color 140ms var(--ease-standard),
+      transform 120ms var(--ease-standard);
   }
 
-  .icon-action-btn {
-    width: 26px;
-    height: 26px;
+  .btn-sm:active:not(:disabled) {
+    transform: scale(0.97);
+  }
+
+  .trash-icon-btn {
+    width: 30px;
+    height: 30px;
+    padding: 0;
     border-radius: var(--radius-xs);
-    border: 1px solid var(--border-subtle);
-    background: var(--surface-input);
-    color: var(--text-secondary);
+    border: none;
+    background: transparent;
+    color: var(--text-muted);
     display: inline-flex;
     align-items: center;
     justify-content: center;
     cursor: pointer;
-    transition: background-color 140ms var(--ease-standard), color 140ms var(--ease-standard), border-color 140ms var(--ease-standard);
+    transition:
+      background-color 140ms var(--ease-standard),
+      color 140ms var(--ease-standard),
+      transform 120ms var(--ease-standard);
   }
 
-  .icon-action-btn.compact {
-    width: 22px;
-    height: 22px;
-  }
-
-  .icon-action-btn:hover:not(:disabled) {
-    color: var(--text-primary);
-    border-color: var(--border-strong);
-    background: var(--surface-panel);
-  }
-
-  .model-actions .icon-action-btn:hover:not(:disabled) {
+  .trash-icon-btn:hover:not(:disabled) {
     color: var(--danger-ink);
-    border-color: var(--danger-border);
     background: var(--danger-soft);
   }
 
-  .icon-action-btn:disabled {
-    opacity: 0.5;
+  .trash-icon-btn:active:not(:disabled) {
+    transform: scale(0.92);
+  }
+
+  .trash-icon-btn:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 2px var(--accent-edge);
+  }
+
+  .trash-icon-btn:disabled {
+    opacity: 0.45;
     cursor: not-allowed;
   }
 
-  .model-progress-wrap {
+  .model-liquid-progress {
     grid-column: 1 / -1;
+    position: relative;
+    height: 30px;
+    border-radius: var(--radius-sm);
+    background: var(--surface-input);
+    overflow: hidden;
     display: flex;
     align-items: center;
+    animation: melcora-sub-pane-in 180ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  }
+
+  .model-liquid-foreground {
+    position: relative;
+    z-index: 1;
+    width: 100%;
+    padding: 0 10px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
     gap: 8px;
+    min-width: 0;
   }
 
-  .model-progress-track {
-    flex: 1;
-    height: 4px;
-    border-radius: 999px;
-    background: var(--surface-panel);
-    overflow: hidden;
-  }
-
-  .model-progress-fill {
-    height: 100%;
-    border-radius: 999px;
-    background: var(--accent);
-    transition: width 120ms linear;
-  }
-
-  .model-progress-text {
-    font-size: 11px;
-    color: var(--text-muted);
+  .model-liquid-status {
+    font-size: 12px;
+    font-weight: 550;
+    color: var(--text-primary);
     white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+  }
+
+  .model-liquid-pct {
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--text-primary);
     flex-shrink: 0;
   }
 </style>

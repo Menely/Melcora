@@ -12,6 +12,7 @@ export type ToolIconName =
   | "MetadataEditor"
   | "MetadataClear"
   | "PhotoMaster"
+  | "BackgroundRemover"
   | "PdfMaster"
   | "Analytics"
   | "GlobalLogs"
